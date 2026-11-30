@@ -5,7 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.7.0] - 2026-11-30
+
+### Compatibility
+
+| Host / game build | Compatible `renhdrum.dll` | Notes |
+|---|---|---|
+| Built with RenHDrum `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | `0.7.0` (drop-in) | Replaces `0.6.x` directly without rebuilding the host. |
+| Built with RenHDrum `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | A `0.6.x` DLL is rejected and the game falls back to standard rumble (log shows `RenHDrum not used`). |
+| Built with the `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | **`0.5.0` only** | `0.7.0` is rejected by the `0.5` bridge. |
+
+Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
+
+### Added
+- **HD Haptics+ core blocks**:
+  - **Adaptive Trigger Director (`RenHdcTriggerDirector`)**: I added a high-level L2/R2 coordinator (`renhdrum_trigger_director_*`, `RENHDRUM_INTENT_*`, `RENHDRUM_ITEM_*`) built on `TriggerPreset` with `code=KIND` item rule tables, 80 ms anti-chatter hold, 150 ms pulse/timeout, rumble modulation (30% floor), and single-shot `Off` fallback to Tier 1.
+  - **`RENHDRUM_INTENT_KNOCK` / `RENHDRUM_TRIG_KNOCK` (`PRESET_KNOCK`, 50 ms)**: I added a one-shot 50 ms feedback push-back preset and trigger-director intent (for example, shield blocks) that overlays a sustained trigger state and restores it cleanly.
+  - **Controller Speaker Game Audio (`renhdrum_game_audio_*`)**: I added 10 generic sound classes (`RENHDRUM_SND_DEVICE..DRIFT`), per-class routing (`Off` / `Controller only` / `Both`) with automatic fallback to main speakers, 48 kHz resampling, ~250 Hz high-pass, priority ducking (-9 dB, 150 ms release), anti-spam (-6 dB), soft limiting (0.89 FS), USB channel 1 + Bluetooth `0x36` Opus (`0x93`) mixing, and `renhdrum_game_audio_sync_store` / `route` / `push` / `headphones`.
+  - **BARS / BWAV Sound Classifier (`RenHdcSoundTable`)**: I added a zero-dependency parser (`renhdrum_sound_table_*`) for decompressed Nintendo `.bars` archives (`AMTA` v1/v3/v4/v5 + `BWAV` `+0x08` CRC32) and longest-prefix `prefix=CLASS` rules.
+- I added `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) and 13 game-sounds settings rows at the end of `renhdrum_options` (`dualsense_game_sounds`, `dualsense_game_sounds_volume`, `dualsense_game_sounds_preset` with `Minimal`/`Standard`/`Extended` auto-fill, and `dualsense_snd_device..drift`).
+- I added `dualsense_hd_triggers` (`HD Triggers`, default on) to the core settings table (`renhdrum_options` / `RenHdcStore`) plus `RenHdcOption.flags` and `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`) so hosts without a game-state trigger layer hide the row.
+- I added `rh_hd_triggers_on()` and `rh_sound_name_of()` to the shared `recomp-c` bridge (`integrations/recomp-c/bridge/`) for reading `dualsense_haptics`/`dualsense_hd_haptics`/`dualsense_hd_triggers` (with `RENHDRUM_TRIG_OFF` release on toggle off) and logging BWAV CRC sound names.
+
+### Changed
+- I renamed the `dualsense_hd_haptics` UI label from `HD Haptics` to `HD Haptics+` (key unchanged so saved settings stay intact).
+- `RENHDRUM_VERSION` is now `0x000700` (minor bump for new C ABI exports; drop-in replacement for `0.6.x` hosts).
 
 ## [0.6.1] - 2026-11-27
 

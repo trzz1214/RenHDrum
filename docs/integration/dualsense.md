@@ -202,6 +202,7 @@ When a game integration knows what the player is doing (pulling a bow, out of am
 
 - **500 ms TTL:** Keep calling `renhdrum_trigger_preset_set` periodically (e.g. every frame). If no update arrives for 500 ms, I softly step resistance down over 200 ms and return to `Off`.
 - **Tier 1 / Tier 2 priority:** I do not blend `RenHdcTriggerPreset` (Tier 2) and `RenHdcTriTrigger` (Tier 1) inside the core. When `renhdrum_trigger_preset_tick` outputs a non-Off effect (`out11[0] != 0x05`), send that; while the preset is `Off`, fall back to `renhdrum_tri_trigger_update`.
+- **High-level Trigger Director (`RenHdcTriggerDirector`):** For hosts that want the core to handle preset selection, 80 ms anti-chatter holds, 150 ms event priority/timeouts, game-rumble modulation, and one-shot `Off` fallback to Tier 1 automatically, use `renhdrum_trigger_director_*` (see [hd-haptics-plus.md](hd-haptics-plus.md) and [c-abi-reference.md](c-abi-reference.md)).
 - **Safety:** Do not hold heavy static resistance for long periods. Built-in duration caps (3–12 s), a 40 Hz vibration ceiling, and 200 ms soft releases exist to protect fingers and plastic trigger gears.
 
 ### 6.3 Bluetooth

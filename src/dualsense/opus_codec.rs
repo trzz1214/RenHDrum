@@ -11,6 +11,13 @@ pub const BT_OPUS_BITRATE: i32 = 160_000;
 pub const BT_OPUS_PACKET_SIZE: usize = 200;
 pub const BT_SPEAKER_SOURCE_TICK_SAMPLES: usize = 512;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpusEncodeOutcome {
+    Silent,
+    Encoded,
+    Error,
+}
+
 /// Prebuilt 200-byte Opus 10 ms stereo CBR silence frame (TOC 0xF4).
 pub const SPEAKER_OPUS_SILENCE: [u8; BT_OPUS_PACKET_SIZE] = {
     let mut frame = [0u8; BT_OPUS_PACKET_SIZE];
@@ -99,18 +106,24 @@ impl BtOpusEncoder {
 
     /// Time-compresses 512 mono 48 kHz samples (10.667 ms) into 480 stereo samples (10 ms)
     /// and encodes one 200-byte CBR 160 kb/s Opus packet. Returns `true` when non-silent.
+    #[cfg(test)]
     pub fn encode_source_tick(
         &mut self,
         mono512: &[f32; BT_SPEAKER_SOURCE_TICK_SAMPLES],
         out200: &mut [u8; BT_OPUS_PACKET_SIZE],
     ) -> bool {
-        if !self.ready {
-            *out200 = SPEAKER_OPUS_SILENCE;
-            return false;
-        }
+        self.encode_source_tick_status(mono512, out200) == OpusEncodeOutcome::Encoded
+    }
+
+    /// Like `encode_source_tick`, distinguishing silent input from encoder failures.
+    pub fn encode_source_tick_status(
+        &mut self,
+        mono512: &[f32; BT_SPEAKER_SOURCE_TICK_SAMPLES],
+        out200: &mut [u8; BT_OPUS_PACKET_SIZE],
+    ) -> OpusEncodeOutcome {
         let silent = mono512.iter().all(|&s| !s.is_finite() || s.abs() <= 1e-6);
         if silent {
-            if self.was_active {
+            if self.ready && self.was_active {
                 unsafe {
                     let _ =
                         opus_encoder_ctl(self.state.as_mut_ptr() as *mut c_void, OPUS_RESET_STATE);
@@ -118,7 +131,11 @@ impl BtOpusEncoder {
                 self.was_active = false;
             }
             *out200 = SPEAKER_OPUS_SILENCE;
-            return false;
+            return OpusEncodeOutcome::Silent;
+        }
+        if !self.ready {
+            *out200 = SPEAKER_OPUS_SILENCE;
+            return OpusEncodeOutcome::Error;
         }
 
         let mut stereo = [0.0f32; BT_OPUS_FRAME_SAMPLES * BT_OPUS_CHANNELS];
@@ -154,10 +171,10 @@ impl BtOpusEncoder {
         };
         if encoded != BT_OPUS_PACKET_SIZE as i32 {
             *out200 = SPEAKER_OPUS_SILENCE;
-            return false;
+            return OpusEncodeOutcome::Error;
         }
         self.was_active = true;
-        true
+        OpusEncodeOutcome::Encoded
     }
 }
 

@@ -4,6 +4,7 @@
    and Steam Controller 2026 grips (experimental).
    MIT OR Apache-2.0 / GPL-3.0 compatibility */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include "renhdrum.h"
@@ -42,12 +43,90 @@ int rh_ds_render_frames(float *out, int frames);
 #define RENHDRUM_TRIG_HEAVY_LOAD   11 /* Heavy load: carrying weight / raised shield (caps after 12 s) */
 #define RENHDRUM_TRIG_IMPACT_PULSE 12 /* One-shot 100 ms impact pulse overlay (>= 80 ms gap) */
 #define RENHDRUM_TRIG_ENGINE_ROUGH 13 /* Engine / rough surface vibration (caps after 10 s) */
+#define RENHDRUM_TRIG_KNOCK        14 /* One-shot 50 ms feedback push-back (shield block) */
 typedef struct RenHdcTriggerPreset RenHdcTriggerPreset;
 #endif
 
+/* Host manual Tier 2 preset override: calling rh_trigger_preset(side, id, level) with
+   id != RENHDRUM_TRIG_OFF hands trigger control on that side to the host, and the
+   trigger director stops sending on that side until rh_trigger_preset(side, RENHDRUM_TRIG_OFF, 0.0f)
+   is called. */
 void rh_trigger_preset(int side, uint8_t id, float level);
+int rh_hd_triggers_on(void); /* 1 = DualSense HD Triggers on (core keys dualsense_haptics, dualsense_hd_haptics, dualsense_hd_triggers); game-state trigger layers check it before rh_trigger_preset */
 /* The game's last rumble amplitude 0..1 (the larger of both sides' al / ah), 0 when the last sample is older than 60 ms. */
 float rh_game_rumble_amp(void);
+
+/* Fallback HD Haptics+ constants when compiling against an older host/renhdrum.h (0.6.0 / 0.6.1). */
+#ifndef RENHDRUM_OPT_NEEDS_GAME_AUDIO
+#define RENHDRUM_OPT_NEEDS_GAME_AUDIO 2u
+#endif
+
+#ifndef RENHDRUM_INTENT_NONE
+#define RENHDRUM_INTENT_NONE      0
+#define RENHDRUM_INTENT_DRAW      1
+#define RENHDRUM_INTENT_AIM       2
+#define RENHDRUM_INTENT_CHARGE    3
+#define RENHDRUM_INTENT_ENGINE    4
+#define RENHDRUM_INTENT_BRAKE     5
+#define RENHDRUM_INTENT_THROTTLE  6
+#define RENHDRUM_INTENT_FIRE      7
+#define RENHDRUM_INTENT_EMPTY     8
+#define RENHDRUM_INTENT_IMPACT    9
+#define RENHDRUM_INTENT_MENU     10
+#define RENHDRUM_INTENT_QUIET    11
+#define RENHDRUM_INTENT_KNOCK    12  /* event: one hard push-back (shield block) -> KNOCK */
+
+#define RENHDRUM_ITEM_NONE       0
+#define RENHDRUM_ITEM_BOW        1
+#define RENHDRUM_ITEM_AIM_TOOL   2
+#define RENHDRUM_ITEM_SPELL      3
+#define RENHDRUM_ITEM_HEAVY      4
+#define RENHDRUM_ITEM_GUN        5
+#define RENHDRUM_ITEM_VEHICLE    6
+typedef struct RenHdcTriggerDirector RenHdcTriggerDirector;
+#endif
+
+#ifndef RENHDRUM_SND_NONE
+#define RENHDRUM_SND_NONE       0
+#define RENHDRUM_SND_DEVICE     1
+#define RENHDRUM_SND_WEAPON     2
+#define RENHDRUM_SND_HIT        3
+#define RENHDRUM_SND_PICKUP     4
+#define RENHDRUM_SND_UI         5
+#define RENHDRUM_SND_ALERT      6
+#define RENHDRUM_SND_ENV        7
+#define RENHDRUM_SND_INSTRUMENT 8
+#define RENHDRUM_SND_RACE       9
+#define RENHDRUM_SND_DRIFT     10
+
+#define RENHDRUM_SND_OFF  0
+#define RENHDRUM_SND_PAD  1
+#define RENHDRUM_SND_BOTH 2
+
+#define RENHDRUM_ROUTE_MAIN 1
+#define RENHDRUM_ROUTE_PAD  2
+typedef struct RenHdcSoundTable RenHdcSoundTable;
+#endif
+
+/* Adaptive trigger director (optional; no-op / returns 0 on older DLLs). */
+int rh_trigger_director_ok(void);
+int rh_trigger_item_rules(const char *rules);
+void rh_trigger_item_code(int side, int32_t code);
+void rh_trigger_item(int side, int kind);
+void rh_trigger_pull(int side, float depth01);
+void rh_trigger_ammo(int side, int32_t n);
+void rh_trigger_intent(int side, int intent, float level);
+
+/* Controller speaker game audio (optional; route returns RENHDRUM_ROUTE_MAIN on older DLLs). */
+int rh_game_audio_route(int cls);
+int rh_game_audio_push(uint32_t voice_id, int cls, const float *pcm, size_t frames, int channels, int rate);
+void rh_game_audio_headphones(int plugged);
+
+/* BARS / BWAV sound classifier (optional; no-op / returns 0 on older DLLs). */
+int rh_sound_table_add_bars(const uint8_t *bytes, size_t len);
+int rh_sound_table_rules(const char *rules);
+int rh_sound_classify(const uint8_t *wave_head, size_t len);
+int rh_sound_name_of(uint32_t crc, char *buf, size_t n);
 
 int rh_option_count(void);
 const RenHdcOption *rh_option_at(int i);

@@ -1,4 +1,5 @@
 pub mod bt_haptics;
+pub mod game_audio;
 pub mod haptics;
 mod motor;
 #[cfg(test)]
@@ -11,6 +12,7 @@ mod speaker_replay;
 #[cfg(test)]
 mod tri_replay;
 pub mod tri_trigger;
+pub mod trigger_director;
 pub mod trigger_effect;
 pub mod trigger_preset;
 pub mod trigger_profile;
@@ -19,6 +21,13 @@ pub use bt_haptics::{
     ds5_bt_crc32, DualSenseBtPacker, DS5_BT36_IDLE_BLOCKS, DS5_BT36_REPORT_ID,
     DS5_BT36_REPORT_SIZE, DS5_BT_BUFFER_LENGTH_DEFAULT, DS5_BT_HAPTICS_PERIOD_NS,
     DS5_BT_HAPTICS_REPORT_SIZE,
+};
+pub use game_audio::{
+    route_sound, GameAudioConfig, GameAudioMixer, SoundClass, SoundMode, RENHDRUM_ROUTE_MAIN,
+    RENHDRUM_ROUTE_PAD, RENHDRUM_SND_ALERT, RENHDRUM_SND_BOTH, RENHDRUM_SND_DEVICE,
+    RENHDRUM_SND_DRIFT, RENHDRUM_SND_ENV, RENHDRUM_SND_HIT, RENHDRUM_SND_INSTRUMENT,
+    RENHDRUM_SND_NONE, RENHDRUM_SND_OFF, RENHDRUM_SND_PAD, RENHDRUM_SND_PICKUP, RENHDRUM_SND_RACE,
+    RENHDRUM_SND_UI, RENHDRUM_SND_WEAPON, SOUND_CLASS_COUNT,
 };
 pub use haptics::{
     crisp_side, curve, hd_haptics_speaker_block, hd_haptics_trigger_block, make_side,
@@ -31,6 +40,7 @@ pub use haptics::{
 };
 pub use settings::{DualSenseSettings, DualSenseSettingsFull};
 pub use tri_trigger::TriTrigger;
+pub use trigger_director::TriggerDirector;
 pub use trigger_effect::DualSenseTriggerEffect;
 pub use trigger_preset::TriggerPreset;
 pub use trigger_profile::{

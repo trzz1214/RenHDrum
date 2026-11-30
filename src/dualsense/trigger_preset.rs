@@ -7,7 +7,7 @@
 
 use super::trigger_effect::DualSenseTriggerEffect;
 
-// Preset IDs (0..13). Keep in sync with `RENHDRUM_TRIG_*` in `include/renhdrum.h`.
+// Preset IDs (0..14). Keep in sync with `RENHDRUM_TRIG_*` in `include/renhdrum.h`.
 pub const PRESET_OFF: u8 = 0;
 pub const PRESET_TENSION: u8 = 1;
 pub const PRESET_TWO_STAGE: u8 = 2;
@@ -22,7 +22,8 @@ pub const PRESET_THROTTLE: u8 = 10;
 pub const PRESET_HEAVY_LOAD: u8 = 11;
 pub const PRESET_IMPACT_PULSE: u8 = 12;
 pub const PRESET_ENGINE_ROUGH: u8 = 13;
-pub const PRESET_COUNT: u8 = 14;
+pub const PRESET_KNOCK: u8 = 14;
+pub const PRESET_COUNT: u8 = 15;
 
 // Global safety & timing constants (tune after hands-on testing).
 /// Hard frequency ceiling for all trigger vibration modes (Hz).
@@ -132,10 +133,17 @@ pub const ENGINE_ROUGH_FREQ_HZ: i32 = 28;
 pub const ENGINE_ROUGH_MAX_MS: u32 = 10_000;
 pub const ENGINE_ROUGH_FATIGUE_CAP: i32 = 2;
 
+// 14: Knock (one-shot crisp push-back, e.g. shield block)
+pub const KNOCK_START_ZONE: i32 = 0;
+pub const KNOCK_STR: i32 = 8;
+pub const KNOCK_MS: u32 = 50;
+
 #[derive(Debug, Clone, Copy)]
 struct PulseState {
+    preset_id: u8,
     level: f32,
     start_ms: u32,
+    duration_ms: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -276,6 +284,10 @@ fn encode_preset(id: u8, level: f32, cap: Option<i32>) -> [u8; DualSenseTriggerE
             let amp = apply_cap(scale_strength(ENGINE_ROUGH_AMP, level));
             let freq = ENGINE_ROUGH_FREQ_HZ.min(TRIGGER_MAX_FREQ_HZ);
             DualSenseTriggerEffect::vibration("", ENGINE_ROUGH_START_ZONE, amp, freq).data
+        }
+        PRESET_KNOCK => {
+            let s = apply_cap(scale_strength(KNOCK_STR, level));
+            DualSenseTriggerEffect::feedback("", KNOCK_START_ZONE, s).data
         }
         _ => OFF_BYTES,
     }
@@ -418,8 +430,8 @@ impl TriggerPreset {
     /// Expires any finished one-shot pulse or stale preset TTL up to `now_ms`.
     fn advance_timers(&mut self, now_ms: u32, expire_ttl_inclusive: bool) {
         if let Some(pulse) = self.active_pulse {
-            if now_ms.wrapping_sub(pulse.start_ms) >= IMPACT_DURATION_MS {
-                self.last_pulse_end_ms = Some(pulse.start_ms.wrapping_add(IMPACT_DURATION_MS));
+            if now_ms.wrapping_sub(pulse.start_ms) >= pulse.duration_ms {
+                self.last_pulse_end_ms = Some(pulse.start_ms.wrapping_add(pulse.duration_ms));
                 self.active_pulse = None;
             }
         }
@@ -487,7 +499,7 @@ impl TriggerPreset {
             level.clamp(0.0, 1.0)
         };
 
-        if sanitized_id == PRESET_IMPACT_PULSE {
+        if matches!(sanitized_id, PRESET_IMPACT_PULSE | PRESET_KNOCK) {
             if self.active_id != PRESET_OFF {
                 self.last_set_ms = Some(now_ms);
             }
@@ -499,9 +511,16 @@ impl TriggerPreset {
                     return;
                 }
             }
+            let duration_ms = if sanitized_id == PRESET_KNOCK {
+                KNOCK_MS
+            } else {
+                IMPACT_DURATION_MS
+            };
             self.active_pulse = Some(PulseState {
+                preset_id: sanitized_id,
                 level,
                 start_ms: now_ms,
+                duration_ms,
             });
             return;
         }
@@ -529,7 +548,7 @@ impl TriggerPreset {
 
     fn desired_effect(&mut self, now_ms: u32) -> [u8; DualSenseTriggerEffect::SIZE] {
         if let Some(pulse) = self.active_pulse {
-            return encode_preset(PRESET_IMPACT_PULSE, pulse.level, None);
+            return encode_preset(pulse.preset_id, pulse.level, None);
         }
 
         if let Some(rel) = self.soft_release {
@@ -644,8 +663,8 @@ mod tests {
         p.set(PRESET_TWO_STAGE, f32::NAN, 60);
         assert_eq!(tick_opt(&mut p, 60), Some(OFF_BYTES));
 
-        // Unknown IDs (>= 14) -> Off.
-        for bad_id in [14u8, 99u8, 255u8] {
+        // Unknown IDs (>= 15) -> Off.
+        for bad_id in [15u8, 99u8, 255u8] {
             p.set(PRESET_CRISP_SHOT, 1.0, 100);
             assert!(tick_opt(&mut p, 100).is_some());
             p.set(bad_id, 1.0, 110);
@@ -655,7 +674,7 @@ mod tests {
 
     #[test]
     fn b_all_presets_at_level_1_match_encoder() {
-        let expected: [(u8, [u8; 11]); 14] = [
+        let expected: [(u8, [u8; 11]); 15] = [
             (PRESET_OFF, DualSenseTriggerEffect::off().data),
             (
                 PRESET_TENSION,
@@ -708,6 +727,10 @@ mod tests {
             (
                 PRESET_ENGINE_ROUGH,
                 DualSenseTriggerEffect::vibration("t", 1, 4, 28).data,
+            ),
+            (
+                PRESET_KNOCK,
+                DualSenseTriggerEffect::feedback("t", 0, 8).data,
             ),
         ];
 
@@ -980,5 +1003,31 @@ mod tests {
             tick_opt(&mut p_wrap, base.wrapping_add(700)),
             Some(OFF_BYTES)
         );
+    }
+
+    #[test]
+    fn j_knock_encodes_feedback_and_expires_after_50ms() {
+        let knock_full = DualSenseTriggerEffect::feedback("t", 0, 8).data;
+        let knock_06 = DualSenseTriggerEffect::feedback("t", 0, 5).data; // round(8 * 0.6) = 5
+        assert_eq!(knock_full[0], DualSenseTriggerEffect::MODE_FEEDBACK);
+        assert_ne!(knock_full[0], DualSenseTriggerEffect::MODE_VIBRATION);
+
+        // Idle base -> KNOCK 0.6 -> Off at 50 ms
+        let mut p = TriggerPreset::new();
+        p.set(PRESET_KNOCK, 0.6, 100);
+        assert_eq!(tick_opt(&mut p, 100), Some(knock_06));
+        assert_eq!(tick_opt(&mut p, 149), None);
+        assert_eq!(tick_opt(&mut p, 150), Some(OFF_BYTES));
+
+        // Base sustained preset -> KNOCK overlays -> restores base at +50 ms
+        let mut p2 = TriggerPreset::new();
+        let throttle =
+            DualSenseTriggerEffect::zone_feedback("t", &[0, 1, 1, 2, 2, 3, 3, 3, 4, 4]).data;
+        p2.set(PRESET_THROTTLE, 1.0, 0);
+        assert_eq!(tick_opt(&mut p2, 0), Some(throttle));
+        p2.set(PRESET_KNOCK, 1.0, 200);
+        assert_eq!(tick_opt(&mut p2, 200), Some(knock_full));
+        assert_eq!(tick_opt(&mut p2, 249), None);
+        assert_eq!(tick_opt(&mut p2, 250), Some(throttle));
     }
 }

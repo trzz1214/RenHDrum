@@ -1,6 +1,6 @@
 # Generic Recomp C Bridge for RenHDrum
 
-A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.6.0`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics** across all five supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
+A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.7.0`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across all five supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
 
 For deeper architecture notes, lock-ordering rules, standalone Pro Controller fixes, and [real-world lessons from the Longshot, totk-pc-recomp, dkb-pc-recomp and mkw-recomp ports](../../docs/integration/recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports), see [`docs/integration/recomp-games.md`](../../docs/integration/recomp-games.md).
 
@@ -18,22 +18,24 @@ integrations/recomp-c/
 │   └── renhdrum_recomp_bridge.h   # Public C/C++ interface
 ├── reference/
 │   ├── recomp-c-reference.patch   # Legacy reference patch against Hookshot v2.2.0-rc.2 (GPL-3.0; Hookshot is no longer supported, use longshot-reference.patch for Ocarina of Time)
-│   ├── longshot-reference.patch   # Reference patch against Longshot v3.2.0 (GPL-3.0-or-later, RenHDrum 0.6.0)
-│   ├── totk-reference.patch       # Reference patch against totk-pc-recomp v0.4.1 (MIT)
+│   ├── longshot-reference.patch   # Reference patch against Longshot nightly-895 (22d0d200, branch renhdrum-162, GPL-3.0-or-later, RenHDrum 0.7.0)
+│   ├── totk-reference.patch       # Reference patch against totk-pc-recomp v0.5.1 (MIT, RenHDrum 0.7.0, HD Haptics+)
 │   └── dkb-reference.patch        # Reference patch against dkb-pc-recomp v0.5.1 (GPL-3.0-or-later)
 └── README.md
 ```
 
 Note: [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp) and [mkw-recomp](https://github.com/adriadam10/mkw-recomp) now ship their own RenHDrum integration (0.5 bridge, needs `renhdrum.dll` 0.5.0).
 
-For a feature-by-feature breakdown of the Longshot `v3.2.0-rh2` fork changes (`RENHDRUM_ABI_COMPATIBLE`, adaptive triggers, `HD Triggers` toggle, DualSense lights/touchpad, USB volume pin, Switch 2 Pro experimental), see [`docs/integration/longshot-0.6.0-changes.md`](../../docs/integration/longshot-0.6.0-changes.md).
+For feature-by-feature change notes for upstream maintainers:
+- **Longshot (`rh3-on-nightly-895`, HD Haptics+):** [`docs/integration/longshot-hd-haptics-plus-changes.md`](../../docs/integration/longshot-hd-haptics-plus-changes.md) (and earlier `v3.2.0-rh2` notes: [`longshot-0.6.0-changes.md`](../../docs/integration/longshot-0.6.0-changes.md))
+- **totk-pc-recomp (`0.5.1-rh070`, HD Haptics+):** [`docs/integration/totk-hd-haptics-plus-changes.md`](../../docs/integration/totk-hd-haptics-plus-changes.md)
 
 ---
 
 ## 1. What You Need
 
-- **`renhdrum.dll` (`0.6.0`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
-- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000600` for `0.6.0`) on your compiler include path (and alongside the bridge header).
+- **`renhdrum.dll` (`0.7.0`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
+- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000700` for `0.7.0`) on your compiler include path (and alongside the bridge header).
 - **`bridge/renhdrum_recomp_bridge.c`** and **`bridge/renhdrum_recomp_bridge.h`** copied into your host runtime (e.g., `host/rh_bridge.c/.h` or `runtime/renhdrum_recomp_bridge.c/.h`).
 
 The bridge resolves both `renhdrum.dll` and SDL3/SDL2 exports dynamically (`LoadLibraryExW` + `GetModuleHandleA` + `GetProcAddress`), so no `.lib` import library is required at link time.
@@ -97,7 +99,30 @@ Never load `"renhdrum.dll"` by bare filename (Windows searches CWD and `PATH` fi
 - Suggested UI label: **`HD Triggers`** (or **`DualSense: HD Triggers`** in flat lists), suggested key: **`hd_triggers`**, default: **on (`1`)**.
 - Keep this key in the host rather than the core store (`renhdrum_store_set` only accepts keys from `renhdrum_options()`): intercept `hd_triggers` in `rh_option_get` / `rh_option_set` / `rh_option_reset` and persist it alongside core settings in `renhdrum.ini`.
 - Behavior: while the toggle is off (or when `dualsense_haptics` / `dualsense_hd_haptics` is off), the game-state layer skips calling `rh_trigger_preset(...)`. On the exact transition from on to off, send `rh_trigger_preset(0, RENHDRUM_TRIG_OFF, 0.0f)` and `rh_trigger_preset(1, RENHDRUM_TRIG_OFF, 0.0f)` once so both triggers immediately fall back to Tier 1 instead of holding resistance.
-- Reference implementation: see the **Longshot fork** (`renhdrum-137`: `host/renhdrum_recomp_bridge.c`, `host/oot_trigger.c`, and `gpu/vk/menu/hd_rumble.cpp`).
+- Reference implementation: see the **Longshot fork** (`nightly-895`, branch `renhdrum-162`: `host/renhdrum_recomp_bridge.c`, `game/oot_trigger.c`, and `gpu/vk/menu/hd_rumble.cpp`, where `0.7.0` uses the built-in core key `dualsense_hd_triggers` labeled **Game-aware triggers**).
+
+### HD Haptics+ (adaptive triggers + game sounds)
+The bridge loads the core's HD Haptics+ exports optionally (`rh_load()` stays compatible with `0.6.1` and older DLLs: when those exports are missing, `rh_trigger_director_ok()` returns `0`, `rh_game_audio_route()` returns `RENHDRUM_ROUTE_MAIN`, and the new helpers become safe no-ops).
+
+**Adaptive Trigger Director (replaces per-game preset timers):**
+- `int rh_trigger_director_ok(void)` — Returns `1` when the loaded `renhdrum.dll` exports the trigger director, `0` otherwise.
+- At startup (once): call `rh_trigger_item_rules(rules)` with a `"0xCODE=KIND\n..."` table (`BOW`, `AIM_TOOL`, `SPELL`, `HEAVY`, `GUN`, `VEHICLE`).
+- Each game frame: call `rh_trigger_item_code(side, code)` (or `rh_trigger_item(side, kind)`), `rh_trigger_pull(side, depth01)`, and `rh_trigger_ammo(side, n)` (`-1` if unknown). I forward the game's rumble amplitude from `rh_vibration()` and tick the director automatically on the worker thread using the bridge clock, sending `out11` whenever the director is active or falling back to Tier 1 reactive triggers when it returns `0`.
+- Menus, cutscenes, or instruments: call `rh_trigger_intent(side, RENHDRUM_INTENT_MENU, 0.0f)` or `RENHDRUM_INTENT_QUIET` to release triggers immediately; when returning to gameplay, call `rh_trigger_intent(side, RENHDRUM_INTENT_NONE, 0.0f)` once so item inference resumes.
+- Legacy `rh_trigger_preset(side, id, level)` remains intact for hosts that have not migrated: calling it with `id != RENHDRUM_TRIG_OFF` hands that side back to manual host control until the host calls `rh_trigger_preset(side, RENHDRUM_TRIG_OFF, 0.0f)`.
+
+**Controller Speaker Game Sounds & BARS Classification:**
+- At game load: decompress any `.bars.zs` archives in the host and feed them to `rh_sound_table_add_bars(bytes, len)`, then load prefix mapping rules with `rh_sound_table_rules("prefix=CLASS\n...")`.
+- `int rh_sound_name_of(uint32_t crc, char *buf, size_t n)` — Looks up the NUL-terminated asset name for a BWAV CRC32 (`0` and `""` if unknown or unsupported by the loaded DLL).
+- Per voice / sound: call `cls = rh_sound_classify(wave_head, len)` (`>= 16` bytes starting at `"BWAV"`), query `mask = rh_game_audio_route(cls)`, push to every active DualSense via `rh_game_audio_push(voice_id, cls, pcm, frames, channels, rate)` when `(mask & RENHDRUM_ROUTE_PAD)`, and mix into the host's main output only when `(mask & RENHDRUM_ROUTE_MAIN)`. Call `rh_game_audio_headphones(plugged)` if the host tracks controller headphone state. The bridge automatically calls `renhdrum_game_audio_sync_store` on load, attach, `rh_option_set`, and `rh_option_reset`.
+- **Settings UI visibility:** Hide option rows whose `flags` bitmask includes `RENHDRUM_OPT_NEEDS_GAME_AUDIO` if your game does not push per-sound audio through `rh_game_audio_push` (or already provides its own controller-speaker routing menu).
+
+**TotK as the second example** (`reference/totk-reference.patch`, base `v0.5.1`):
+- *Game layer on the host, trigger rules in the core.* `runtime/totk_trigger.c` only turns Link's action verbs into the core's generic items and intents: bow = `RENHDRUM_ITEM_BOW` plus the pull depth; a shield block = `RENHDRUM_INTENT_KNOCK` sent next to the verb that marks a hit taken; a shield with a Zonai device attached = the device's sound plus the raise-shield verb, mapped to a light `RENHDRUM_INTENT_ENGINE` for the flamethrower and `RENHDRUM_INTENT_KNOCK` for the cannon shot. Menus, the map and dialogue send `RENHDRUM_INTENT_MENU`. No game-specific knobs are added.
+- *Sound classification without a BWAV head.* TotK voices do not point back at the start of their BWAV when played (the game copies the ADPCM coefficients elsewhere), so the host cannot call `rh_sound_classify` per voice. Instead, when the game unpacks a `BARS` archive, the host classifies every entry once with `rh_sound_classify` and records the class by ADPCM coefficient table and address range (next to the existing audio category byte in `runtime/audio_cat.c`). The mixer then looks the class up once per wave buffer and pushes only voices whose class is not `NONE`.
+- *Filtering the player's own sounds.* Names shared with NPCs are filtered by pose (bow) and by proximity (`in.volume` x the mix factor), so only Link's own sound reaches the controller speaker.
+
+For a step-by-step checklist when adding HD Haptics+ to a new game, see [`docs/integration/hd-haptics-plus.md`](../../docs/integration/hd-haptics-plus.md#6-adding-hd-haptics-to-a-new-game-checklist).
 
 ### Settings File (`renhdrum.ini`)
 The bridge maintains a single `RenHdcStore` and reads/writes `renhdrum.ini` next to the game executable (`key=value` format under `[RenHDrum]`, using the keys from `renhdrum_options()`). When `renhdrum.ini` does not exist, all options start at the core's recommended defaults. Hosts should render their HD Rumble settings UI dynamically from `rh_option_*` (following `docs/integration/ui-guidelines.md`) rather than hardcoding separate rumble keys. If the menu cannot link the bridge directly (Longshot's menu is a separate DLL), expose the same calls through the host's function table, as described in lesson 6 of the integration guide.
@@ -165,6 +190,6 @@ if (rh_pad_claimed(i)) {
 
 - Bridge implementation (`renhdrum_recomp_bridge.c`, `renhdrum_recomp_bridge.h`): **MIT OR Apache-2.0**.
 - Hookshot reference patch (`reference/recomp-c-reference.patch`): **GPL-3.0**. Credit to **NotRexed** and the Hookshot contributors (legacy reference; Hookshot is no longer supported, use Longshot for Ocarina of Time).
-- Longshot reference patch (`reference/longshot-reference.patch`, applies cleanly on upstream tag `v3.2.0` (commit `79d192c6`), refreshed 26 Nov 2026 from fork `renhdrum-137` `8d0b4863` for RenHDrum `0.6.0`; includes the HD Rumble menu page, OoT adaptive triggers with an HD Triggers on/off toggle, DualSense light bar / touchpad / USB volume pin, and Switch 2 Pro USB experimental): **GPL-3.0-or-later**. Credit to **MagicBeanDev** and the Longshot contributors.
-- totk-pc-recomp reference patch (`reference/totk-reference.patch`, applies cleanly on tag `v0.4.1`, `6151ac4`; a Switch 1 game, so it calls `rh_set_switch_gen(1)`): **MIT**, as totk-pc-recomp. Credit to the totk-pc-recomp contributors.
+- Longshot reference patch (`reference/longshot-reference.patch`, applies cleanly on upstream `nightly-895` (`22d0d200`), refreshed 30 Nov 2026 from fork branch `renhdrum-162` for RenHDrum `0.7.0`; includes the active-controller HD Rumble menu with merged DualSense Rumble type, OoT triggers via the core `TriggerDirector`, Bluetooth controller speaker audio via RenHDrum, DualSense light bar / touchpad / USB volume pin, and Switch 2 Pro USB experimental): **GPL-3.0-or-later**. Credit to **MagicBeanDev** and the Longshot contributors.
+- totk-pc-recomp reference patch (`reference/totk-reference.patch`, applies cleanly on tag `v0.5.1`, `889da4e7`, refreshed 30 Nov 2026 from fork branch `renhdrum-167` for RenHDrum `0.7.0`; a Switch 1 game calling `rh_set_switch_gen(1)` with HD Haptics+ bow/shield triggers, BARS sound classification, and controller speaker audio): **MIT**, as totk-pc-recomp. Credit to the totk-pc-recomp contributors.
 - dkb-pc-recomp reference patch (`reference/dkb-reference.patch`, applies cleanly on tag `v0.5.1`, `44ba6b1`; a Switch 2 game, so it calls `rh_set_switch_gen(2)`; only player 1's pad goes through the bridge, player 2 keeps the game's two-motor rumble; it also fixes two `.nx` reading bugs of the installer): **GPL-3.0-or-later**, as dkb-pc-recomp. Credit to Lucas-blip-png and the dkb-pc-recomp contributors.

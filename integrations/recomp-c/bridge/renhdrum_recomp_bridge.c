@@ -128,6 +128,30 @@ static struct {
     int32_t (*hd_speaker_block)(int32_t, uint8_t *);
     int32_t (*hd_trigger_block)(int32_t, const uint8_t *, uint8_t *);
 
+    /* HD Haptics+: Trigger director, game audio, and sound table (optional) */
+    RenHdcTriggerDirector *(*dir_create)(void);
+    void (*dir_destroy)(RenHdcTriggerDirector *);
+    void (*dir_intent)(RenHdcTriggerDirector *, uint8_t, uint8_t, float, uint32_t);
+    void (*dir_item)(RenHdcTriggerDirector *, uint8_t, uint8_t);
+    void (*dir_item_by_code)(RenHdcTriggerDirector *, uint8_t, int32_t);
+    int32_t (*dir_set_item_rules)(RenHdcTriggerDirector *, const char *);
+    void (*dir_pull)(RenHdcTriggerDirector *, uint8_t, float, uint32_t);
+    void (*dir_ammo)(RenHdcTriggerDirector *, uint8_t, int32_t);
+    void (*dir_game_rumble)(RenHdcTriggerDirector *, float, uint32_t);
+    int32_t (*dir_tick)(RenHdcTriggerDirector *, uint8_t, uint32_t, uint8_t *);
+
+    int32_t (*game_audio_sync_store)(RenHdcDualSenseDsp *, const RenHdcStore *);
+    int32_t (*game_audio_route)(const RenHdcDualSenseDsp *, const RenHdcStore *, int32_t);
+    int32_t (*game_audio_push)(RenHdcDualSenseDsp *, uint32_t, int32_t, const float *, size_t, int32_t, int32_t);
+    int32_t (*game_audio_headphones)(RenHdcDualSenseDsp *, int32_t);
+
+    RenHdcSoundTable *(*snd_create)(void);
+    void (*snd_destroy)(RenHdcSoundTable *);
+    int32_t (*snd_add_bars)(RenHdcSoundTable *, const uint8_t *, size_t);
+    int32_t (*snd_set_rules)(RenHdcSoundTable *, const char *);
+    int32_t (*snd_classify_wave)(const RenHdcSoundTable *, const uint8_t *, size_t);
+    int32_t (*snd_name_of)(const RenHdcSoundTable *, uint32_t, char *, size_t);
+
     /* Xbox One S rumble & Direct mode */
     RenHdcXboxRumble *(*xb_create)(bool);
     void (*xb_destroy)(RenHdcXboxRumble *);
@@ -317,6 +341,15 @@ static const RenHdcOption *rh_opts = NULL;
 static int32_t rh_opt_count = 0;
 static int32_t rh_opt_stride = 0;
 static RenHdcStore *rh_store = NULL;
+static RenHdcTriggerDirector *rh_dir = NULL;
+static RenHdcSoundTable *rh_snd_tbl = NULL;
+static volatile LONG rh_director_ready = 0;
+static volatile LONG rh_snd_tbl_ready = 0;
+static volatile LONG rh_load_tried_fast = 0;
+
+static uint32_t rh_now_ms(void) {
+    return (uint32_t)((hos_now_ns() / 1000) / 1000);
+}
 
 typedef struct RhUserOpts {
     int enable_hd_rumble;
@@ -719,6 +752,7 @@ typedef struct RhDsSlot {
     uint8_t preset_last[2][11];   /* the last bytes a running preset sent (6a: back after a layer-1 effect) */
     uint8_t tri_last[2][11];
     int tri_last_valid[2];
+    int dir_active[2];
     uint8_t bt_effect[2][11];
     int bt_effect_set[2];
     int64_t at[2];
@@ -731,6 +765,7 @@ static uint32_t rh_claimed_audio_devs[RH_MAX_PADS];
 static volatile LONG rh_presets_ready = 0;
 static volatile LONG rh_preset_packed[2];
 static volatile LONG rh_preset_gen[2];
+static volatile LONG rh_preset_manual[2];
 
 /* ---- Xbox One S state ---- */
 static SRWLOCK rh_xb_lock = SRWLOCK_INIT;
@@ -914,6 +949,47 @@ static int rh_has_trigger_preset_api(void) {
     return rh.preset_create && rh.preset_destroy && rh.preset_set && rh.preset_tick;
 }
 
+static int rh_has_trigger_director_api(void) {
+    return rh.dir_create && rh.dir_destroy && rh.dir_intent && rh.dir_item &&
+           rh.dir_item_by_code && rh.dir_set_item_rules && rh.dir_pull &&
+           rh.dir_ammo && rh.dir_game_rumble && rh.dir_tick;
+}
+
+static int rh_has_sound_table_api(void) {
+    return rh.snd_create && rh.snd_destroy && rh.snd_add_bars &&
+           rh.snd_set_rules && rh.snd_classify_wave && rh.snd_name_of;
+}
+
+static void rh_ds_sync_game_audio_dsp(RenHdcDualSenseDsp *dsp) {
+    if (!dsp || !rh.game_audio_sync_store) return;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_store) {
+        rh.game_audio_sync_store(dsp, rh_store);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+static void rh_ds_sync_game_audio_slot(int slot_idx) {
+    if (slot_idx < 0 || slot_idx >= RH_MAX_PADS || !rh.game_audio_sync_store) return;
+    RhDsSlot *slot = &rh_ds_slots[slot_idx];
+    AcquireSRWLockShared(&slot->dsp_lock);
+    if (slot->dsp) {
+        AcquireSRWLockShared(&rh_store_lock);
+        if (rh_store) {
+            rh.game_audio_sync_store(slot->dsp, rh_store);
+        }
+        ReleaseSRWLockShared(&rh_store_lock);
+    }
+    ReleaseSRWLockShared(&slot->dsp_lock);
+}
+
+static void rh_game_audio_sync_all(void) {
+    if (!rh.game_audio_sync_store) return;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        rh_ds_sync_game_audio_slot(i);
+    }
+}
+
 static int rh_has_hd_haptics_api(void) {
     return rh.ds_set_speaker && rh.hd_speaker_block && rh.hd_trigger_block &&
            rh.tri_create && rh.tri_destroy && rh.tri_update;
@@ -959,12 +1035,14 @@ static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
                 slot->preset_active[s] = 0;
                 slot->pulse_until_ms[s] = 0;
                 slot->tri_last_valid[s] = 0;
+                slot->dir_active[s] = 0;
                 memset(slot->tri_last[s], 0, sizeof(slot->tri_last[s]));
                 slot->tri_last[s][0] = 0x05;
             }
         }
     } else {
         for (int s = 0; s < 2; s++) {
+            slot->dir_active[s] = 0;
             if (slot->tri[s]) {
                 rh.tri_destroy(slot->tri[s]);
                 slot->tri[s] = NULL;
@@ -1394,7 +1472,8 @@ static void rh_ds_restart_bt(int slot_idx) {
 
 static const uint8_t OFF_EFFECT11[11] = {0x05};
 
-static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right) {
+static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right,
+                               int use_dir, int dir_ticked, const uint8_t dir_out[11], int hd_trig_on) {
     if (slot_idx < 0 || slot_idx >= RH_MAX_PADS) return;
     RhDsSlot *slot = &rh_ds_slots[slot_idx];
     if (!rh.tri_update) return;
@@ -1448,59 +1527,92 @@ static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right) {
             memcpy(slot->tri_last[is_right], tri_eff, 11);
             slot->tri_last_valid[is_right] = (tri_eff[0] != 0x05);
         }
-        if (slot->preset[is_right] && rh.preset_set && rh.preset_tick) {
-            LONG g = InterlockedCompareExchange(&rh_preset_gen[is_right], 0, 0);
-            if (g != slot->preset_gen[is_right]) {
-                slot->preset_gen[is_right] = g;
-                LONG packed = InterlockedCompareExchange(&rh_preset_packed[is_right], 0, 0);
-                uint8_t pid = (uint8_t)((packed >> 16) & 0xFF);
-                float plvl = (float)(packed & 0xFFFF) / 1000.0f;
-                rh.preset_set(slot->preset[is_right], pid, plvl, now_ms);
-                if (pid == 12) {   /* IMPACT_PULSE: for RH_PULSE_BEATS_TRI_MS it beats layer 1 (plan 143 6c round 1) */
-                    slot->pulse_until_ms[is_right] = now_ms + RH_PULSE_BEATS_TRI_MS;
-                    if (now_ms - pulse_log_ms[is_right] >= 200) {
-                        pulse_log_ms[is_right] = now_ms;
-                        log_pulse = 1;
-                        log_pulse_tri = slot->tri_last_valid[is_right];
+        if (use_dir) {
+            if (slot->preset[is_right] && rh.preset_set && rh.preset_tick) {
+                LONG g = InterlockedCompareExchange(&rh_preset_gen[is_right], 0, 0);
+                int had_manual = slot->preset_active[is_right] || slot->pulse_until_ms[is_right] != 0;
+                if (g != slot->preset_gen[is_right] || had_manual) {
+                    uint8_t tmp11[11];
+                    slot->preset_gen[is_right] = g;
+                    rh.preset_set(slot->preset[is_right], RENHDRUM_TRIG_OFF, 0.0f, now_ms);
+                    (void)rh.preset_tick(slot->preset[is_right], now_ms, tmp11);
+                    slot->preset_active[is_right] = 0;
+                    slot->pulse_until_ms[is_right] = 0;
+                    if (had_manual && !dir_ticked) {
+                        memcpy(effect11, slot->tri_last_valid[is_right] ? slot->tri_last[is_right] : OFF_EFFECT11, 11);
+                        changed = 1;
                     }
                 }
             }
-            const int in_pulse = slot->pulse_until_ms[is_right] && now_ms < slot->pulse_until_ms[is_right];
-            uint8_t p11[11];
-            int pt = rh.preset_tick(slot->preset[is_right], now_ms, p11);
-            /* Which bytes go out (plan 143 6c round 7), in this order: (a) a pulse is on: the preset's bytes; (b) layer 1 (the game's
-               rumble-following trigger) has an effect: its new bytes whenever they change, whatever the preset does; (c) layer 1 has
-               none: the preset's bytes (Off too); (d) layer 1 just went Off: the running preset's last bytes, else Off. */
-            if (pt == 1) {
-                slot->preset_active[is_right] = p11[0] != 0x05;
-                if (slot->preset_active[is_right]) memcpy(slot->preset_last[is_right], p11, 11);
-            }
-            if (in_pulse && pt == 1) {
-                memcpy(effect11, p11, 11);
+            if (dir_ticked) {
+                memcpy(effect11, dir_out, 11);
                 changed = 1;
-            } else if (in_pulse) {
-                /* pulse holds the trigger */
-            } else if (slot->tri_last_valid[is_right]) {
-                if (tri_changed == 1) memcpy(effect11, tri_eff, 11), changed = 1;
-            } else if (pt == 1) {
-                memcpy(effect11, p11, 11);
-                changed = 1;
-            } else if (tri_changed == 1) {
-                memcpy(effect11, slot->preset_active[is_right] ? slot->preset_last[is_right] : OFF_EFFECT11, 11);
+                slot->dir_active[is_right] = (dir_out[0] != 0x05);
+            } else if (!slot->dir_active[is_right] && !changed && tri_changed == 1) {
+                memcpy(effect11, tri_eff, 11);
                 changed = 1;
             }
-            /* The pulse is over: give the trigger back to layer 1 if it has an effect, else the running preset, else Off. */
-            if (slot->pulse_until_ms[is_right] && !in_pulse) {
-                slot->pulse_until_ms[is_right] = 0;
-                if (!changed) {
-                    memcpy(effect11, slot->tri_last_valid[is_right] ? slot->tri_last[is_right]
-                                     : slot->preset_active[is_right] ? slot->preset_last[is_right] : OFF_EFFECT11, 11);
+        } else {
+            int was_dir = slot->dir_active[is_right];
+            slot->dir_active[is_right] = 0;
+            if (slot->preset[is_right] && rh.preset_set && rh.preset_tick) {
+                LONG g = InterlockedCompareExchange(&rh_preset_gen[is_right], 0, 0);
+                if (g != slot->preset_gen[is_right]) {
+                    slot->preset_gen[is_right] = g;
+                    LONG packed = InterlockedCompareExchange(&rh_preset_packed[is_right], 0, 0);
+                    uint8_t pid = (uint8_t)((packed >> 16) & 0xFF);
+                    float plvl = (float)(packed & 0xFFFF) / 1000.0f;
+                    rh.preset_set(slot->preset[is_right], pid, plvl, now_ms);
+                    if (pid == 12) {   /* IMPACT_PULSE: for RH_PULSE_BEATS_TRI_MS it beats layer 1 (plan 143 6c round 1) */
+                        slot->pulse_until_ms[is_right] = now_ms + RH_PULSE_BEATS_TRI_MS;
+                        if (now_ms - pulse_log_ms[is_right] >= 200) {
+                            pulse_log_ms[is_right] = now_ms;
+                            log_pulse = 1;
+                            log_pulse_tri = slot->tri_last_valid[is_right];
+                        }
+                    }
+                }
+                const int in_pulse = slot->pulse_until_ms[is_right] && now_ms < slot->pulse_until_ms[is_right];
+                uint8_t p11[11];
+                int pt = rh.preset_tick(slot->preset[is_right], now_ms, p11);
+                /* Which bytes go out (plan 143 6c round 7), in this order: (a) a pulse is on: the preset's bytes; (b) layer 1 (the game's
+                   rumble-following trigger) has an effect: its new bytes whenever they change, whatever the preset does; (c) layer 1 has
+                   none: the preset's bytes (Off too); (d) layer 1 just went Off: the running preset's last bytes, else Off. */
+                if (pt == 1) {
+                    slot->preset_active[is_right] = p11[0] != 0x05;
+                    if (slot->preset_active[is_right]) memcpy(slot->preset_last[is_right], p11, 11);
+                }
+                if (in_pulse && pt == 1) {
+                    memcpy(effect11, p11, 11);
+                    changed = 1;
+                } else if (in_pulse) {
+                    /* pulse holds the trigger */
+                } else if (slot->tri_last_valid[is_right]) {
+                    if (tri_changed == 1) memcpy(effect11, tri_eff, 11), changed = 1;
+                } else if (pt == 1) {
+                    memcpy(effect11, p11, 11);
+                    changed = 1;
+                } else if (tri_changed == 1) {
+                    memcpy(effect11, slot->preset_active[is_right] ? slot->preset_last[is_right] : OFF_EFFECT11, 11);
                     changed = 1;
                 }
+                /* The pulse is over: give the trigger back to layer 1 if it has an effect, else the running preset, else Off. */
+                if (slot->pulse_until_ms[is_right] && !in_pulse) {
+                    slot->pulse_until_ms[is_right] = 0;
+                    if (!changed) {
+                        memcpy(effect11, slot->tri_last_valid[is_right] ? slot->tri_last[is_right]
+                                         : slot->preset_active[is_right] ? slot->preset_last[is_right] : OFF_EFFECT11, 11);
+                        changed = 1;
+                    }
+                }
+            } else if (tri_changed == 1) {
+                memcpy(effect11, tri_eff, 11);
+                changed = 1;
             }
-        } else if (tri_changed == 1) {
-            memcpy(effect11, tri_eff, 11);
-            changed = 1;
+            if (was_dir && !hd_trig_on && !changed) {
+                memcpy(effect11, slot->tri_last_valid[is_right] ? slot->tri_last[is_right] : OFF_EFFECT11, 11);
+                changed = 1;
+            }
         }
         bt36 = slot->bt_report36;
         joy = slot->joy;
@@ -1589,6 +1701,7 @@ static int rh_ds_detach_slot(int slot_idx, int untrack_pad) {
     slot->preset_active[0] = slot->preset_active[1] = 0;
     slot->pulse_until_ms[0] = slot->pulse_until_ms[1] = 0;
     slot->tri_last_valid[0] = slot->tri_last_valid[1] = 0;
+    slot->dir_active[0] = slot->dir_active[1] = 0;
     memset(slot->tri_last, 0, sizeof(slot->tri_last));
     InterlockedExchange(&slot->bt_run, 0);
     ReleaseSRWLockExclusive(&slot->lock);
@@ -2010,6 +2123,11 @@ static DWORD WINAPI rh_worker(void *arg) {
         ReleaseSRWLockExclusive(&rh_sv_lock);
 
         /* 4. DualSense slots: watchdog, audio open/loss recovery, BT restart, trigger kick */
+        int dir_eval_done = 0;
+        int dir_use_side[2] = {0, 0};
+        int dir_ticked[2] = {0, 0};
+        uint8_t dir_out[2][11] = {{0}, {0}};
+        int hd_trig_on = 1;
         for (int i = 0; i < RH_MAX_PADS; i++) {
             RhDsSlot *slot = &rh_ds_slots[i];
             int need_audio_retry = 0;
@@ -2115,8 +2233,25 @@ static DWORD WINAPI rh_worker(void *arg) {
                 rh_ds_restart_bt(i);
             }
             if (has_tri) {
-                rh_ds_trigger_step(i, now_us, 0);
-                rh_ds_trigger_step(i, now_us, 1);
+                if (!dir_eval_done) {
+                    dir_eval_done = 1;
+                    uint32_t now_ms = (uint32_t)(now_us / 1000);
+                    AcquireSRWLockShared(&rh_store_lock);
+                    hd_trig_on = rh_store_get_locked("dualsense_haptics", 1) != 0 &&
+                                 rh_store_get_locked("dualsense_hd_haptics", 1) != 0 &&
+                                 rh_store_get_locked("dualsense_hd_triggers", 1) != 0;
+                    if (rh_dir && rh.dir_tick && hd_trig_on) {
+                        for (int s = 0; s < 2; s++) {
+                            if (InterlockedCompareExchange(&rh_preset_manual[s], 0, 0) == 0) {
+                                dir_use_side[s] = 1;
+                                dir_ticked[s] = (rh.dir_tick(rh_dir, (uint8_t)s, now_ms, dir_out[s]) == 1) ? 1 : 0;
+                            }
+                        }
+                    }
+                    ReleaseSRWLockShared(&rh_store_lock);
+                }
+                rh_ds_trigger_step(i, now_us, 0, dir_use_side[0], dir_ticked[0], dir_out[0], hd_trig_on);
+                rh_ds_trigger_step(i, now_us, 1, dir_use_side[1], dir_ticked[1], dir_out[1], hd_trig_on);
             }
         }
 
@@ -2268,6 +2403,7 @@ static void rh_apply_settings_live(void) {
             RenHdcDualSenseDsp *new_dsp = rh.ds_create(u.dualsense_volume, u.dualsense_crisp_notes != 0);
             if (new_dsp) {
                 RenHdcDualSenseDsp *old_dsp = new_dsp;
+                rh_ds_sync_game_audio_dsp(new_dsp);
                 AcquireSRWLockExclusive(&slot->lock);
                 if (slot->active && slot->dsp) {
                     if (rh.ds_set_speaker && (slot->speaker_on || (slot->is_bt && slot->bt_report36))) {
@@ -2285,6 +2421,7 @@ static void rh_apply_settings_live(void) {
             }
         }
         rh_ds_sync_hd_haptics_slot(i);
+        rh_ds_sync_game_audio_slot(i);
     }
 
     /* 3. Xbox live reconfigure */
@@ -2379,6 +2516,7 @@ int rh_load(void) {
 
     if (rh_env_disabled()) {
         hos_log("renhdrum: off (env)");
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2388,6 +2526,7 @@ int rh_load(void) {
     if (exe_len == 0 || exe_len >= MAX_PATH) {
         hos_log("renhdrum: off (cannot resolve exe path)");
         snprintf(rh_load_err, sizeof(rh_load_err), "Cannot locate renhdrum.dll: normal rumble");
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2398,6 +2537,7 @@ int rh_load(void) {
     if (!slash) {
         hos_log("renhdrum: off (cannot resolve exe directory)");
         snprintf(rh_load_err, sizeof(rh_load_err), "Cannot locate renhdrum.dll: normal rumble");
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2405,6 +2545,7 @@ int rh_load(void) {
     if (dir_len + 16 > MAX_PATH) {
         hos_log("renhdrum: off (dll path too long)");
         snprintf(rh_load_err, sizeof(rh_load_err), "renhdrum.dll path too long: normal rumble");
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2425,6 +2566,7 @@ int rh_load(void) {
     if (!rh.dll) {
         hos_log("renhdrum: off (renhdrum.dll not found beside exe)");
         snprintf(rh_load_err, sizeof(rh_load_err), "renhdrum.dll not found beside exe: normal rumble");
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2447,6 +2589,7 @@ int rh_load(void) {
         FreeLibrary(rh.dll);
         memset(&rh, 0, sizeof(rh));
         rh.tried = 1;
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2461,6 +2604,7 @@ int rh_load(void) {
         FreeLibrary(rh.dll);
         memset(&rh, 0, sizeof(rh));
         rh.tried = 1;
+        InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
@@ -2503,6 +2647,30 @@ int rh_load(void) {
     rh_load_proc(&rh.hd_speaker_block, rh.dll, "renhdrum_hd_haptics_speaker_block");
     rh_load_proc(&rh.hd_trigger_block, rh.dll, "renhdrum_hd_haptics_trigger_block");
 
+    /* Optional HD Haptics+ exports (TriggerDirector, Game Audio, SoundTable) */
+    rh_load_proc(&rh.dir_create, rh.dll, "renhdrum_trigger_director_create");
+    rh_load_proc(&rh.dir_destroy, rh.dll, "renhdrum_trigger_director_destroy");
+    rh_load_proc(&rh.dir_intent, rh.dll, "renhdrum_trigger_director_intent");
+    rh_load_proc(&rh.dir_item, rh.dll, "renhdrum_trigger_director_item");
+    rh_load_proc(&rh.dir_item_by_code, rh.dll, "renhdrum_trigger_director_item_by_code");
+    rh_load_proc(&rh.dir_set_item_rules, rh.dll, "renhdrum_trigger_director_set_item_rules");
+    rh_load_proc(&rh.dir_pull, rh.dll, "renhdrum_trigger_director_pull");
+    rh_load_proc(&rh.dir_ammo, rh.dll, "renhdrum_trigger_director_ammo");
+    rh_load_proc(&rh.dir_game_rumble, rh.dll, "renhdrum_trigger_director_game_rumble");
+    rh_load_proc(&rh.dir_tick, rh.dll, "renhdrum_trigger_director_tick");
+
+    rh_load_proc(&rh.game_audio_sync_store, rh.dll, "renhdrum_game_audio_sync_store");
+    rh_load_proc(&rh.game_audio_route, rh.dll, "renhdrum_game_audio_route");
+    rh_load_proc(&rh.game_audio_push, rh.dll, "renhdrum_game_audio_push");
+    rh_load_proc(&rh.game_audio_headphones, rh.dll, "renhdrum_game_audio_headphones");
+
+    rh_load_proc(&rh.snd_create, rh.dll, "renhdrum_sound_table_create");
+    rh_load_proc(&rh.snd_destroy, rh.dll, "renhdrum_sound_table_destroy");
+    rh_load_proc(&rh.snd_add_bars, rh.dll, "renhdrum_sound_table_add_bars");
+    rh_load_proc(&rh.snd_set_rules, rh.dll, "renhdrum_sound_table_set_rules");
+    rh_load_proc(&rh.snd_classify_wave, rh.dll, "renhdrum_sound_table_classify_wave");
+    rh_load_proc(&rh.snd_name_of, rh.dll, "renhdrum_sound_table_name_of");
+
     /* Optional Xbox One S & Direct exports */
     rh_load_proc(&rh.xb_create, rh.dll, "renhdrum_xbox_rumble_create");
     rh_load_proc(&rh.xb_destroy, rh.dll, "renhdrum_xbox_rumble_destroy");
@@ -2529,6 +2697,8 @@ int rh_load(void) {
     rh_load_proc(&rh.pro2_silent, rh.dll, "renhdrum_pro2_silent_report");
 
     int ini_enable = 1;
+    int dir_created = 0;
+    int snd_created = 0;
     AcquireSRWLockExclusive(&rh_store_lock);
     if (rh.options) {
         rh_opts = rh.options(&rh_opt_count, &rh_opt_stride);
@@ -2538,13 +2708,31 @@ int rh_load(void) {
         rh_ini_load_locked();
         ini_enable = rh_store_get_locked("enable_hd_rumble", 1);
     }
+    if (rh_has_trigger_director_api() && !rh_dir) {
+        rh_dir = rh.dir_create();
+        dir_created = (rh_dir != NULL);
+    }
+    if (rh_has_sound_table_api() && !rh_snd_tbl) {
+        rh_snd_tbl = rh.snd_create();
+        snd_created = (rh_snd_tbl != NULL);
+    }
     ReleaseSRWLockExclusive(&rh_store_lock);
+
+    if (dir_created) {
+        InterlockedExchange(&rh_director_ready, 1);
+        hos_log("renhdrum: trigger director on");
+    }
+    if (snd_created) {
+        InterlockedExchange(&rh_snd_tbl_ready, 1);
+    }
 
     if (InterlockedCompareExchange(&rh_enabled_host_set, 0, 0) == 0) {
         InterlockedExchange(&rh_enabled, ini_enable ? 1 : 0);
     }
 
+    InterlockedExchange(&rh_load_tried_fast, 1);
     ReleaseSRWLockExclusive(&rh_init_lock);
+    rh_game_audio_sync_all();
     return 1;
 }
 
@@ -2748,6 +2936,7 @@ void rh_attach(void *pad) {
                 hos_log("renhdrum: off (dualsense dsp create failed)");
                 return;
             }
+            rh_ds_sync_game_audio_dsp(dsp);
 
             int64_t now_us = hos_now_ns() / 1000;
             AcquireSRWLockExclusive(&slot->lock);
@@ -2780,6 +2969,7 @@ void rh_attach(void *pad) {
             slot->preset_active[0] = slot->preset_active[1] = 0;
             slot->pulse_until_ms[0] = slot->pulse_until_ms[1] = 0;
             slot->tri_last_valid[0] = slot->tri_last_valid[1] = 0;
+            slot->dir_active[0] = slot->dir_active[1] = 0;
             memset(slot->tri_last, 0, sizeof(slot->tri_last));
             slot->tri_last[0][0] = 0x05;
             slot->tri_last[1][0] = 0x05;
@@ -2816,6 +3006,7 @@ void rh_attach(void *pad) {
             hos_log("renhdrum: off (dualsense dsp create failed)");
             return;
         }
+        rh_ds_sync_game_audio_dsp(dsp);
 
         AcquireSRWLockExclusive(&slot->lock);
         if (slot->active) {
@@ -2848,6 +3039,7 @@ void rh_attach(void *pad) {
         slot->preset_active[0] = slot->preset_active[1] = 0;
         slot->pulse_until_ms[0] = slot->pulse_until_ms[1] = 0;
         slot->tri_last_valid[0] = slot->tri_last_valid[1] = 0;
+        slot->dir_active[0] = slot->dir_active[1] = 0;
         memset(slot->tri_last, 0, sizeof(slot->tri_last));
         slot->tri_last[0][0] = 0x05;
         slot->tri_last[1][0] = 0x05;
@@ -2995,6 +3187,23 @@ int rh_detach(void *pad) {
 
 void rh_shutdown(void) {
     rh_detach_engines(NULL, 1);
+
+    InterlockedExchange(&rh_director_ready, 0);
+    InterlockedExchange(&rh_snd_tbl_ready, 0);
+    InterlockedExchange(&rh_preset_manual[0], 0);
+    InterlockedExchange(&rh_preset_manual[1], 0);
+
+    RenHdcTriggerDirector *dir = NULL;
+    RenHdcSoundTable *tbl = NULL;
+    AcquireSRWLockExclusive(&rh_store_lock);
+    dir = rh_dir;
+    rh_dir = NULL;
+    tbl = rh_snd_tbl;
+    rh_snd_tbl = NULL;
+    ReleaseSRWLockExclusive(&rh_store_lock);
+
+    if (dir && rh.dir_destroy) rh.dir_destroy(dir);
+    if (tbl && rh.snd_destroy) rh.snd_destroy(tbl);
 }
 
 void rh_cleanup(void) {
@@ -3130,6 +3339,7 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
     ReleaseSRWLockExclusive(&rh_pro2_lock);
 
     /* DualSense slots (DSP + reactive trigger sample; trigger packets go out from rh_worker only) */
+    int game_amp_updated = 0;
     for (int i = 0; i < RH_MAX_PADS; i++) {
         RhDsSlot *slot = &rh_ds_slots[i];
         AcquireSRWLockExclusive(&slot->lock);
@@ -3156,6 +3366,7 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
                         m = m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m);
                         InterlockedExchange(&rh_game_amp_milli[side], (LONG)(m * 1000.0f + 0.5f));
                         InterlockedExchange64(&rh_game_amp_us[side], now_us);
+                        game_amp_updated = 1;
                     }
                 }
                 slot->at[side] = now_us;
@@ -3164,6 +3375,15 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
             }
         }
         ReleaseSRWLockExclusive(&slot->lock);
+    }
+    if (game_amp_updated && InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0) {
+        float amp = rh_game_rumble_amp();
+        uint32_t now_ms = (uint32_t)(now_us / 1000);
+        AcquireSRWLockShared(&rh_store_lock);
+        if (rh_dir && rh.dir_game_rumble) {
+            rh.dir_game_rumble(rh_dir, amp, now_ms);
+        }
+        ReleaseSRWLockShared(&rh_store_lock);
     }
 
     /* Xbox One S */
@@ -3308,7 +3528,12 @@ int rh_option_set(const char *key, int value) {
     if (!key) return RENHDRUM_ERR_NULL_PTR;
     rh_load();
     int32_t res = RENHDRUM_ERR_INVALID_ARG;
+    int is_hd_triggers = strcmp(key, "dualsense_hd_triggers") == 0;
+    int prev_triggers = 1;
     AcquireSRWLockExclusive(&rh_store_lock);
+    if (is_hd_triggers) {
+        prev_triggers = rh_store_get_locked("dualsense_hd_triggers", 1) != 0 ? 1 : 0;
+    }
     if (rh_store && rh.store_set) {
         res = rh.store_set(rh_store, key, (int32_t)value);
     }
@@ -3318,13 +3543,27 @@ int rh_option_set(const char *key, int value) {
     if (strcmp(key, "enable_hd_rumble") == 0) {
         rh_set_enabled(value != 0);
     }
+    if (is_hd_triggers) {
+        int on = value != 0 ? 1 : 0;
+        if (prev_triggers != on) {
+            hos_log("renhdrum: hd triggers %s", on ? "on" : "off");
+            if (!on) {
+                rh_trigger_preset(0, RENHDRUM_TRIG_OFF, 0.0f);
+                rh_trigger_preset(1, RENHDRUM_TRIG_OFF, 0.0f);
+                rh_trigger_intent(0, RENHDRUM_INTENT_NONE, 0.0f);
+                rh_trigger_intent(1, RENHDRUM_INTENT_NONE, 0.0f);
+            }
+        }
+    }
     rh_apply_settings_live();
     rh_ini_save();
     return RENHDRUM_OK;
 }
 
 void rh_trigger_preset(int side, uint8_t id, float level) {
-    if ((side != 0 && side != 1) || InterlockedCompareExchange(&rh_presets_ready, 0, 0) == 0) return;
+    if (side != 0 && side != 1) return;
+    InterlockedExchange(&rh_preset_manual[side], (id == RENHDRUM_TRIG_OFF) ? 0 : 1);
+    if (InterlockedCompareExchange(&rh_presets_ready, 0, 0) == 0) return;
     int lvl_milli = 0;
     if (level > 0.0f) {
         lvl_milli = (level >= 1.0f) ? 1000 : (int)(level * 1000.0f + 0.5f);
@@ -3333,10 +3572,22 @@ void rh_trigger_preset(int side, uint8_t id, float level) {
     InterlockedIncrement(&rh_preset_gen[side]);
 }
 
+int rh_hd_triggers_on(void) {
+    rh_load();
+    AcquireSRWLockShared(&rh_store_lock);
+    int on = rh_store_get_locked("dualsense_haptics", 1) != 0 &&
+             rh_store_get_locked("dualsense_hd_haptics", 1) != 0 &&
+             rh_store_get_locked("dualsense_hd_triggers", 1) != 0;
+    ReleaseSRWLockShared(&rh_store_lock);
+    return on ? 1 : 0;
+}
+
 void rh_option_reset(void) {
     rh_load();
     int32_t res = RENHDRUM_ERR_INVALID_ARG;
+    int prev_triggers = 1;
     AcquireSRWLockExclusive(&rh_store_lock);
+    prev_triggers = rh_store_get_locked("dualsense_hd_triggers", 1) != 0 ? 1 : 0;
     if (rh_store && rh.store_reset) {
         res = rh.store_reset(rh_store);
     }
@@ -3344,6 +3595,183 @@ void rh_option_reset(void) {
     if (res != RENHDRUM_OK) return;
 
     rh_set_enabled(1);
+    if (!prev_triggers) {
+        hos_log("renhdrum: hd triggers on");
+    }
     rh_apply_settings_live();
     rh_ini_save();
+}
+
+/* ---- HD Haptics+ thin wrappers (TriggerDirector, Game Audio, SoundTable) ---- */
+int rh_trigger_director_ok(void) {
+    if (InterlockedCompareExchange(&rh_load_tried_fast, 0, 0) == 0) rh_load();
+    return InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0 ? 1 : 0;
+}
+
+int rh_trigger_item_rules(const char *rules) {
+    if (!rules) return RENHDRUM_ERR_NULL_PTR;
+    rh_load();
+    int res = 0;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_set_item_rules) {
+        res = (int)rh.dir_set_item_rules(rh_dir, rules);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+    return res;
+}
+
+void rh_trigger_item_code(int side, int32_t code) {
+    if ((side != 0 && side != 1) || InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_item_by_code) {
+        rh.dir_item_by_code(rh_dir, (uint8_t)side, code);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+void rh_trigger_item(int side, int kind) {
+    if ((side != 0 && side != 1) || kind < 0 || kind > 255) return;
+    if (InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_item) {
+        rh.dir_item(rh_dir, (uint8_t)side, (uint8_t)kind);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+void rh_trigger_pull(int side, float depth01) {
+    if ((side != 0 && side != 1) || InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    uint32_t now_ms = rh_now_ms();
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_pull) {
+        rh.dir_pull(rh_dir, (uint8_t)side, depth01, now_ms);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+void rh_trigger_ammo(int side, int32_t n) {
+    if ((side != 0 && side != 1) || InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_ammo) {
+        rh.dir_ammo(rh_dir, (uint8_t)side, n);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+void rh_trigger_intent(int side, int intent, float level) {
+    if ((side != 0 && side != 1) || intent < 0 || intent > 255) return;
+    if (InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    uint32_t now_ms = rh_now_ms();
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_intent) {
+        rh.dir_intent(rh_dir, (uint8_t)side, (uint8_t)intent, level, now_ms);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+int rh_game_audio_route(int cls) {
+    if (InterlockedCompareExchange(&rh_load_tried_fast, 0, 0) == 0) rh_load();
+    if (!rh.game_audio_route) return RENHDRUM_ROUTE_MAIN;
+    int mask = 0;
+    int any = 0;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        RhDsSlot *slot = &rh_ds_slots[i];
+        AcquireSRWLockShared(&slot->dsp_lock);
+        if (slot->dsp) {
+            AcquireSRWLockShared(&rh_store_lock);
+            int32_t r = rh.game_audio_route(slot->dsp, rh_store, (int32_t)cls);
+            ReleaseSRWLockShared(&rh_store_lock);
+            if (r > 0) mask |= (int)r;
+            any = 1;
+        }
+        ReleaseSRWLockShared(&slot->dsp_lock);
+    }
+    if (!any) {
+        AcquireSRWLockShared(&rh_store_lock);
+        int32_t r = rh.game_audio_route(NULL, rh_store, (int32_t)cls);
+        ReleaseSRWLockShared(&rh_store_lock);
+        if (r > 0) mask = (int)r;
+    }
+    return mask > 0 ? mask : RENHDRUM_ROUTE_MAIN;
+}
+
+int rh_game_audio_push(uint32_t voice_id, int cls, const float *pcm, size_t frames, int channels, int rate) {
+    if (!rh.game_audio_push || !pcm || frames == 0) return 0;
+    if (InterlockedCompareExchange(&rh_enabled, 1, 1) == 0) return 0;
+    int pushed = 0;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        RhDsSlot *slot = &rh_ds_slots[i];
+        AcquireSRWLockShared(&slot->dsp_lock);
+        if (slot->dsp) {
+            if (rh.game_audio_push(slot->dsp, voice_id, (int32_t)cls, pcm, frames, (int32_t)channels, (int32_t)rate) == RENHDRUM_OK) {
+                pushed++;
+            }
+        }
+        ReleaseSRWLockShared(&slot->dsp_lock);
+    }
+    return pushed;
+}
+
+void rh_game_audio_headphones(int plugged) {
+    if (!rh.game_audio_headphones) return;
+    int32_t p = plugged ? 1 : 0;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        RhDsSlot *slot = &rh_ds_slots[i];
+        AcquireSRWLockShared(&slot->dsp_lock);
+        if (slot->dsp) {
+            rh.game_audio_headphones(slot->dsp, p);
+        }
+        ReleaseSRWLockShared(&slot->dsp_lock);
+    }
+}
+
+int rh_sound_table_add_bars(const uint8_t *bytes, size_t len) {
+    if (!bytes) return RENHDRUM_ERR_NULL_PTR;
+    rh_load();
+    int res = 0;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_snd_tbl && rh.snd_add_bars) {
+        res = (int)rh.snd_add_bars(rh_snd_tbl, bytes, len);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+    return res;
+}
+
+int rh_sound_table_rules(const char *rules) {
+    if (!rules) return RENHDRUM_ERR_NULL_PTR;
+    rh_load();
+    int res = 0;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_snd_tbl && rh.snd_set_rules) {
+        res = (int)rh.snd_set_rules(rh_snd_tbl, rules);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+    return res;
+}
+
+int rh_sound_classify(const uint8_t *wave_head, size_t len) {
+    if (!wave_head || InterlockedCompareExchange(&rh_snd_tbl_ready, 0, 0) == 0) {
+        return RENHDRUM_SND_NONE;
+    }
+    int cls = RENHDRUM_SND_NONE;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_snd_tbl && rh.snd_classify_wave) {
+        cls = (int)rh.snd_classify_wave(rh_snd_tbl, wave_head, len);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+    return cls;
+}
+
+int rh_sound_name_of(uint32_t crc, char *buf, size_t n) {
+    if (buf && n > 0) buf[0] = '\0';
+    if (!buf || n == 0 || InterlockedCompareExchange(&rh_snd_tbl_ready, 0, 0) == 0) {
+        return 0;
+    }
+    int len = 0;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_snd_tbl && rh.snd_name_of) {
+        len = (int)rh.snd_name_of(rh_snd_tbl, crc, buf, n);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+    return len;
 }

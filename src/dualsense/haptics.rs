@@ -1,3 +1,4 @@
+use super::game_audio::{soft_limit, GameAudioConfig, GameAudioMixer, SoundClass};
 use super::motor::{MotorPair, MotorStudio, MOTOR_BOOM_DRIVE, MOTOR_BOOM_NOISE, MOTOR_GLIDE_MS};
 use super::speaker::{SpeakerSide, SpkCoefs, SPEAKER_HP};
 use super::trigger_effect::DualSenseTriggerEffect;
@@ -158,6 +159,8 @@ pub struct DualSenseHapticsDsp {
     slot_frames_left: usize,
 
     speaker_gain: f32,
+    speaker_explicit_off: bool,
+    game_audio: GameAudioMixer,
     spk_left: SpeakerSide,
     spk_right: SpeakerSide,
     spk_hp_x: [f64; 2],
@@ -205,6 +208,8 @@ impl DualSenseHapticsDsp {
             slot_right: DualSenseSide::default(),
             slot_frames_left: 0,
             speaker_gain: 0.0,
+            speaker_explicit_off: false,
+            game_audio: GameAudioMixer::new(),
             spk_left: SpeakerSide::new_seeded(0x2545_F491, 0x9E37_79B9),
             spk_right: SpeakerSide::new_seeded(0x6C07_8965, 0x7F4A_7C15),
             spk_hp_x: [0.0; 2],
@@ -251,6 +256,40 @@ impl DualSenseHapticsDsp {
     #[inline]
     pub fn speaker_enabled(&self) -> bool {
         self.speaker_gain > 0.0
+    }
+
+    pub fn set_speaker_explicit_off(&mut self, off: bool) {
+        self.speaker_explicit_off = off;
+    }
+
+    pub fn set_game_audio_config(&mut self, config: GameAudioConfig) {
+        self.game_audio.set_config(config);
+    }
+
+    pub fn game_audio_config(&self) -> GameAudioConfig {
+        self.game_audio.config()
+    }
+
+    pub fn set_game_audio_headphones(&mut self, plugged: bool) {
+        self.game_audio.set_headphones(plugged);
+    }
+
+    pub fn push_game_audio(
+        &mut self,
+        voice_id: u32,
+        cls: SoundClass,
+        samples: &[f32],
+        channels: usize,
+        rate: u32,
+    ) {
+        if !self.grip {
+            self.game_audio.push(voice_id, cls, samples, channels, rate);
+        }
+    }
+
+    #[inline]
+    pub fn has_active_game_audio(&self) -> bool {
+        !self.grip && !self.speaker_explicit_off && self.game_audio.has_active_audio()
     }
 
     #[inline]
@@ -393,10 +432,18 @@ impl DualSenseHapticsDsp {
 
             let base = frame * DUALSENSE_CHANNELS;
             out_frames[base] = 0.0;
-            out_frames[base + 1] = if self.speaker_gain > 0.0 {
+            let tap = if self.speaker_gain > 0.0 {
                 self.next_speaker_sample(&spk)
             } else {
                 0.0
+            };
+            out_frames[base + 1] = if !self.grip && !self.speaker_explicit_off {
+                match self.game_audio.next_sample() {
+                    Some(game) => soft_limit(tap as f64 + game),
+                    None => tap,
+                }
+            } else {
+                tap
             };
             out_frames[base + DUALSENSE_LEFT_CHANNEL] = Self::next_sample(
                 &mut self.voice_left,

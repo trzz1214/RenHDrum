@@ -4,10 +4,10 @@ use std::slice;
 
 use crate::backend::NintendoHdEngine;
 use crate::dualsense::{
-    hd_haptics_speaker_block, hd_haptics_trigger_block, pack_ds5_effects_state, DualSenseBtPacker,
-    DualSenseHapticsDsp, DualSenseTriggerEffect, DualSenseTriggerInput, DualSenseTriggerProfile,
-    DualSenseTriggerProfileConfig, DS5_BT36_REPORT_SIZE, DS5_BT_HAPTICS_REPORT_SIZE,
-    DS5_EFFECTS_STATE_SIZE,
+    hd_haptics_speaker_block, hd_haptics_trigger_block, pack_ds5_effects_state, route_sound,
+    DualSenseBtPacker, DualSenseHapticsDsp, DualSenseTriggerEffect, DualSenseTriggerInput,
+    DualSenseTriggerProfile, DualSenseTriggerProfileConfig, SoundClass, DS5_BT36_REPORT_SIZE,
+    DS5_BT_HAPTICS_REPORT_SIZE, DS5_EFFECTS_STATE_SIZE, RENHDRUM_ROUTE_MAIN,
 };
 use crate::encoding::amfm::HdAmFmEncoding;
 use crate::encoding::click::{HdClickEncoding, HdClickKind, HdClickSide};
@@ -23,7 +23,7 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000601; // 0.6.1
+pub const RENHDRUM_VERSION: u32 = 0x000700; // 0.7.0
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
@@ -798,7 +798,10 @@ pub struct RenHdcDualSenseDsp {
     pub(crate) bt_packer: std::sync::Mutex<DualSenseBtPacker>,
     /// Crisp notes on the Bluetooth path (report 0x32), a setting apart from the wired one
     pub(crate) bt_crisp_notes: bool,
+    pub(crate) is_grip: bool,
     pub(crate) speaker_explicit: std::sync::atomic::AtomicBool,
+    pub(crate) speaker_on: std::sync::atomic::AtomicBool,
+    pub(crate) headphones_plugged: std::sync::atomic::AtomicBool,
     pub(crate) bt_auto_speaker: std::sync::atomic::AtomicBool,
     /// Saved `dualsense_hd_haptics_off` read once from file at creation; live changes come from shared memory.
     pub(crate) hd_off_saved: bool,
@@ -1055,7 +1058,10 @@ pub extern "C" fn renhdrum_dualsense_dsp_create(
             inner: std::sync::Mutex::new(DualSenseHapticsDsp::new(vol, crisp)),
             bt_packer: std::sync::Mutex::new(DualSenseBtPacker::default()),
             bt_crisp_notes: bt_crisp,
+            is_grip: false,
             speaker_explicit: std::sync::atomic::AtomicBool::new(false),
+            speaker_on: std::sync::atomic::AtomicBool::new(false),
+            headphones_plugged: std::sync::atomic::AtomicBool::new(false),
             bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
             hd_off_saved,
             valve_grip: std::sync::Mutex::new(ValveGripState::default()),
@@ -1097,7 +1103,10 @@ pub extern "C" fn renhdrum_valve_grip_dsp_create_ex(
             inner: std::sync::Mutex::new(DualSenseHapticsDsp::new_grip(vol, crisp)),
             bt_packer: std::sync::Mutex::new(DualSenseBtPacker::default()),
             bt_crisp_notes: crisp,
+            is_grip: true,
             speaker_explicit: std::sync::atomic::AtomicBool::new(false),
+            speaker_on: std::sync::atomic::AtomicBool::new(false),
+            headphones_plugged: std::sync::atomic::AtomicBool::new(false),
             bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
             hd_off_saved,
             valve_grip: std::sync::Mutex::new(ValveGripState::new(drift_compensation)),
@@ -1191,13 +1200,18 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_speaker(
         }
         {
             let mut guard = lock_recover(&(*dsp).inner);
+            let p = percent.clamp(0, 100);
             (*dsp)
                 .speaker_explicit
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             (*dsp)
+                .speaker_on
+                .store(p > 0, std::sync::atomic::Ordering::Relaxed);
+            (*dsp)
                 .bt_auto_speaker
                 .store(false, std::sync::atomic::Ordering::Relaxed);
-            guard.set_speaker(percent);
+            guard.set_speaker(p);
+            guard.set_speaker_explicit_off(p == 0);
             RENHDRUM_OK
         }
     })
@@ -1336,6 +1350,163 @@ pub unsafe extern "C" fn renhdrum_trigger_preset_tick(
         let mut guard = lock_recover(&(*h).inner);
         let mut buf = [0u8; 11];
         if guard.tick(now_ms, &mut buf) {
+            slice::from_raw_parts_mut(out11, 11).copy_from_slice(&buf);
+            1
+        } else {
+            0
+        }
+    })
+}
+
+/// High-level adaptive trigger director (Plan 162B). Manages L2 (`side = 0`) and R2 (`side = 1`).
+pub struct RenHdcTriggerDirector {
+    inner: std::sync::Mutex<crate::dualsense::TriggerDirector>,
+}
+
+#[no_mangle]
+pub extern "C" fn renhdrum_trigger_director_create() -> *mut RenHdcTriggerDirector {
+    ffi_guard(std::ptr::null_mut(), || {
+        Box::into_raw(Box::new(RenHdcTriggerDirector {
+            inner: std::sync::Mutex::new(crate::dualsense::TriggerDirector::new()),
+        }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_destroy(d: *mut RenHdcTriggerDirector) {
+    ffi_guard((), || {
+        if !d.is_null() {
+            drop(Box::from_raw(d));
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_intent(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    intent: u8,
+    level: f32,
+    now_ms: u32,
+) {
+    ffi_guard((), || {
+        if d.is_null() || side > 1 {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.intent(side, intent, level, now_ms);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_item(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    kind: u8,
+) {
+    ffi_guard((), || {
+        if d.is_null() || side > 1 {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.item(side, kind);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_item_by_code(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    code: i32,
+) {
+    ffi_guard((), || {
+        if d.is_null() || side > 1 {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.item_by_code(side, code);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_set_item_rules(
+    d: *mut RenHdcTriggerDirector,
+    rules: *const std::ffi::c_char,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if d.is_null() || rules.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let text = std::ffi::CStr::from_ptr(rules).to_string_lossy();
+        let mut guard = lock_recover(&(*d).inner);
+        let count = guard.set_item_rules(&text);
+        count.min(i32::MAX as usize) as i32
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_pull(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    depth01: f32,
+    now_ms: u32,
+) {
+    ffi_guard((), || {
+        if d.is_null() || side > 1 {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.pull(side, depth01, now_ms);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_ammo(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    n: i32,
+) {
+    ffi_guard((), || {
+        if d.is_null() || side > 1 {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.ammo(side, n);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_game_rumble(
+    d: *mut RenHdcTriggerDirector,
+    amp01: f32,
+    now_ms: u32,
+) {
+    ffi_guard((), || {
+        if d.is_null() {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.game_rumble(amp01, now_ms);
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_tick(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    now_ms: u32,
+    out11: *mut u8,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if d.is_null() || out11.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if side > 1 {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        let mut buf = [0u8; 11];
+        if guard.tick(side, now_ms, &mut buf) {
             slice::from_raw_parts_mut(out11, 11).copy_from_slice(&buf);
             1
         } else {
@@ -1618,6 +1789,9 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_build_bt_report(
                 .load(std::sync::atomic::Ordering::Relaxed)
         {
             inner.set_speaker(0);
+            (*dsp)
+                .speaker_on
+                .store(false, std::sync::atomic::Ordering::Relaxed);
         }
         if inner.crisp_notes != (*dsp).bt_crisp_notes {
             inner.set_crisp_notes((*dsp).bt_crisp_notes);
@@ -1665,6 +1839,10 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_build_bt36_report(
             if inner.speaker_enabled() != (target_pct > 0) {
                 inner.set_speaker(target_pct);
             }
+            inner.set_speaker_explicit_off(false);
+            (*dsp)
+                .speaker_on
+                .store(target_pct > 0, std::sync::atomic::Ordering::Relaxed);
             (*dsp)
                 .bt_auto_speaker
                 .store(target_pct > 0, std::sync::atomic::Ordering::Relaxed);
@@ -1678,6 +1856,254 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_build_bt36_report(
         i32::from(
             packer.build36_with_speaker(&mut inner, state, speaker_explicit || !hd_off, out) != 0,
         )
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_game_audio_sync_store(
+    dsp: *mut RenHdcDualSenseDsp,
+    store: *const crate::options::RenHdcStore,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if dsp.is_null() || store.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let cfg = (*store).game_audio_config();
+        let mut inner = lock_recover(&(*dsp).inner);
+        inner.set_game_audio_config(cfg);
+        RENHDRUM_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_game_audio_route(
+    dsp: *const RenHdcDualSenseDsp,
+    store: *const crate::options::RenHdcStore,
+    cls: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ROUTE_MAIN, || {
+        if dsp.is_null() {
+            return RENHDRUM_ROUTE_MAIN;
+        }
+        let dsp_ref = &*dsp;
+        let speaker_explicit = dsp_ref
+            .speaker_explicit
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let speaker_on = dsp_ref
+            .speaker_on
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let headphones = dsp_ref
+            .headphones_plugged
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let dsp_pad_ok = !dsp_ref.is_grip && !headphones && !(speaker_explicit && !speaker_on);
+        let (store_pad_ok, mode) = if !store.is_null() {
+            (*store).route_for_class(cls)
+        } else {
+            let inner = lock_recover(&dsp_ref.inner);
+            let cfg = inner.game_audio_config();
+            (cfg.enabled && cfg.volume_percent > 0, cfg.mode_for(cls))
+        };
+        route_sound(cls, mode, dsp_pad_ok && store_pad_ok)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_game_audio_push(
+    dsp: *mut RenHdcDualSenseDsp,
+    voice_id: u32,
+    cls: i32,
+    mono_or_stereo: *const f32,
+    frames: usize,
+    channels: i32,
+    rate: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if dsp.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let Some(sound_cls) = SoundClass::from_i32(cls) else {
+            return RENHDRUM_ERR_INVALID_ARG;
+        };
+        if channels != 1 && channels != 2 {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        if !(4000..=192_000).contains(&rate) {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        if frames == 0 {
+            return RENHDRUM_OK;
+        }
+        if mono_or_stereo.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let ch = channels as usize;
+        const MAX_FRAMES: usize = (isize::MAX as usize) / (2 * std::mem::size_of::<f32>());
+        if frames > MAX_FRAMES {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        let Some(total_samples) = frames.checked_mul(ch) else {
+            return RENHDRUM_ERR_INVALID_ARG;
+        };
+        if sound_cls == SoundClass::None {
+            return RENHDRUM_OK;
+        }
+        let dsp_ref = &*dsp;
+        if dsp_ref.is_grip
+            || dsp_ref
+                .headphones_plugged
+                .load(std::sync::atomic::Ordering::Relaxed)
+            || (dsp_ref
+                .speaker_explicit
+                .load(std::sync::atomic::Ordering::Relaxed)
+                && !dsp_ref
+                    .speaker_on
+                    .load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return RENHDRUM_OK;
+        }
+        let samples = slice::from_raw_parts(mono_or_stereo, total_samples);
+        let mut inner = lock_recover(&dsp_ref.inner);
+        inner.push_game_audio(voice_id, sound_cls, samples, ch, rate as u32);
+        RENHDRUM_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_game_audio_headphones(
+    dsp: *mut RenHdcDualSenseDsp,
+    plugged: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if dsp.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let is_plugged = plugged != 0;
+        (*dsp)
+            .headphones_plugged
+            .store(is_plugged, std::sync::atomic::Ordering::Relaxed);
+        let mut inner = lock_recover(&(*dsp).inner);
+        inner.set_game_audio_headphones(is_plugged);
+        RENHDRUM_OK
+    })
+}
+
+/// BARS / BWAV sound-name lookup and class-rule table.
+pub struct RenHdcSoundTable {
+    inner: std::sync::Mutex<crate::audio::SoundTable>,
+}
+
+#[no_mangle]
+pub extern "C" fn renhdrum_sound_table_create() -> *mut RenHdcSoundTable {
+    ffi_guard(std::ptr::null_mut(), || {
+        Box::into_raw(Box::new(RenHdcSoundTable {
+            inner: std::sync::Mutex::new(crate::audio::SoundTable::new()),
+        }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_sound_table_destroy(t: *mut RenHdcSoundTable) {
+    ffi_guard((), || {
+        if !t.is_null() {
+            drop(Box::from_raw(t));
+        }
+    });
+}
+
+/// Adds entries from a decompressed BARS archive (`bytes[..len]`).
+/// Returns the count of newly added CRC32 entries (`>= 0`), `RENHDRUM_ERR_NULL_PTR`,
+/// `RENHDRUM_ERR_INVALID_ARG`, or `RENHDRUM_ERR_DECODE_FAILED` on malformed BARS.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_sound_table_add_bars(
+    t: *mut RenHdcSoundTable,
+    bytes: *const u8,
+    len: usize,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_DECODE_FAILED, || {
+        if t.is_null() || bytes.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if len > isize::MAX as usize {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        if len == 0 {
+            return RENHDRUM_ERR_DECODE_FAILED;
+        }
+        let data = slice::from_raw_parts(bytes, len);
+        let mut guard = lock_recover(&(*t).inner);
+        match guard.add_bars(data) {
+            Ok(added) => added.min(i32::MAX as usize) as i32,
+            Err(_) => RENHDRUM_ERR_DECODE_FAILED,
+        }
+    })
+}
+
+/// Replaces prefix-to-class rules (`prefix=CLASS`, `#` comments; longest prefix wins).
+/// Returns active rule count (`>= 0`) or `RENHDRUM_ERR_NULL_PTR`.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_sound_table_set_rules(
+    t: *mut RenHdcSoundTable,
+    rules: *const std::ffi::c_char,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if t.is_null() || rules.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let text = std::ffi::CStr::from_ptr(rules).to_string_lossy();
+        let mut guard = lock_recover(&(*t).inner);
+        let count = guard.set_rules(&text);
+        count.min(i32::MAX as usize) as i32
+    })
+}
+
+/// Reads the BWAV CRC32 at `+0x08` from `wave_head` (`>= 16` bytes), resolves its name,
+/// and returns its `RENHDRUM_SND_*` class (`RENHDRUM_SND_NONE` on unknown/invalid input).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_sound_table_classify_wave(
+    t: *const RenHdcSoundTable,
+    wave_head: *const u8,
+    len: usize,
+) -> i32 {
+    ffi_guard(crate::dualsense::RENHDRUM_SND_NONE, || {
+        if t.is_null() || wave_head.is_null() || len < 16 || len > isize::MAX as usize {
+            return crate::dualsense::RENHDRUM_SND_NONE;
+        }
+        let head = slice::from_raw_parts(wave_head, len.min(64));
+        let guard = lock_recover(&(*t).inner);
+        guard.classify_wave(head) as i32
+    })
+}
+
+/// Copies the asset name for `crc` into `buf[..buflen]` (NUL-terminated).
+/// Returns bytes written excluding NUL (`> 0`), `0` if not found, `RENHDRUM_ERR_NULL_PTR`,
+/// or `RENHDRUM_ERR_INVALID_ARG` if `buflen` is too small.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_sound_table_name_of(
+    t: *const RenHdcSoundTable,
+    crc: u32,
+    buf: *mut std::ffi::c_char,
+    buflen: usize,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if t.is_null() || buf.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if buflen == 0 {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        let guard = lock_recover(&(*t).inner);
+        let Some(name) = guard.name_of(crc) else {
+            *buf = 0;
+            return 0;
+        };
+        let bytes = name.as_bytes();
+        if bytes.len() + 1 > buflen || bytes.len() > i32::MAX as usize {
+            *buf = 0;
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), bytes.len());
+        *buf.add(bytes.len()) = 0;
+        bytes.len() as i32
     })
 }
 
@@ -1809,7 +2235,7 @@ mod tests {
 
     #[test]
     fn ffi_version() {
-        assert_eq!(renhdrum_version(), 0x000601);
+        assert_eq!(renhdrum_version(), 0x000700);
     }
 
     #[test]
@@ -2433,7 +2859,10 @@ mod tests {
                 inner: std::sync::Mutex::new(DualSenseHapticsDsp::new(100, false)),
                 bt_packer: std::sync::Mutex::new(DualSenseBtPacker::default()),
                 bt_crisp_notes: false,
+                is_grip: false,
                 speaker_explicit: std::sync::atomic::AtomicBool::new(false),
+                speaker_on: std::sync::atomic::AtomicBool::new(false),
+                headphones_plugged: std::sync::atomic::AtomicBool::new(false),
                 bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
                 hd_off_saved: false,
                 valve_grip: std::sync::Mutex::new(ValveGripState::default()),
@@ -2844,7 +3273,10 @@ mod tests {
             inner: std::sync::Mutex::new(DualSenseHapticsDsp::new(100, false)),
             bt_packer: std::sync::Mutex::new(DualSenseBtPacker::default()),
             bt_crisp_notes: false,
+            is_grip: false,
             speaker_explicit: std::sync::atomic::AtomicBool::new(false),
+            speaker_on: std::sync::atomic::AtomicBool::new(false),
+            headphones_plugged: std::sync::atomic::AtomicBool::new(false),
             bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
             hd_off_saved: true,
             valve_grip: std::sync::Mutex::new(ValveGripState::default()),

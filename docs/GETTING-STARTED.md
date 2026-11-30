@@ -22,7 +22,7 @@ Rules that prevent most setup issues:
 
 - **Do not drop a loose `renhdrum.dll` into a plain emulator.** Unpatched Eden, Lichii, Fritchii, Ryubing, or older Longshot builds do not have the matching bridge code, so nothing happens or the DLL is rejected.
 - **Read `INSTALL.txt` inside the zip archive.** Each Windows recomp package from the website already includes `INSTALL.txt` and `renhdrum.dll` in the right spot so you do not have to download or copy DLLs yourself.
-- **Do not mix versions.** A build made for one RenHDrum version may refuse a `renhdrum.dll` from another. For example, older Longshot builds made for RenHDrum `0.4.0` (wired DualSense only) refuse a newer DLL and fall back to plain rumble. Official **`dkb-pc-recomp`** and **`mkw-recomp`** use the 0.5 bridge, so they need `renhdrum.dll` **0.5.0** and will reject `0.6.0`. For Longshot, use **`v3.1.0`+** / **`nightly-681`+** (or the website build) and keep the `renhdrum.dll` that shipped with your build. `renhdrum.dll` 0.6.1 drops into any build made for 0.6.0 (Brontide-NS2 1.5.0, Longshot v3.2.0-rh2): replace the file beside the `.exe`.
+- **Do not mix versions.** A build made for one RenHDrum version may refuse a `renhdrum.dll` from another. For example, older Longshot builds made for RenHDrum `0.4.0` (wired DualSense only) refuse a newer DLL and fall back to plain rumble. Official **`dkb-pc-recomp`** and **`mkw-recomp`** use the 0.5 bridge, so they need `renhdrum.dll` **0.5.0** and will reject `0.6.x`/`0.7.0`. Builds made for `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`) accept `renhdrum.dll` `0.7.0` as a drop-in replacement, while builds made for `0.7.0` (TotK `rh070`, Longshot `rh3`) require `renhdrum.dll` **0.7.0 or newer**. Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
 - **Hookshot is retired.** I no longer support or host my old Hookshot pack. Use Longshot for Ocarina of Time.
 - **Personal experiments, no games or keys.** The builds on my website are personal experiments, not official releases. They contain no games or keys -- you need your own legally obtained game files.
 
@@ -87,8 +87,15 @@ Nothing is sent automatically. The copied report line only contains the controll
 **How can I help if my controller feels wrong?**
 I do not own every controller (especially the Switch 2 Pro Controller and Steam Controller 2026), so real hardware reports help a lot. Run **Test rumble** in Brontide-NS2's **HD Rumble** dialog, press **Copy report**, and paste the line into the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) (plus an optional phone recording link if something sounds or feels off).
 
-**Which `renhdrum.dll` do `dkb-pc-recomp` and `mkw-recomp` need?**
-Both upstream projects now integrate RenHDrum using the `0.5` bridge: `dkb-pc-recomp` needs [`renhdrum.dll` **0.5.0**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) placed next to `dkb.exe`, and `mkw-recomp` downloads `0.5.0` automatically when enabled in its launcher. `renhdrum.dll` `0.6.0` is rejected by their 0.5 bridge. The `totk-pc-recomp` RenHDrum build is currently being updated.
+**Which `renhdrum.dll` works with which game or emulator?**
+
+| Build | `renhdrum.dll` needed | Notes |
+|---|---|---|
+| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | `0.7.0` (drop-in) | Works without rebuilding the game or emulator. |
+| Built with `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). |
+| `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | `0.7.0` is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp` reads `0.5.0` beside `dkb.exe`. |
+
+Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
 
 **Can I drop `renhdrum.dll` into a plain emulator (Eden, Lichii, Ryubing, or an older build)?**
 No. Plain upstream builds do not contain the hook code that loads and feeds `renhdrum.dll`, so dropping the DLL by itself will not work.

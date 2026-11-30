@@ -16,11 +16,21 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000601` | Encoded as `0xMMNNPP` (Major 0, Minor 6, Patch 1). |
+| `RENHDRUM_VERSION` | `0x000700` | Encoded as `0xMMNNPP` (Major 0, Minor 7, Patch 0). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
 | `RENHDRUM_ERR_DECODE_FAILED` | `-3` | Packet decoding or parameter unpacking failed. |
+
+### Which DLL Works with Which Host
+
+| Host / game build | Compatible `renhdrum.dll` | Behavior |
+|---|---|---|
+| Built with the `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x` and `0.7.0`. |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x` or `0.7.0` (drop-in) | `0.7.0` keeps every `0.6.x` export unchanged; drop it in without rebuilding. |
+| Built with `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | `RENHDRUM_ABI_COMPATIBLE` requires `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+
+Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
 
 ---
 
@@ -85,9 +95,10 @@ for (int i = 0; i < n; i++) {
 
 - `kind` 2 (CHOICE): `choices` is `A|B|C`, the value is the index. `usb_interval_ms` values 0..3 mean 10 / 15 / 20 / 30 ms.
 - `requires_row` (Rust field `requires`; C++20 reserves that word): index of a row that must be non-zero for this row to matter (grey it out otherwise); `link` 1 = USB only, 2 = Bluetooth only.
+- `flags` (`uint32_t` bitmask): `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`) marks a row that is only meaningful when the host has a game-state trigger layer (hosts without one hide it). `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) marks rows that are only meaningful when the host routes per-sound game audio to the controller speaker. Only read `o->flags` when `stride >= offsetof(RenHdcOption, flags) + sizeof(uint32_t)` (an older DLL without the field has a smaller stride; treat `flags` as `0`).
 - `renhdrum_store_set` clamps to `[min, max]`; an unknown key returns `RENHDRUM_ERR_INVALID_ARG`. Never rename a key after release.
 - `switch_bt_mode` 0 (Detailed) writes level 4 + `hd_rumble_experimental_bt_fast = true`; 1 (Compatible) writes level 4 + false.
-- `renhdrum_store_is_recommended`: true when every value equals its default. Keys with no `RenHdcConfig` field (`gain`, `low_boost`, `xbox_*`) are host settings: the host reads them with `renhdrum_store_get`.
+- `renhdrum_store_is_recommended`: true when every value equals its default. Keys with no `RenHdcConfig` field (`gain`, `low_boost`, `dualsense_hd_triggers`, `xbox_*`) are host settings: the host reads them with `renhdrum_store_get`.
 - `RenHdcStore` is not thread-safe; the host keeps it on one thread.
 
 ## 3. Stateless Encoders
@@ -98,7 +109,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000601`.
+Returns the integer library version `0x000700`.
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -390,6 +401,51 @@ int32_t renhdrum_test_meter_format(const RenHdTestMeter *meter, char *out, size_
 - Create one meter per connected pad when starting a checkup test, and destroy it once formatting is complete and no send thread can still call `record`.
 - **Call `renhdrum_test_meter_record` at the actual packet write site** (where the host sends a HID, SDL, or audio packet to the controller), not where the game pushes a rumble sample. Internally mutex-protected with poison recovery, so it is safe to call from any send thread (`NULL` is a no-op).
 - `renhdrum_test_meter_format` writes a NUL-terminated ASCII summary `sent <ok>/<total>, <avg> ms avg, stuck <yes|no>` (`n/a` when fewer than 2 writes were recorded; `stuck yes` if any gap between consecutive `record` calls exceeds 100 ms or 3+ consecutive writes failed). Returns the byte count written excluding NUL, `RENHDRUM_ERR_NULL_PTR`, or `RENHDRUM_ERR_INVALID_ARG` if `cap` is too small.
+
+---
+
+## 5f. HD Haptics+ Core Blocks (v0.7.0)
+
+Full architecture, call flows, sound-class table, and C example: [hd-haptics-plus.md](hd-haptics-plus.md).
+
+### Adaptive Trigger Director (`RenHdcTriggerDirector`)
+```c
+RenHdcTriggerDirector *renhdrum_trigger_director_create(void);
+void renhdrum_trigger_director_destroy(RenHdcTriggerDirector *d);
+void renhdrum_trigger_director_intent(RenHdcTriggerDirector *d, uint8_t side, uint8_t intent, float level, uint32_t now_ms);
+void renhdrum_trigger_director_item(RenHdcTriggerDirector *d, uint8_t side, uint8_t kind);
+void renhdrum_trigger_director_item_by_code(RenHdcTriggerDirector *d, uint8_t side, int32_t code);
+int32_t renhdrum_trigger_director_set_item_rules(RenHdcTriggerDirector *d, const char *rules);
+void renhdrum_trigger_director_pull(RenHdcTriggerDirector *d, uint8_t side, float depth01, uint32_t now_ms);
+void renhdrum_trigger_director_ammo(RenHdcTriggerDirector *d, uint8_t side, int32_t n);
+void renhdrum_trigger_director_game_rumble(RenHdcTriggerDirector *d, float amp01, uint32_t now_ms);
+int32_t renhdrum_trigger_director_tick(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint8_t *out11);
+```
+- `side`: `0 = L2`, `1 = R2`. Intents `RENHDRUM_INTENT_*` (`0..11`), item kinds `RENHDRUM_ITEM_*` (`0..6`).
+- `tick` returns `1` when `out11` has a preset update (including one-shot `OFF`), `0` when idle/unchanged (host uses Tier 1 `renhdrum_tri_trigger_update`), or `< 0` on error.
+
+### Controller Speaker Game Audio (`renhdrum_game_audio_*`)
+```c
+int32_t renhdrum_game_audio_sync_store(RenHdcDualSenseDsp *dsp, const RenHdcStore *store);
+int32_t renhdrum_game_audio_route(const RenHdcDualSenseDsp *dsp, const RenHdcStore *store, int32_t cls);
+int32_t renhdrum_game_audio_push(RenHdcDualSenseDsp *dsp, uint32_t voice_id, int32_t cls, const float *mono_or_stereo, size_t frames, int32_t channels, int32_t rate);
+int32_t renhdrum_game_audio_headphones(RenHdcDualSenseDsp *dsp, int32_t plugged);
+```
+- Sound classes `RENHDRUM_SND_NONE` (`0`) and `RENHDRUM_SND_DEVICE..DRIFT` (`1..10`); modes `RENHDRUM_SND_OFF/PAD/BOTH` (`0..2`).
+- `renhdrum_game_audio_route(dsp, store, cls)` returns a bitmask of `RENHDRUM_ROUTE_MAIN` (`1`) and `RENHDRUM_ROUTE_PAD` (`2`); either `dsp` or `store` may be `NULL`. Call `renhdrum_game_audio_sync_store` when store settings change so `push` and `route(..., NULL, ...)` stay in sync.
+- See `include/renhdrum.h` for exact per-function thread-safety and locking contracts (`push` allocates zero heap memory after the first push).
+
+### BARS / BWAV Sound Classifier (`RenHdcSoundTable`)
+```c
+RenHdcSoundTable *renhdrum_sound_table_create(void);
+void renhdrum_sound_table_destroy(RenHdcSoundTable *t);
+int32_t renhdrum_sound_table_add_bars(RenHdcSoundTable *t, const uint8_t *bytes, size_t len);
+int32_t renhdrum_sound_table_set_rules(RenHdcSoundTable *t, const char *rules);
+int32_t renhdrum_sound_table_classify_wave(const RenHdcSoundTable *t, const uint8_t *wave_head, size_t len);
+int32_t renhdrum_sound_table_name_of(const RenHdcSoundTable *t, uint32_t crc, char *buf, size_t buflen);
+```
+- Host decompresses `.bars.zs` before calling `add_bars`; multiple calls accumulate entries, keeping the first name in table order when multiple `AMTA` entries share one `BWAV`.
+- `classify_wave` reads the BWAV CRC32 at `+0x08` from `wave_head` (`>= 16` bytes) and applies longest-prefix `prefix=CLASS` rules (`RENHDRUM_SND_NONE` on unknown/invalid input).
 
 ---
 

@@ -29,7 +29,7 @@
 
 RenHDrum is written in Rust (with the Opus encoder built into the DLL) and exposes a small C ABI (`renhdrum.dll` + [`include/renhdrum.h`](include/renhdrum.h)) so any C, C++, or C# host can load it.
 
-- Start here: [C++ / SDL3 host guide](docs/integration/sdl3-host.md) or [C# host guide](docs/integration/csharp-host.md)
+- Start here: [Integrating RenHDrum](docs/integration/README.md) (overview by integration level), then [C++ / SDL3 host guide](docs/integration/sdl3-host.md) or [C# host guide](docs/integration/csharp-host.md)
 - Other hosts: [recompiled PC ports](docs/integration/recomp-games.md) · [Switch 2 games](docs/integration/switch2-games.md) · [C ABI reference](docs/integration/c-abi-reference.md) · [eleven research write-ups](docs/research/README.md)
 
 ```bash

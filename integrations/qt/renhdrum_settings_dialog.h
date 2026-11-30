@@ -68,6 +68,9 @@ struct Host {
     std::function<QString()> credit_suffix;
     /// Called after the master switch changes (the host may need to refresh its own widgets).
     std::function<void(bool on)> master_changed;
+    /// True when the host has a game-state trigger layer; rows flagged with
+    /// `RENHDRUM_OPT_NEEDS_GAME_LAYER` are hidden otherwise.
+    bool has_game_layer{false};
 };
 
 class SettingsWidget : public QWidget {
@@ -98,6 +101,7 @@ private:
     QWidget* MakeAdvanced(const ActivePad& pad);
     QWidget* MakeCollapsible(const QString& title, QWidget* body, bool* open_state);
     bool RowVisibleOnLink(int index, const ActivePad& pad) const;
+    bool RowVisibleForHost(int index) const;
 
     Host host;
     RenHdcStore* store{};

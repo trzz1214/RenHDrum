@@ -190,6 +190,9 @@ const uint8_t stop_packet[10] = { 0x10, 0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0
 SDL_CloseJoystick(joystick);
 ```
 
+### Attach and detach when settings change
+When the player turns a family off (for example **Standard** for DualSense, or HD Rumble off for Xbox), I detach only the HD rumble part and keep tracking the controller, so the settings card and Status line stay. Likewise, when the host's own vibration layer falls back to standard rumble, it must **release** the controller (dropping only the HD rumble engine) rather than **untracking** it; only untrack and forget a pad when it physically disconnects or at shutdown. When the family is turned back on, I re-attach right away in the settings-change handler, not only when a controller is plugged in. I don't use an old "controller already claimed" flag to decide whether to re-attach: it survives a detach and blocks the re-attach. I check whether the engine is active and guard against attaching twice. Longshot `bb42c3ab9` is the worked example (`rh_release()`, `pad_sdl.c` `vib_leave()`, `rh_detect_active()`, `rh_apply_settings_live()`).
+
 ### Step 7: Fallback Path for Other Controllers
 Retain standard rumble mechanisms (e.g. `SDL_RumbleJoystick`) for non-Switch hardware (Xbox, standard DirectInput/XInput controllers).
 

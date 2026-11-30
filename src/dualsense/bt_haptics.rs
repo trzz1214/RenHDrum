@@ -6,7 +6,9 @@ use super::haptics::{
     DualSenseHapticsDsp, DS5_EFFECTS_STATE_SIZE, DUALSENSE_CHANNELS, DUALSENSE_LEFT_CHANNEL,
     DUALSENSE_RIGHT_CHANNEL,
 };
-use super::opus_codec::{BtOpusEncoder, BT_OPUS_PACKET_SIZE, BT_SPEAKER_SOURCE_TICK_SAMPLES};
+use super::opus_codec::{
+    BtOpusEncoder, OpusEncodeOutcome, BT_OPUS_PACKET_SIZE, BT_SPEAKER_SOURCE_TICK_SAMPLES,
+};
 
 pub const DS5_BT_HAPTICS_REPORT_ID: u8 = 0x32;
 pub const DS5_BT_HAPTICS_REPORT_SIZE: usize = 142;
@@ -43,6 +45,13 @@ pub fn ds5_bt_crc32(data: &[u8]) -> u32 {
     !crc
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BtOpusStats {
+    pub reports: u64,
+    pub active_frames: u64,
+    pub error_frames: u64,
+}
+
 /// Keeps the report sequence, packet 0x11 counter, and embedded Opus encoder across reports.
 pub struct DualSenseBtPacker {
     seq: u8,
@@ -50,6 +59,7 @@ pub struct DualSenseBtPacker {
     pcm: [f32; DSP_FRAMES * DUALSENSE_CHANNELS],
     idle_blocks: u32,
     opus: BtOpusEncoder,
+    opus_stats: BtOpusStats,
 }
 
 impl Default for DualSenseBtPacker {
@@ -60,11 +70,16 @@ impl Default for DualSenseBtPacker {
             pcm: [0.0; DSP_FRAMES * DUALSENSE_CHANNELS],
             idle_blocks: 0,
             opus: BtOpusEncoder::new(),
+            opus_stats: BtOpusStats::default(),
         }
     }
 }
 
 impl DualSenseBtPacker {
+    pub fn opus_stats(&self) -> BtOpusStats {
+        self.opus_stats
+    }
+
     /// Averages the pulled 48 kHz block down to 32 stereo int8 frames. True when not silent.
     fn downsample(&self, pcm64: &mut [u8; DS5_BT_HAPTICS_FRAMES * 2]) -> bool {
         let mut signal = false;
@@ -85,14 +100,14 @@ impl DualSenseBtPacker {
     }
 
     /// Pulls 10.667 ms from the DSP and writes one combined report 0x36 (rumble + triggers,
-    /// plus speaker Opus sub-packet `0x93` when `dsp.speaker_enabled()`).
+    /// plus speaker Opus sub-packet `0x93` when `dsp.speaker_enabled()` or game audio is active).
     pub fn build36(
         &mut self,
         dsp: &mut DualSenseHapticsDsp,
         state47: Option<&[u8; DS5_EFFECTS_STATE_SIZE]>,
         out: &mut [u8; DS5_BT36_REPORT_SIZE],
     ) -> u8 {
-        let allow_speaker = dsp.speaker_enabled();
+        let allow_speaker = dsp.speaker_enabled() || dsp.has_active_game_audio();
         self.build36_with_speaker(dsp, state47, allow_speaker, out)
     }
 
@@ -107,18 +122,30 @@ impl DualSenseBtPacker {
         allow_speaker: bool,
         out: &mut [u8; DS5_BT36_REPORT_SIZE],
     ) -> u8 {
+        let game_audio_pending = dsp.has_active_game_audio();
         dsp.fill_interleaved_f32(&mut self.pcm);
         let mut pcm64 = [0u8; DS5_BT_HAPTICS_FRAMES * 2];
         let signal = self.downsample(&mut pcm64);
 
-        let speaker_on = allow_speaker && dsp.speaker_enabled();
+        let speaker_on = allow_speaker
+            && (dsp.speaker_enabled() || game_audio_pending || dsp.has_active_game_audio());
         let mut opus200 = [0u8; BT_OPUS_PACKET_SIZE];
         let speaker_active = if speaker_on {
             let mut mono512 = [0.0f32; BT_SPEAKER_SOURCE_TICK_SAMPLES];
             for (i, sample) in mono512.iter_mut().enumerate() {
                 *sample = self.pcm[i * DUALSENSE_CHANNELS + 1];
             }
-            self.opus.encode_source_tick(&mono512, &mut opus200)
+            match self.opus.encode_source_tick_status(&mono512, &mut opus200) {
+                OpusEncodeOutcome::Encoded => {
+                    self.opus_stats.active_frames += 1;
+                    true
+                }
+                OpusEncodeOutcome::Silent => false,
+                OpusEncodeOutcome::Error => {
+                    self.opus_stats.error_frames += 1;
+                    false
+                }
+            }
         } else {
             false
         };
@@ -168,6 +195,7 @@ impl DualSenseBtPacker {
             out[142] = 0x93;
             out[143] = BT_OPUS_PACKET_SIZE as u8;
             out[144..144 + BT_OPUS_PACKET_SIZE].copy_from_slice(&opus200);
+            self.opus_stats.reports += 1;
         }
 
         let crc = ds5_bt_crc32(&out[..DS5_BT36_REPORT_SIZE - 4]);
@@ -470,5 +498,57 @@ mod tests {
             band_energy > 0.01 && band_energy > low_energy,
             "expected speaker grain energy in 1.2-3.4 kHz (band={band_energy}, low={low_energy})"
         );
+    }
+
+    #[test]
+    fn test_bt36_game_audio_opus_load_and_roundtrip() {
+        use super::super::game_audio::SoundClass;
+        use super::super::opus_codec::test_decoder::BtOpusDecoder;
+        use super::super::opus_codec::{BT_OPUS_CHANNELS, BT_OPUS_FRAME_SAMPLES};
+        use std::f64::consts::TAU;
+        use std::time::Instant;
+
+        let mut dsp = DualSenseHapticsDsp::new(100, true);
+        let mut packer = DualSenseBtPacker::default();
+        let mut decoder = BtOpusDecoder::new();
+        let mut out = [0u8; DS5_BT36_REPORT_SIZE];
+
+        // 1 second of 1 kHz game audio across two voices (pushed in ~10.67 ms blocks = 94 reports).
+        let mut block = [0.0f32; BT_SPEAKER_SOURCE_TICK_SAMPLES];
+        let mut decoded = [0.0f32; BT_OPUS_FRAME_SAMPLES * BT_OPUS_CHANNELS];
+        let mut total_energy = 0.0f64;
+        let t0 = Instant::now();
+        for b in 0..94usize {
+            for (i, s) in block.iter_mut().enumerate() {
+                let n = b * BT_SPEAKER_SOURCE_TICK_SAMPLES + i;
+                *s = 0.4 * (TAU * 1000.0 * (n as f64) / 48_000.0).sin() as f32;
+            }
+            dsp.push_game_audio(1, SoundClass::Weapon, &block, 1, 48_000);
+            dsp.push_game_audio(2, SoundClass::Hit, &block, 1, 48_000);
+            let rc = packer.build36(&mut dsp, None, &mut out);
+            assert_ne!(rc, 0);
+            assert_eq!(&out[142..144], &[0x93, BT_OPUS_PACKET_SIZE as u8]);
+            let frame: &[u8; BT_OPUS_PACKET_SIZE] = out[144..344].try_into().unwrap();
+            let n = decoder.decode_frame(frame, &mut decoded);
+            assert_eq!(n, BT_OPUS_FRAME_SAMPLES);
+            for s in decoded {
+                total_energy += (s as f64) * (s as f64);
+            }
+        }
+        let elapsed = t0.elapsed();
+        let stats = packer.opus_stats();
+        let reports_per_sec = stats.reports as f64 / elapsed.as_secs_f64().max(1e-9);
+        println!(
+            "bt haptics: {} reports/s ({} reports, {} active Opus, {} errors in {:.2} ms)",
+            reports_per_sec.round() as u64,
+            stats.reports,
+            stats.active_frames,
+            stats.error_frames,
+            elapsed.as_secs_f64() * 1000.0
+        );
+        assert_eq!(stats.reports, 94);
+        assert_eq!(stats.error_frames, 0);
+        assert!(stats.active_frames >= 90);
+        assert!(total_energy > 10.0);
     }
 }

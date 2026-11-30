@@ -3,6 +3,8 @@
 #include "renhdrum_settings_dialog.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 #include <QCheckBox>
@@ -436,6 +438,15 @@ bool SettingsWidget::RowVisibleOnLink(int index, const ActivePad& active) const 
     return o.link == 0 || (o.link == 2) == active.bluetooth;
 }
 
+bool SettingsWidget::RowVisibleForHost(int index) const {
+    const auto& o = *(const RenHdcOption*)((const char*)options + index * stride);
+    const uint32_t flags =
+        stride >= static_cast<int>(offsetof(RenHdcOption, flags) + sizeof(uint32_t))
+            ? o.flags
+            : 0u;
+    return !(flags & RENHDRUM_OPT_NEEDS_GAME_LAYER) || host.has_game_layer;
+}
+
 QWidget* SettingsWidget::MakeRow(int index, QWidget* parent) {
     const auto& o = *(const RenHdcOption*)((const char*)options + index * stride);
     auto* box = new QWidget(parent);
@@ -553,6 +564,9 @@ QWidget* SettingsWidget::MakeCard(const QString& title, unsigned device, bool on
         if (o.tier != 0 || !(o.devices & device) || o.devices == DEV_ALL) {
             continue; // Advanced rows, and the master switch (shown on top)
         }
+        if (!RowVisibleForHost(i)) {
+            continue;
+        }
         if (only_matching_link && !RowVisibleOnLink(i, active)) {
             continue;
         }
@@ -643,7 +657,7 @@ QWidget* SettingsWidget::MakeAdvanced(const ActivePad& active) {
     std::vector<std::pair<unsigned, int>> groups;
     for (int i = 0; i < option_count; ++i) {
         const auto& o = *(const RenHdcOption*)((const char*)options + i * stride);
-        if (o.tier != 1) {
+        if (o.tier != 1 || !RowVisibleForHost(i)) {
             continue;
         }
         const std::pair<unsigned, int> key{o.devices, o.link};
@@ -675,7 +689,7 @@ QWidget* SettingsWidget::MakeAdvanced(const ActivePad& active) {
 
         for (int i = 0; i < option_count; ++i) {
             const auto& o = *(const RenHdcOption*)((const char*)options + i * stride);
-            if (o.tier != 1 || o.devices != devices || o.link != link) {
+            if (o.tier != 1 || o.devices != devices || o.link != link || !RowVisibleForHost(i)) {
                 continue;
             }
             gcol->addWidget(MakeDivider(true, group));
