@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-02
+
+### Changed
+- Pro 1 / Xbox in Switch 2 games use a lighter curve, fewer light rumbles over-driven (#15).
+- `RENHDRUM_VERSION` is now `0x000701` (ABI unchanged: drop-in replacement for `0.7.0` and `0.6.x` hosts).
+
+### Added
+- Prebuilt Linux (`x86_64`) and macOS (`arm64`) shared libraries (`librenhdrum.so`, `librenhdrum.dylib`) built from CI, Tier 2 support (`docs/integration/linux-macos.md`).
+
 ## [0.7.0] - 2026-11-30
 
 ### Compatibility

@@ -290,12 +290,12 @@ mod tests {
         let mut d0 = XboxDirectState::default();
         let (m0, mask0) = d0.push(st, 0, false, 0.005, 0.005, false);
 
-        // Mode 2 (Switch 2 curve): raw 0.005 -> 0.050 -> 3276 on both grips.
+        // Mode 2 (Switch 2 curve): raw 0.005 -> 0.0275 -> 1802 on both grips.
         crate::nx2::set_nx2_mode(2);
         let mut d2 = XboxDirectState::default();
         let (m2, mask2) = d2.push(st, 0, false, 0.005, 0.005, false);
 
-        // Curve runs before gain: with gain = 50, raw 0.005 -> curve 0.050 -> gain 0.025 -> 1638
+        // Curve runs before gain: with gain = 50, raw 0.005 -> curve 0.0275 -> gain 0.01375 -> 901
         // (if gain ran before curve, 0.0025 <= 0.004 threshold would yield 0).
         set(s, "gain", 50);
         let mut dg = XboxDirectState::default();
@@ -310,14 +310,14 @@ mod tests {
         assert_eq!(mask0, 1);
         assert_eq!((m0[0], m0[1]), (327, 327));
         assert_eq!(mask2, 1);
-        assert_eq!((m2[0], m2[1]), (3276, 3276));
+        assert_eq!((m2[0], m2[1]), (1802, 1802));
         assert!(
             m2[0] > m0[0] * 5,
             "mode 2 ({}) >> mode 0 ({})",
             m2[0],
             m0[0]
         );
-        assert_eq!(mg[0], 1638);
+        assert_eq!(mg[0], 901);
         assert_eq!((mn, maskn), ([0; 4], 0));
     }
 

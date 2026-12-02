@@ -16,7 +16,7 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000700` | Encoded as `0xMMNNPP` (Major 0, Minor 7, Patch 0). |
+| `RENHDRUM_VERSION` | `0x000701` | Encoded as `0xMMNNPP` (Major 0, Minor 7, Patch 1). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
@@ -26,8 +26,8 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Host / game build | Compatible `renhdrum.dll` | Behavior |
 |---|---|---|
-| Built with the `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x` and `0.7.0`. |
-| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x` or `0.7.0` (drop-in) | `0.7.0` keeps every `0.6.x` export unchanged; drop it in without rebuilding. |
+| Built with the `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x` and `0.7.x`. |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x` or `0.7.x` (drop-in) | `0.7.x` keeps every `0.6.x` export unchanged; drop it in without rebuilding. |
 | Built with `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | `RENHDRUM_ABI_COMPATIBLE` requires `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
 
 Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
@@ -109,7 +109,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000700`.
+Returns the integer library version `0x000701`.
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -118,7 +118,7 @@ void renhdrum_set_nx2_mode(int32_t mode);
 Sets the Switch 2 vibration translation mode:
 - `mode == 2`: Switch 2 translation active. Call when receiving guest Switch 2 vibration commands (e.g. `nn::hid::IHidServer` Command 214 `SendVibrationValuesInMode`).
   - **Sony DualSense**: Automatically applies the fixed Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`, no EQ) across all Switch 2 games before DSP synthesis (keeping the 5.3 ms slot peak-hold, 4 ms smoothing, and 0.8 output ceiling).
-  - **Nintendo Switch Pro Controller 1**: Automatically applies the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.048, P2 = 0.240, P3 = 0.640, P4 = 0.950`), silencing micro-vibrations at or below `0.004` instead of lifting them, with an initial +20% (1.2x) onset boost for 25 ms on low frequencies below 150 Hz.
+  - **Nintendo Switch Pro Controller 1**: Automatically applies the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.026, P2 = 0.170, P3 = 0.570, P4 = 0.975`), silencing micro-vibrations at or below `0.004` instead of lifting them, with an initial +20% (1.2x) onset boost for 25 ms on low frequencies below 150 Hz.
   - **Microsoft Xbox One S**: Maps amplitudes through the same Pro curve (`PRO_DEFAULT`, `T = 0.004`, without the 1.2x boost) and then passes them to the Switch 1 four-motor converter.
 - `mode == 0`: Classic Switch 1 mode. Amplitudes pass through 100% untouched and bit-exact. Call when running classic Switch 1 games or standard vibration commands.
 

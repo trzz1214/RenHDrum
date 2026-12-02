@@ -1,6 +1,6 @@
 # Generic Recomp C Bridge for RenHDrum
 
-A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.7.0`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across all five supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
+A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.7.x`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across all five supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
 
 For deeper architecture notes, lock-ordering rules, standalone Pro Controller fixes, and [real-world lessons from the Longshot, totk-pc-recomp, dkb-pc-recomp and mkw-recomp ports](../../docs/integration/recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports), see [`docs/integration/recomp-games.md`](../../docs/integration/recomp-games.md).
 
@@ -34,8 +34,8 @@ For feature-by-feature change notes for upstream maintainers:
 
 ## 1. What You Need
 
-- **`renhdrum.dll` (`0.7.0`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
-- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000700` for `0.7.0`) on your compiler include path (and alongside the bridge header).
+- **`renhdrum.dll` (`0.7.1`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
+- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000701` for `0.7.1`) on your compiler include path (and alongside the bridge header).
 - **`bridge/renhdrum_recomp_bridge.c`** and **`bridge/renhdrum_recomp_bridge.h`** copied into your host runtime (e.g., `host/rh_bridge.c/.h` or `runtime/renhdrum_recomp_bridge.c/.h`).
 
 The bridge resolves both `renhdrum.dll` and SDL3/SDL2 exports dynamically (`LoadLibraryExW` + `GetModuleHandleA` + `GetProcAddress`), so no `.lib` import library is required at link time.

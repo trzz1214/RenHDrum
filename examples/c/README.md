@@ -53,3 +53,22 @@ Pair a DualSense over Bluetooth, then run 10 s of the combined report 0x36 (rumb
 ds_bt36_thu.exe
 ```
 
+## Switch Pro Controller 1 Frequency Sweep (`pro_quet_tan.c`)
+
+Standalone SDL3 + `renhdrum.dll` tool that sweeps raw HD Rumble 1 frequencies (40-320 Hz low band, 80-1250 Hz high band, 20 log steps per band at amplitudes 0.25 and 0.50 after a 1 s 160 Hz marker, ~83.0 s total) on a Switch Pro Controller 1 (`057E:2009`) over USB or Bluetooth without Switch 2 curves, `crisp_notes`, or x1.2 boost. Logs the schedule and timestamps to `pro_quet_tan.csv` next to the executable.
+
+First ensure `target\release\renhdrum.dll` is built (`cargo build --release --locked`), then build with MSYS2 UCRT64 GCC:
+
+```cmd
+gcc -O2 -I ..\..\include pro_quet_tan.c -lSDL3 ..\..\target\release\renhdrum.dll -o pro_quet_tan.exe
+```
+
+If `C:\msys64\ucrt64\bin` is not on `PATH` (for example from PowerShell), prepend `C:\msys64\usr\bin\env.exe PATH=/ucrt64/bin:/c/Windows/System32` before `gcc.exe` so `cc1.exe` finds MSYS2 runtime DLLs.
+
+Copy `SDL3.dll` (`C:\msys64\ucrt64\bin\SDL3.dll`), `renhdrum.dll` (`target\release\renhdrum.dll`), and any required UCRT64 runtime DLLs (for example `libiconv-2.dll`) next to the exe, then run:
+
+```cmd
+pro_quet_tan.exe
+```
+
+

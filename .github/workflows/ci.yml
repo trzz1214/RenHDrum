@@ -7,6 +7,7 @@ on:
     tags:
       - "v*"
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-22.04, macos-latest]
 
     steps:
       - name: Checkout repository
@@ -46,14 +47,74 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Compile and run C example (Ubuntu)
+      - name: Package and verify shared library (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          DYLIB=target/release/librenhdrum.dylib
+          id=$(otool -D "$DYLIB" | tail -n 1 | tr -d '[:space:]')
+          echo "Current install_name: $id"
+          if [ "$id" != "@rpath/librenhdrum.dylib" ]; then
+            install_name_tool -id @rpath/librenhdrum.dylib "$DYLIB"
+            codesign -s - -f "$DYLIB"
+          fi
+          echo "Final install_name:"
+          otool -D "$DYLIB"
+          final_id=$(otool -D "$DYLIB" | tail -n 1 | tr -d '[:space:]')
+          if [ "$final_id" != "@rpath/librenhdrum.dylib" ]; then
+            echo "Unexpected install_name: $final_id" >&2
+            exit 1
+          fi
+          echo "Linked libraries:"
+          otool -L "$DYLIB"
+          mkdir -p dist
+          cp "$DYLIB" dist/librenhdrum.dylib
+
+      - name: Package and verify shared library (Linux)
         if: runner.os == 'Linux'
+        run: |
+          SO=target/release/librenhdrum.so
+          echo "NEEDED libraries:"
+          readelf -d "$SO" | grep NEEDED
+          echo "Max GLIBC version:"
+          objdump -T "$SO" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          needed=$(readelf -d "$SO" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
+          if [ -z "$needed" ]; then
+            echo "Failed to parse NEEDED libraries from readelf" >&2
+            exit 1
+          fi
+          bad=""
+          for lib in $needed; do
+            case "$lib" in
+              libc.so.*|libm.so.*|libgcc_s.so.*|libpthread.so.*|libdl.so.*|librt.so.*|ld-linux*.so.*)
+                ;;
+              *)
+                bad="$bad $lib"
+                ;;
+            esac
+          done
+          if [ -n "$bad" ]; then
+            echo "Unexpected NEEDED libraries:$bad" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$SO" dist/librenhdrum.so
+
+      - name: Upload shared library artifact
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: renhdrum-${{ runner.os }}
+          path: dist/
+          retention-days: 30
+
+      - name: Compile and run C example (Linux / macOS)
+        if: runner.os != 'Windows'
         run: |
           gcc -Iinclude examples/c/minimal_tick_loop.c -Ltarget/release -lrenhdrum -Wl,-rpath,$PWD/target/release -o minimal_tick_loop
           ./minimal_tick_loop
 
-      - name: Header warning check (Ubuntu, gcc/clang, strict)
-        if: runner.os == 'Linux'
+      - name: Header warning check (Linux / macOS, gcc/clang, strict)
+        if: runner.os != 'Windows'
         run: |
           FLAGS="-Iinclude -Wall -Wextra -Wpedantic -Wsign-conversion -Werror -fsyntax-only"
           for cc in gcc clang; do

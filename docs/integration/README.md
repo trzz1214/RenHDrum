@@ -31,3 +31,5 @@ Start here if you are adding RenHDrum to an emulator or recompiled PC port for t
 | **3. HD Haptics+** | ~1–2 days | Feed player state (item, trigger pull, hits) to `TriggerDirector`; route game sounds into `renhdrum_game_audio_push` with `prefix=CLASS` rules and player-sound filtering. | [HD Haptics+ guide](hd-haptics-plus.md) · [Longshot changes](longshot-hd-haptics-plus-changes.md) · [TotK changes](totk-hd-haptics-plus-changes.md) |
 
 For exact function signatures and DLL compatibility rules, see the [C ABI Reference](c-abi-reference.md).
+
+Packaging or building on Linux / macOS (Tier 2)? See the [Linux & macOS guide](linux-macos.md).

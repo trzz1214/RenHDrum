@@ -60,7 +60,7 @@ renhdrum_set_nx2_mode(0);
 #### How RenHDrum Handles Modes:
 - **`mode == 2` (Switch 2 Active)**:
   - **Sony DualSense**: Automatically passes vibration amplitudes through the fixed Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`, no EQ) before DSP synthesis, matching physical voice-coil dynamics.
-  - **Nintendo Switch Pro Controller 1**: Automatically maps amplitudes through the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.048, P2 = 0.240, P3 = 0.640, P4 = 0.950`), silencing micro-vibrations at or below `0.004` instead of lifting them, and applies a 1.2x onset boost for the first 25 ms on low frequencies below 150 Hz.
+  - **Nintendo Switch Pro Controller 1**: Automatically maps amplitudes through the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.026, P2 = 0.170, P3 = 0.570, P4 = 0.975`), silencing micro-vibrations at or below `0.004` instead of lifting them, and applies a 1.2x onset boost for the first 25 ms on low frequencies below 150 Hz.
   - **Microsoft Xbox One S**: Maps amplitudes through the same Pro curve (`PRO_DEFAULT`, `T = 0.004`, without the 1.2x boost), then passes them to the Switch 1 four-motor converter.
   - **🧪 Nintendo Switch 2 Pro Controller (USB + Bluetooth, experimental)**: Uses DualSense's `mode2_amp` law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`) scaled linearly into the safety ceiling (default `450 / 1023`), rather than the Switch 1 Pro Controller curve.
 - **`mode == 0` (Classic Switch 1)**:

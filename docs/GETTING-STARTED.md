@@ -22,7 +22,7 @@ Rules that prevent most setup issues:
 
 - **Do not drop a loose `renhdrum.dll` into a plain emulator.** Unpatched Eden, Lichii, Fritchii, Ryubing, or older Longshot builds do not have the matching bridge code, so nothing happens or the DLL is rejected.
 - **Read `INSTALL.txt` inside the zip archive.** Each Windows recomp package from the website already includes `INSTALL.txt` and `renhdrum.dll` in the right spot so you do not have to download or copy DLLs yourself.
-- **Do not mix versions.** A build made for one RenHDrum version may refuse a `renhdrum.dll` from another. For example, older Longshot builds made for RenHDrum `0.4.0` (wired DualSense only) refuse a newer DLL and fall back to plain rumble. Official **`dkb-pc-recomp`** and **`mkw-recomp`** use the 0.5 bridge, so they need `renhdrum.dll` **0.5.0** and will reject `0.6.x`/`0.7.0`. Builds made for `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`) accept `renhdrum.dll` `0.7.0` as a drop-in replacement, while builds made for `0.7.0` (TotK `rh070`, Longshot `rh3`) require `renhdrum.dll` **0.7.0 or newer**. Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
+- **Do not mix versions.** A build made for one RenHDrum version may refuse a `renhdrum.dll` from another. For example, older Longshot builds made for RenHDrum `0.4.0` (wired DualSense only) refuse a newer DLL and fall back to plain rumble. Official **`dkb-pc-recomp`** and **`mkw-recomp`** use the 0.5 bridge, so they need `renhdrum.dll` **0.5.0** and will reject `0.6.x`/`0.7.x`. Builds made for `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`) accept `renhdrum.dll` `0.7.x` as a drop-in replacement, while builds made for `0.7.0` (TotK `rh070`, Longshot `rh3`) require `renhdrum.dll` **0.7.0 or newer**. Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
 - **Hookshot is retired.** I no longer support or host my old Hookshot pack. Use Longshot for Ocarina of Time.
 - **Personal experiments, no games or keys.** The builds on my website are personal experiments, not official releases. They contain no games or keys -- you need your own legally obtained game files.
 
@@ -91,9 +91,9 @@ I do not own every controller (especially the Switch 2 Pro Controller and Steam 
 
 | Build | `renhdrum.dll` needed | Notes |
 |---|---|---|
-| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | `0.7.0` (drop-in) | Works without rebuilding the game or emulator. |
+| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | `0.7.x` (drop-in) | Works without rebuilding the game or emulator. |
 | Built with `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). |
-| `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | `0.7.0` is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp` reads `0.5.0` beside `dkb.exe`. |
+| `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | `0.7.x` is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp` reads `0.5.0` beside `dkb.exe`. |
 
 Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
 

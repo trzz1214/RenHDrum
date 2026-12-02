@@ -23,7 +23,7 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000700; // 0.7.0
+pub const RENHDRUM_VERSION: u32 = 0x000701; // 0.7.1
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
@@ -2235,7 +2235,7 @@ mod tests {
 
     #[test]
     fn ffi_version() {
-        assert_eq!(renhdrum_version(), 0x000700);
+        assert_eq!(renhdrum_version(), 0x000701);
     }
 
     #[test]

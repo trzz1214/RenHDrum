@@ -5,7 +5,7 @@ use crate::settings::HdRumbleSettings;
 
 pub const LATEST_FLAG: &str = "hdrumble_latest.txt"; // ponytail: núm đo; plan 103 mức 4 dùng lại
 
-const PRO_DEFAULT: [f32; 5] = [0.004, 0.048, 0.240, 0.640, 0.950];
+const PRO_DEFAULT: [f32; 5] = [0.004, 0.026, 0.170, 0.570, 0.975];
 
 pub(crate) fn flag_present_in(name: &str, dir: Option<&Path>) -> bool {
     HdRumbleSettings::flag_path(name, dir).is_file()
@@ -90,9 +90,9 @@ pub struct Nx2ProBoostState {
 }
 
 fn apply_pro_band(amp: f32, freq: f32, now_us: u64, active: &mut bool, until_us: &mut u64) -> f32 {
-    // Pro 1 way B: T = 0.004, P1 = 0.048, P2 = 0.240, P3 = 0.640, P4 = 0.950
+    // Pro 1 Switch 2 curve: T = 0.004, P1 = 0.026, P2 = 0.170, P3 = 0.570, P4 = 0.975
     let c = PRO_DEFAULT;
-    if amp <= c[0] {
+    if !amp.is_finite() || amp <= c[0] {
         *active = false;
         *until_us = 0;
         return 0.0;
@@ -111,7 +111,7 @@ fn apply_pro_band(amp: f32, freq: f32, now_us: u64, active: &mut bool, until_us:
 
 impl Nx2ProBoostState {
     /// Nintendo Pro 1 Switch 2 Mode 2 mapping:
-    /// Pro 1 way B curve + 1.2x boost for 25 ms on frequencies < 150 Hz.
+    /// Pro 1 curve + 1.2x boost for 25 ms on frequencies < 150 Hz.
     /// When nx2_mode != 2, returns inputs verbatim (Switch 1 remains 100% untouched).
     pub fn apply_pro_nx2(
         &mut self,
@@ -204,27 +204,27 @@ mod tests {
         set_nx2_mode(2);
         let mut state = Nx2ProBoostState::default();
 
-        // 0.02 unboosted is ~0.0800. With 1.2x boost under 150 Hz it becomes ~0.0960.
+        // 0.02 unboosted is 0.0500. With 1.2x boost under 150 Hz it becomes 0.0600.
         let now_us = 100_000;
         let (al1, ah1) = state.apply_pro_nx2(0.02, 140.0, 0.02, 200.0, now_us);
         assert!(
-            (al1 - 0.0960).abs() < 0.001,
-            "al1={al1} expected ~0.0960 with boost"
+            (al1 - 0.0600).abs() < 0.001,
+            "al1={al1} expected ~0.0600 with boost"
         );
-        // ah1 freq is 200 Hz >= 150 Hz, so no boost: ~0.08005
+        // ah1 freq is 200 Hz >= 150 Hz, so no boost: 0.0500
         assert!(
-            (ah1 - 0.0800).abs() < 0.001,
-            "ah1={ah1} expected ~0.0800 unboosted"
+            (ah1 - 0.0500).abs() < 0.001,
+            "ah1={ah1} expected ~0.0500 unboosted"
         );
 
         // 10 ms later (now_us + 10_000): still in 25 ms boost window
         let (al2, _) = state.apply_pro_nx2(0.02, 140.0, 0.02, 200.0, now_us + 10_000);
-        assert!((al2 - 0.0960).abs() < 0.001, "al2={al2} still boosted");
+        assert!((al2 - 0.0600).abs() < 0.001, "al2={al2} still boosted");
 
-        // 30 ms later (now_us + 30_000): boost window expired (> 25 ms), drops to ~0.08005
+        // 30 ms later (now_us + 30_000): boost window expired (> 25 ms), drops to 0.0500
         let (al3, _) = state.apply_pro_nx2(0.02, 140.0, 0.02, 200.0, now_us + 30_000);
         assert!(
-            (al3 - 0.0800).abs() < 0.001,
+            (al3 - 0.0500).abs() < 0.001,
             "al3={al3} unboosted after 25ms"
         );
 
@@ -252,11 +252,11 @@ mod tests {
         set_nx2_mode(2);
 
         // 1. Table check (tolerance 0.001):
-        // raw | Pro [4] (no boost: freq >= 150) | DualSense stage 1 (floor only, passes through)
+        // raw | Pro (no boost: freq >= 150) | DualSense stage 1 (floor only, passes through)
         let points = [
-            (0.05f32, 0.1400f32, 0.05f32),
-            (0.30f32, 0.4400f32, 0.30f32),
-            (0.75f32, 0.7950f32, 0.75f32),
+            (0.05f32, 0.0950f32, 0.05f32),
+            (0.30f32, 0.3700f32, 0.30f32),
+            (0.75f32, 0.7725f32, 0.75f32),
         ];
 
         for &(raw, expected_pro, expected_ds) in &points {
@@ -286,55 +286,55 @@ mod tests {
         // (a) DualSense 2 different bands stay independent: low 0.05 / high 0.3 pass through
         assert_eq!(apply_dualsense_nx2(0.05, 0.30), (0.05, 0.30));
 
-        // (b) Pro boost: 140 Hz, raw 0.3 -> at 24 ms gives 0.528, at 26 ms gives 0.440
+        // (b) Pro boost: 140 Hz, raw 0.3 -> at 24 ms gives 0.444, at 26 ms gives 0.370
         let mut pro_state = Nx2ProBoostState::default();
         let t0 = 100_000u64;
         let (pro_b1, _) = pro_state.apply_pro_nx2(0.30, 140.0, 0.0, 320.0, t0);
         assert!(
-            (pro_b1 - 0.528).abs() < 0.001,
-            "Pro at start: expected 0.528, got {pro_b1}"
+            (pro_b1 - 0.444).abs() < 0.001,
+            "Pro at start: expected 0.444, got {pro_b1}"
         );
         let (pro_b24, _) = pro_state.apply_pro_nx2(0.30, 140.0, 0.0, 320.0, t0 + 24_000);
         assert!(
-            (pro_b24 - 0.528).abs() < 0.001,
-            "Pro at 24 ms: expected 0.528, got {pro_b24}"
+            (pro_b24 - 0.444).abs() < 0.001,
+            "Pro at 24 ms: expected 0.444, got {pro_b24}"
         );
         let (pro_b26, _) = pro_state.apply_pro_nx2(0.30, 140.0, 0.0, 320.0, t0 + 26_000);
         assert!(
-            (pro_b26 - 0.440).abs() < 0.001,
-            "Pro at 26 ms: expected 0.440, got {pro_b26}"
+            (pro_b26 - 0.370).abs() < 0.001,
+            "Pro at 26 ms: expected 0.370, got {pro_b26}"
         );
 
         // (c) 149 Hz is boosted, 151 Hz is not
         let mut state_149 = Nx2ProBoostState::default();
         let (pro_149, _) = state_149.apply_pro_nx2(0.30, 149.0, 0.0, 320.0, t0);
         assert!(
-            (pro_149 - 0.528).abs() < 0.001,
-            "149 Hz should be boosted to 0.528, got {pro_149}"
+            (pro_149 - 0.444).abs() < 0.001,
+            "149 Hz should be boosted to 0.444, got {pro_149}"
         );
 
         let mut state_151 = Nx2ProBoostState::default();
         let (pro_151, _) = state_151.apply_pro_nx2(0.30, 151.0, 0.0, 320.0, t0);
         assert!(
-            (pro_151 - 0.440).abs() < 0.001,
-            "151 Hz should not be boosted (0.440), got {pro_151}"
+            (pro_151 - 0.370).abs() < 0.001,
+            "151 Hz should not be boosted (0.370), got {pro_151}"
         );
 
         // (d) Off then on: send 0.0 then 0.3 -> re-triggered boost
         let mut state_retrigger = Nx2ProBoostState::default();
         let (on1, _) = state_retrigger.apply_pro_nx2(0.30, 140.0, 0.0, 320.0, t0);
-        assert!((on1 - 0.528).abs() < 0.001);
+        assert!((on1 - 0.444).abs() < 0.001);
         // Advance past boost window
         let (expired, _) = state_retrigger.apply_pro_nx2(0.30, 140.0, 0.0, 320.0, t0 + 30_000);
-        assert!((expired - 0.440).abs() < 0.001);
+        assert!((expired - 0.370).abs() < 0.001);
         // Send 0.0 (turn off)
         let (off, _) = state_retrigger.apply_pro_nx2(0.0, 140.0, 0.0, 320.0, t0 + 35_000);
         assert_eq!(off, 0.0);
         // Send 0.3 again (turn on) -> should be boosted again!
         let (on2, _) = state_retrigger.apply_pro_nx2(0.30, 140.0, 0.0, 320.0, t0 + 40_000);
         assert!(
-            (on2 - 0.528).abs() < 0.001,
-            "Retriggered note should get boost 0.528, got {on2}"
+            (on2 - 0.444).abs() < 0.001,
+            "Retriggered note should get boost 0.444, got {on2}"
         );
 
         set_nx2_mode(0);
@@ -342,19 +342,32 @@ mod tests {
 
     #[test]
     fn defaults_pro_t004_xbox_follows_pro() {
-        assert_eq!(PRO_DEFAULT, [0.004, 0.048, 0.240, 0.640, 0.950]);
+        assert_eq!(PRO_DEFAULT, [0.004, 0.026, 0.170, 0.570, 0.975]);
         let _guard = NX2_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let table = [
+            (0.003f32, 0.000f32),
+            (0.020f32, 0.050f32),
+            (0.100f32, 0.170f32),
+            (0.300f32, 0.370f32),
+            (0.500f32, 0.570f32),
+            (1.000f32, 0.975f32),
+        ];
         set_nx2_mode(2);
-        let mut state = Nx2ProBoostState::default();
-        let (pro, _) = state.apply_pro_nx2(0.003, 200.0, 0.0, 320.0, 10_000);
-        let (xbox, _) = apply_xbox_nx2(0.003, 0.0);
-        // 0.3 at 200 Hz: no Pro boost, so Pro and Xbox must agree
-        let (pro_mid, _) = state.apply_pro_nx2(0.3, 200.0, 0.0, 320.0, 50_000);
-        let (xbox_mid, _) = apply_xbox_nx2(0.3, 0.0);
+        for &(amp, exp) in &table {
+            let mut state = Nx2ProBoostState::default();
+            let (pro, _) = state.apply_pro_nx2(amp, 200.0, 0.0, 320.0, 10_000);
+            let (xbox, _) = apply_xbox_nx2(amp, 0.0);
+            assert!(
+                (pro - exp).abs() < 0.001,
+                "Pro amp={amp}: expected {exp}, got {pro}"
+            );
+            assert!(
+                (xbox - exp).abs() < 0.001,
+                "Xbox amp={amp}: expected {exp}, got {xbox}"
+            );
+            assert_eq!(pro, xbox, "amp={amp}: Pro vs Xbox mismatch");
+        }
         set_nx2_mode(0);
-        assert_eq!(pro, 0.0, "Pro T 0.004 cuts 0.003");
-        assert_eq!(xbox, 0.0, "Xbox follows the Pro floor");
-        assert_eq!(pro_mid, xbox_mid);
     }
 
     #[test]
@@ -363,8 +376,8 @@ mod tests {
         set_nx2_mode(2);
         let (lo, hi) = apply_xbox_nx2(0.05, 0.3);
         set_nx2_mode(0);
-        assert!((lo - 0.1400).abs() < 0.001, "{lo}");
-        assert!((hi - 0.4400).abs() < 0.001, "{hi}");
+        assert!((lo - 0.0950).abs() < 0.001, "{lo}");
+        assert!((hi - 0.3700).abs() < 0.001, "{hi}");
         assert_eq!(apply_xbox_nx2(0.05, 0.3), (0.05, 0.3));
     }
 }

@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RENHDRUM_VERSION 0x000700
+#define RENHDRUM_VERSION 0x000701
 
 #define RENHDRUM_OK 0
 #define RENHDRUM_ERR_NULL_PTR -1
