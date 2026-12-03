@@ -2391,6 +2391,7 @@ static void rh_apply_settings_live(void) {
         int active = slot->active;
         int vol = slot->dsp_vol;
         int crisp = slot->dsp_crisp;
+        int is_bt = slot->is_bt;
         ReleaseSRWLockShared(&slot->lock);
         if (!active) continue;
 
@@ -2399,8 +2400,10 @@ static void rh_apply_settings_live(void) {
             continue;
         }
 
-        if ((vol != u.dualsense_volume || crisp != u.dualsense_crisp_notes) && rh.ds_create && rh.ds_destroy) {
-            RenHdcDualSenseDsp *new_dsp = rh.ds_create(u.dualsense_volume, u.dualsense_crisp_notes != 0);
+        /* Bluetooth follows the core default dualsense_bt_crisp_notes=false. */
+        int want = is_bt ? 0 : u.dualsense_crisp_notes;
+        if ((vol != u.dualsense_volume || crisp != want) && rh.ds_create && rh.ds_destroy) {
+            RenHdcDualSenseDsp *new_dsp = rh.ds_create(u.dualsense_volume, want != 0);
             if (new_dsp) {
                 RenHdcDualSenseDsp *old_dsp = new_dsp;
                 rh_ds_sync_game_audio_dsp(new_dsp);
@@ -2414,7 +2417,7 @@ static void rh_apply_settings_live(void) {
                     slot->dsp = new_dsp;
                     ReleaseSRWLockExclusive(&slot->dsp_lock);
                     slot->dsp_vol = u.dualsense_volume;
-                    slot->dsp_crisp = u.dualsense_crisp_notes;
+                    slot->dsp_crisp = want;
                 }
                 ReleaseSRWLockExclusive(&slot->lock);
                 if (old_dsp) rh.ds_destroy(old_dsp);
@@ -2930,7 +2933,8 @@ void rh_attach(void *pad) {
                 return;
             }
 
-            RenHdcDualSenseDsp *dsp = rh.ds_create(u.dualsense_volume, u.dualsense_crisp_notes != 0);
+            /* Bluetooth follows the core default dualsense_bt_crisp_notes=false. */
+            RenHdcDualSenseDsp *dsp = rh.ds_create(u.dualsense_volume, false);
             if (!dsp) {
                 if (sdl.hid_close) sdl.hid_close(hid_dev);
                 hos_log("renhdrum: off (dualsense dsp create failed)");
@@ -2955,7 +2959,7 @@ void rh_attach(void *pad) {
             memcpy(slot->hid_path, hid_copy, sizeof(slot->hid_path));
             slot->dsp = dsp;
             slot->dsp_vol = u.dualsense_volume;
-            slot->dsp_crisp = u.dualsense_crisp_notes;
+            slot->dsp_crisp = 0;
             slot->bt_hid = hid_dev;
             slot->bt_unsupported = 0;
             slot->bt_starting = 0;
