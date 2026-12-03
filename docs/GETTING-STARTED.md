@@ -1,28 +1,28 @@
 # Getting started with RenHDrum (for beginners)
 
-This page is for you if you have never used RenHDrum and just want to feel HD Rumble or DualSense HD Haptics in a game. No programming needed.
+This page is for you if you have never used RenHDrum and just want to feel HD Rumble or DualSense HD Haptics+ in a game. No programming needed.
 
 ## 1. What is this, in one minute
 
-Switch games send detailed vibration called HD Rumble. Most emulators flatten it into a plain buzz. **RenHDrum** (`renhdrum.dll`) is the small open-source engine that rebuilds that detail and plays it on your controller. On a **DualSense** (and **DualSense Edge**), it also drives the built-in speaker and L2/R2 triggers (**HD Haptics**).
+Switch games send detailed vibration called HD Rumble. Most emulators flatten it into a plain buzz. **RenHDrum** (`renhdrum.dll`) is the small open-source engine that rebuilds that detail and plays it on your controller. On a **DualSense** (and **DualSense Edge**), it also drives the built-in speaker and L2/R2 triggers (**HD Haptics+**).
 
 RenHDrum is **not** a standalone app you launch, and **not** a plugin you can drop into any emulator. A game or emulator has to be built to load it, so the easiest path is to use a build that already includes it.
 
-## 2. Pick one build (do not mix them)
+## 2. Pick one build
 
 | I want to play | What to use | Notes |
 |---|---|---|
-| Mario Kart World (PC port) | **[mkw-recomp](https://github.com/adriadam10/mkw-recomp/releases)** (official releases) | Built-in RenHDrum support on Windows (off by default, turn it on in the launcher). The launcher downloads `renhdrum.dll` **0.5.0** with a SHA check (it uses the 0.5 bridge, so `0.6.0` is rejected). |
-| Ocarina of Time (PC port) | **Official Longshot**: [Launcher (stable)](https://longshot.magicbean.dev/download/launcher/stable) / [Launcher (nightly)](https://longshot.magicbean.dev/download/launcher/nightly) ([releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases))<br>*or* **Longshot + RenHDrum** (offline build) | Official Longshot includes RenHDrum (with DualSense HD Haptics) starting from **`v3.1.0`** (stable) and **`nightly-681`** (`v3.0.0` does not have it). My offline build (Longshot + RenHDrum) is the one to pick for the full HD Rumble on a Switch Pro Controller (5 ms) and DualSense HD Haptics; it is on the [website](https://ryuhdr.threedola.workers.dev/#download). On a DualSense the triggers follow Link's item (bow and slingshot tension, Hookshot notch, Din's Fire, Megaton Hammer), the light bar flashes red when Link is hit and breathes at one heart or less, and the touchpad halves open the map and the bag. Brontide-oot is no longer updated. |
-| Donkey Kong Bananza (PC port) | **[dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases)** (official releases, v0.5.2+) | Built-in RenHDrum 0.5 bridge (`renhdrum = auto` by default, no DLL bundled): place [`renhdrum.dll` **0.5.0**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) next to `dkb.exe` (`0.6.0` is rejected by the 0.5 bridge). Also includes its own Bluetooth LE path for Switch 2 controllers with HD Rumble (not via RenHDrum). |
-| TotK (Switch 1 PC port) | **totk-pc-recomp + RenHDrum** | Updating to the new `totk-pc-recomp`, back soon. |
+| Mario Kart World (PC port) | **[mkw-recomp](https://github.com/adriadam10/mkw-recomp/releases)** (official releases) | Built-in RenHDrum support on Windows (off by default, turn it on in the launcher). Still uses the 0.5 bridge (`v0.1.21`), so the launcher downloads `renhdrum.dll` **0.5.0** with a SHA check (`0.6+` / `0.7+` is rejected). |
+| Ocarina of Time (PC port) | **Official Longshot**: [Launcher (stable)](https://longshot.magicbean.dev/download/launcher/stable) / [Launcher (nightly)](https://longshot.magicbean.dev/download/launcher/nightly) ([releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases))<br>*or* **Longshot + RenHDrum** (build with HD Haptics+) | Official Longshot includes RenHDrum starting from **`v3.1.0`** (stable) and **`nightly-681`** (`v3.0.0` does not have it). My Longshot + RenHDrum build on the [website](https://ryuhdr.threedola.workers.dev/#download) upgrades it with full 5 ms HD Rumble on a Switch Pro Controller and **HD Haptics+** on DualSense (triggers follow Link's item, controller speaker works over both USB and Bluetooth, light bar flashes red when hit and breathes at one heart or less, touchpad halves open the map and the bag). |
+| Donkey Kong Bananza (PC port) | **[dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases)** (official releases) | `v0.5.5+` uses **`0.7.x`** (its setup downloads the matching `renhdrum.dll` automatically). Older builds (`<= v0.5.4`) use the 0.5 bridge and need [`renhdrum.dll` **0.5.0**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) placed next to `dkb.exe` (`0.6+` / `0.7+` is rejected by the 0.5 bridge). Also includes its own Bluetooth LE path for Switch 2 controllers with HD Rumble (not via RenHDrum). |
+| TotK (Switch 1 PC port) | **totk-pc-recomp + RenHDrum** | Available on the [website](https://ryuhdr.threedola.workers.dev/#download) with **HD Haptics+** (bow and shield triggers, controller speaker game sounds). |
 | Switch 1 / Switch 2 games in an emulator | **Brontide** (Switch 1) or **Brontide-NS2** (Switch 2) | Get them on the [website](https://ryuhdr.threedola.workers.dev/#download). |
 
 Rules that prevent most setup issues:
 
 - **Do not drop a loose `renhdrum.dll` into a plain emulator.** Unpatched Eden, Lichii, Fritchii, Ryubing, or older Longshot builds do not have the matching bridge code, so nothing happens or the DLL is rejected.
 - **Read `INSTALL.txt` inside the zip archive.** Each Windows recomp package from the website already includes `INSTALL.txt` and `renhdrum.dll` in the right spot so you do not have to download or copy DLLs yourself.
-- **Do not mix versions.** A build made for one RenHDrum version may refuse a `renhdrum.dll` from another. For example, older Longshot builds made for RenHDrum `0.4.0` (wired DualSense only) refuse a newer DLL and fall back to plain rumble. Official **`dkb-pc-recomp`** and **`mkw-recomp`** use the 0.5 bridge, so they need `renhdrum.dll` **0.5.0** and will reject `0.6.x`/`0.7.x`. Builds made for `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`) accept `renhdrum.dll` `0.7.x` as a drop-in replacement, while builds made for `0.7.0` (TotK `rh070`, Longshot `rh3`) require `renhdrum.dll` **0.7.0 or newer**. Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
+- **DLL compatibility:** Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer (`0.6.x` and `0.7.x`). Older builds using the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp <= v0.5.4`) need `0.5.0` specifically (`dkb-pc-recomp v0.5.5+` uses `0.7.x`). Do not copy an older DLL over a newer build (a `0.7.x` build rejects a `0.6` DLL, and older Longshot `0.4.0` builds reject newer DLLs).
 - **Hookshot is retired.** I no longer support or host my old Hookshot pack. Use Longshot for Ocarina of Time.
 - **Personal experiments, no games or keys.** The builds on my website are personal experiments, not official releases. They contain no games or keys -- you need your own legally obtained game files.
 
@@ -30,7 +30,7 @@ Rules that prevent most setup issues:
 
 | Controller | USB cable | Bluetooth | What you feel |
 |---|:---:|:---:|---|
-| DualSense (and DualSense Edge) | yes | yes | Rumble + built-in speaker + L2/R2 trigger kicks (HD Haptics) |
+| DualSense (and DualSense Edge) | yes | yes | Rumble + built-in speaker + L2/R2 trigger kicks (**HD Haptics+**) |
 | Switch Pro Controller | yes | yes | Full HD Rumble |
 | Xbox One / Series | yes | yes | HD Rumble translated to 4 motors (grips + triggers) |
 | Steam Controller (2026) | yes | yes | Grips only, experimental |
@@ -64,7 +64,7 @@ If you see **`"Motors: no RenHDrum"`**, HD Rumble is switched on in the menu, **
 3. **Check where `renhdrum.dll` is.** It must sit right next to the game `.exe` (not in a `Launcher` folder and not in `mods`). Re-read `INSTALL.txt` in the package if you moved files.
 4. **Close remapping software.** Quit DS4Windows, DSX, and Steam (or disable Steam Input).
 5. **Test over a USB cable.** If Bluetooth does not vibrate yet, verify USB works first.
-6. **Check for an older build / version mismatch.** An Official Longshot build made for RenHDrum `0.4.0` refuses a newer `renhdrum.dll` and shows `"Motors: no RenHDrum"`. Update to **`v3.1.0`+** / **`nightly-681`+** (or use the website build) and do not swap in a DLL from another version.
+6. **Check for an older build / version mismatch.** An Official Longshot build made for RenHDrum `0.4.0` refuses a newer `renhdrum.dll` and shows `"Motors: no RenHDrum"`. Update to **`v3.1.0`+** / **`nightly-681`+** (or use the website build), and never copy an older `renhdrum.dll` over a newer build.
 7. **Vibrates on USB but weaker than over Bluetooth (DualSense)?** Check the Windows volume of "DualSense Wireless Controller" and set it to 100 %, not muted (see Section 4).
 8. **Grab the log lines before asking for help.** Open the game log file (`logs/mkw.log`, `logs/launcher.log`, `logs/dkb.log`, `logs/totk.log`, or the Longshot/emulator log) and search for lines starting with **`haptic:`** or **`renhdrum:`**. They show why the DLL loaded or why it was rejected (for example `not next to the executable`, `is version ... expected ...`, or `would not load`). Open an issue at <https://github.com/trzz1214/RenHDrum/issues> with:
    - the build name and version you downloaded,
@@ -91,11 +91,11 @@ I do not own every controller (especially the Switch 2 Pro Controller and Steam 
 
 | Build | `renhdrum.dll` needed | Notes |
 |---|---|---|
-| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | `0.7.x` (drop-in) | Works without rebuilding the game or emulator. |
-| Built with `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). |
-| `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | `0.7.x` is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp` reads `0.5.0` beside `dkb.exe`. |
+| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.7.2`** (latest `0.7.x`, drop-in) | Works without rebuilding the game or emulator. |
+| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.7.2`** (`>=` build version) | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). `dkb-pc-recomp` `v0.5.5+` downloads it automatically. |
+| `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | `0.6+` / `0.7.x` is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp <= v0.5.4` reads `0.5.0` beside `dkb.exe`. |
 
-Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
+Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
 **Can I drop `renhdrum.dll` into a plain emulator (Eden, Lichii, Ryubing, or an older build)?**
 No. Plain upstream builds do not contain the hook code that loads and feeds `renhdrum.dll`, so dropping the DLL by itself will not work.
@@ -112,8 +112,8 @@ Most likely the Windows volume of "DualSense Wireless Controller" is below 100 %
 **What about Steam Controller (2015) and Steam Deck?**
 Both are still in research and not supported yet. Experimental grip haptics currently exist only for the 2026 Steam Controller.
 
-**Can I turn off the DualSense speaker sound and L2/R2 trigger kicks?**
-Yes. Turn off **HD Haptics** in the HD Rumble settings. You will still get the previous DualSense motor/voice-coil rumble without speaker taps or trigger kicks.
+**Can I turn off or soften the DualSense speaker sound and L2/R2 trigger kicks?**
+Yes. Switch **Rumble type** from **HD Haptics+** to **HD Haptics** in the HD Rumble settings to keep the detailed voice-coil rumble without speaker taps, game sounds, or trigger kicks. If you only want softer game-aware triggers while keeping **HD Haptics+** on, lower **Trigger strength** (`25% / 50% / 75% / 100%`).
 
 **Do I need to install anything extra for Bluetooth (including DualSense Bluetooth speaker)?**
 No. There is no extra driver or virtual sound card to install -- the Opus encoder and Bluetooth packet builder are built directly into `renhdrum.dll`.

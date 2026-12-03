@@ -1,4 +1,4 @@
-/* renhdrum_recomp_bridge.h - Generic RenHDrum 0.7.1 bridge for static recompilations
+/* renhdrum_recomp_bridge.h - Generic RenHDrum 0.7.2 bridge for static recompilations
    Supports Pro Controller (USB & BT), Switch 2 Pro Controller (USB, experimental),
    DualSense / Edge (USB HD Haptics + BT 0x36 Opus), Xbox One S (4 motors + Direct mode),
    and Steam Controller 2026 grips (experimental).
@@ -41,7 +41,7 @@ int rh_ds_render_frames(float *out, int frames);
 #define RENHDRUM_TRIG_WHEELSPIN    9  /* Wheelspin / drift vibration (stops after 5 s) */
 #define RENHDRUM_TRIG_THROTTLE     10 /* Throttle pedal: light continuous curve (capped at strength 4) */
 #define RENHDRUM_TRIG_HEAVY_LOAD   11 /* Heavy load: carrying weight / raised shield (caps after 12 s) */
-#define RENHDRUM_TRIG_IMPACT_PULSE 12 /* One-shot 100 ms impact pulse overlay (>= 80 ms gap) */
+#define RENHDRUM_TRIG_IMPACT_PULSE 12 /* One-shot 150 ms impact pulse overlay (>= 80 ms gap) */
 #define RENHDRUM_TRIG_ENGINE_ROUGH 13 /* Engine / rough surface vibration (caps after 10 s) */
 #define RENHDRUM_TRIG_KNOCK        14 /* One-shot 50 ms feedback push-back (shield block) */
 typedef struct RenHdcTriggerPreset RenHdcTriggerPreset;

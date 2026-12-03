@@ -10,11 +10,11 @@ The DualSense controller's internal DAC drives its voice coil motors via audio c
 - **Channels 0 & 1 (Front Left / Front Right)**: Headphone audio and internal speaker.
 - **Channels 2 & 3 (Rear Left / Rear Right)**: Left and Right VCM haptic coils (also referenced as Channels 3 and 4 in 1-indexed audio documentation).
 
-RenHDrum generates pure silence ($0.0$) on channels 0 and 1, routing synthesized tactile waveforms exclusively to channels 2 and 3.
+With **HD Haptics+** off (the standard DualSense mode verified by `tests/golden_dualsense.rs`), RenHDrum generates pure silence ($0.0$) on channels 0 and 1, routing synthesized tactile waveforms exclusively to channels 2 and 3. With **HD Haptics+** on (default), channel 1 carries the controller speaker signal (taps + routed game sounds when `renhdrum_dualsense_dsp_set_speaker` / `renhdrum_game_audio_push` are active) while channels 2 and 3 drive the VCM coils:
 
 ```
 Host Stream Output (48000 Hz, Float32 Interleaved):
-[ Ch0: 0.0 | Ch1: 0.0 | Ch2: Left VCM Haptics | Ch3: Right VCM Haptics ]
+[ Ch0: 0.0 | Ch1: 0.0 (standard) or Speaker (HD Haptics+) | Ch2: Left VCM | Ch3: Right VCM ]
 ```
 
 ---
@@ -71,9 +71,11 @@ To verify bit-exact DSP behavior across toolchain updates and platform architect
 
 ---
 
-## 6. Bluetooth Transport (Report 0x32)
+## 6. Bluetooth Transport (Report `0x36` Default / Report `0x32` Fallback)
 
-Over Bluetooth, DualSense voice-coil haptics are driven by HID output report `0x32` rather than USB Audio Class streaming. The report carries 32 stereo frames of signed 8-bit PCM at 3000 Hz, delivered every 10.667 ms (~93.75 reports/s). RenHDrum converts internal 48 kHz DSP frames via 16:1 block averaging into 3 kHz s8 samples:
+Over Bluetooth, DualSense voice-coil haptics are driven by HID output reports rather than USB Audio Class streaming:
+- **With HD Haptics+ on (default)**: `renhdrum_dualsense_dsp_build_bt36_report` builds the 398-byte combined report `0x36` every 10.667 ms, packing 3 kHz rumble, adaptive triggers (`state47_or_null`), and a 200-byte 48 kHz stereo Opus speaker frame (via vendored `libopus`, carrying speaker taps and routed game audio).
+- **With HD Haptics+ off**: `renhdrum_dualsense_dsp_build_bt_report` builds the 142-byte report `0x32` carrying 32 stereo frames of signed 8-bit PCM at 3000 Hz, delivered every 10.667 ms (~93.75 reports/s). RenHDrum converts internal 48 kHz DSP frames via 16:1 block averaging into 3 kHz s8 samples:
 
 | Bytes | Value | Description |
 |---|---|---|

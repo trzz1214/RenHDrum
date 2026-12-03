@@ -16,6 +16,19 @@ shasum -a 256 -c SHA256SUMS               # macOS (with all release files presen
 
 To build from source, run `cargo build --release` (outputs under `target/release/`).
 
+## Use the prebuilt release in CI
+
+You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS`. Pin an exact release tag (here `v0.7.2`), never `latest`, so a new release cannot change your build by surprise.
+
+```yaml
+- name: Fetch RenHDrum (prebuilt, pinned)
+  run: |
+    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2
+    curl -fsSLO "$base/librenhdrum.so"      # macOS: librenhdrum.dylib; Windows: renhdrum.dll
+    curl -fsSLO "$base/SHA256SUMS"
+    sha256sum -c SHA256SUMS --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
+```
+
 ## Filenames, `.app` layout, and Gatekeeper
 
 - **Linux:** The library is named `librenhdrum.so`. If a host searches for `renhdrum.so`, renaming the file works.
@@ -50,6 +63,10 @@ Reload the rules and reconnect your controller:
 ```bash
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
+
+## Config file path
+
+On Linux and other Unix systems, `renhdrum-settings.txt` (used by `renhdrum_settings_resolve` / Brontide) is read from `$XDG_CONFIG_HOME/RenHDrum/renhdrum-settings.txt`, falling back to `~/.config/RenHDrum/renhdrum-settings.txt` when `XDG_CONFIG_HOME` is unset, empty, or relative.
 
 ## DualSense audio haptics
 

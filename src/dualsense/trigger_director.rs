@@ -341,6 +341,13 @@ impl TriggerDirector {
         Self::default()
     }
 
+    /// Global trigger strength in percent (`1..=100`, 100 = unchanged) for both sides.
+    pub fn set_strength_percent(&mut self, percent: i32) {
+        for s in &mut self.sides {
+            s.preset.set_strength_percent(percent);
+        }
+    }
+
     fn tick_clock(&mut self, now_ms: u32) -> u32 {
         let now_ms = match self.last_seen_ms {
             Some(p) if (now_ms.wrapping_sub(p) as i32) < 0 => p,

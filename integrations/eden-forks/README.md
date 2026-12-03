@@ -4,7 +4,7 @@ A port of the [Brontide reference patches](../brontide/) to current Eden-based S
 
 **[samaBR85/renhdrum-eden](https://github.com/samaBR85/renhdrum-eden)**
 
-An extended six-patch series (adds Switch 2 Mode, DualSense unplug fix, stick centre filter) is in [../eden-switch2/](../eden-switch2/).
+An extended 42-patch series (`0001`–`0042`; adds Switch 2 Mode, HD Haptics, shared Qt settings, Switch 2 Pro, and UI themes) is in [../eden-switch2/](../eden-switch2/).
 
 It is a two-part `git am` series:
 
@@ -43,7 +43,7 @@ Measured with the trace on Lichii, time-weighted: two Ocarina of Time sessions (
 | Vibrating time at 0.1 or more | 0.0 % / 1.5 % | 8.3 % |
 | Frequency range | 42-341 Hz | 30-504 Hz |
 
-Ocarina of Time rarely sends an amplitude above 0.1, yet it rumbles strongly on a Switch 2. Played as sent, it is barely felt on a DualSense. A gain of 10x with a power curve (exponent 0.64) above a small quadratic knee came close to the console. This may be the cross-generation equalization described in [research/11](../../docs/research/11-switch2-hd-rumble.md) (section 1.3), though both games send `Mode` 2, so the flag alone does not explain it.
+Ocarina of Time rarely sends an amplitude above 0.1, yet it rumbles strongly on a Switch 2. Played as sent, it is barely felt on a DualSense. A gain of 10x with a power curve (exponent 0.64) above a small quadratic knee came close to the console. This may be the cross-generation equalization described in [research/11](../../docs/research/11-switch2-hd-rumble.md) (section 2), though both games send `Mode` 2, so the flag alone does not explain it.
 
 ## License
 

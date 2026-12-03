@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::speaker_replay::{load_type_a, load_type_b, TraceEvent};
+use super::speaker_replay::{load_type_a, load_type_b, trace_dir, trace_out_dir, TraceEvent};
 use super::tri_trigger::{PulseKind, TriTrigger};
 use super::trigger_effect::DualSenseTriggerEffect;
 
@@ -177,16 +177,10 @@ fn tri_replay_report() {
     }
 
     for (name, path) in [
-        (
-            "bananza-trace.csv",
-            Path::new(r"D:\AGY\scratch\118-buoc6\bananza-trace.csv"),
-        ),
-        (
-            "mkw-trace.csv",
-            Path::new(r"D:\AGY\scratch\118-buoc6\mkw-trace.csv"),
-        ),
+        ("bananza-trace.csv", trace_dir().join("bananza-trace.csv")),
+        ("mkw-trace.csv", trace_dir().join("mkw-trace.csv")),
     ] {
-        if let Some((evs, _mode)) = load_type_a(path) {
+        if let Some((evs, _mode)) = load_type_a(&path) {
             rows.push(ReportRow {
                 name: name.to_string(),
                 metrics: Some(replay_events(&evs)),
@@ -240,8 +234,8 @@ fn tri_replay_report() {
         });
     }
 
-    let khien_path = Path::new(r"D:\AGY\scratch\122-motor\oot-do-khien-2026-11-19.csv");
-    if let Some(evs) = load_type_b(khien_path) {
+    let khien_path = trace_dir().join("oot-do-khien-2026-11-19.csv");
+    if let Some(evs) = load_type_b(&khien_path) {
         rows.push(ReportRow {
             name: "oot-do-khien-2026-11-19.csv".to_string(),
             metrics: Some(replay_events(&evs)),
@@ -255,10 +249,8 @@ fn tri_replay_report() {
         });
     }
 
-    let thu_tay_path = Path::new(
-        r"D:\AGY\scratch\122-co\thu-tay-1911\hdrumble_trace-dualsense-1795090194-14804-0.csv",
-    );
-    if let Some(evs) = load_type_b(thu_tay_path) {
+    let thu_tay_path = trace_dir().join("hdrumble_trace-dualsense-1795090194-14804-0.csv");
+    if let Some(evs) = load_type_b(&thu_tay_path) {
         rows.push(ReportRow {
             name: "thu-tay-1911".to_string(),
             metrics: Some(replay_events(&evs)),
@@ -287,8 +279,8 @@ fn tri_replay_report() {
         push_row(&mut md, r);
     }
 
-    let out_dir = Path::new(r"D:\AGY\scratch\122-co");
-    fs::create_dir_all(out_dir).expect("create D:\\AGY\\scratch\\122-co");
+    let out_dir = trace_out_dir();
+    fs::create_dir_all(&out_dir).expect("create report folder");
     let out_path = out_dir.join(format!("bao-cao-{label}.md"));
     fs::write(&out_path, &md).expect("write report markdown");
     println!("{md}");

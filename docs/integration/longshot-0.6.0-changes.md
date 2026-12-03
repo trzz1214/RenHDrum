@@ -95,7 +95,7 @@ This page lists the changes in my `Longshot + RenHDrum` `v3.2.0-rh2` build (fork
 
 ## Getting the code and references
 
-- **Reference patch (applies cleanly on upstream `v3.2.0`, commit `79d192c6`; GPL-3.0-or-later):** [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch)
+- **Reference patch (currently targets upstream `nightly-895` `22d0d200`, branch `renhdrum-162` for RenHDrum `0.7.0+`, GPL-3.0-or-later; see [`longshot-hd-haptics-plus-changes.md`](longshot-hd-haptics-plus-changes.md)):** [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch)
 - **Full source archive:** The `Longshot-RenHDrum-v3.2.0-rh2-source` archive on the [website download section](https://ryuhdr.threedola.workers.dev/#download)
 - **UI guidelines for the `HD Triggers` host toggle:** [`docs/integration/ui-guidelines.md`](ui-guidelines.md#3-basic-settings-shown-on-the-card-of-the-controller-in-use)
 - **Earlier line-by-line notes on `v3.2.0`:** [`docs/integration/longshot-3.2.0-notes.md`](longshot-3.2.0-notes.md)

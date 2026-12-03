@@ -39,57 +39,88 @@ On high-quality Bluetooth controllers (e.g. Intel/Broadcom Bluetooth 5.0+ adapte
 To accommodate varying radio environments (crowded 2.4 GHz RF spectrum, USB dongle distances, and different Bluetooth stack implementations), `HD_BT_LEVELS` originally provided a 3-tier Token Bucket pacing algorithm (now kept as legacy tiers 1–3 for Ryuhdr compatibility, alongside level 4 **Compatible** as the fallback default):
 
 ```
-+---------------------------------------------------------------------------------------+
-| Level 1: Stable       | Interval: 60 ms | Burst: 2.0 | Refill: 100 ms | Amp Steps: 2  |
-| Level 2: Balanced     | Interval: 45 ms | Burst: 3.0 | Refill:  80 ms | Amp Steps: 1  |
-| Level 3: Quality      | Interval: 35 ms | Burst: 4.0 | Refill:  65 ms | Amp Steps: 0  |
-+---------------------------------------------------------------------------------------+
++---------------------------------------------------------------------------------------------------+
+| Level 1: Stable       | Interval: 60 ms | Burst: 2.0 | Refill: 100 ms | Amp Steps: 2              |
+| Level 2: Balanced     | Interval: 45 ms | Burst: 3.0 | Refill:  80 ms | Amp Steps: 1              |
+| Level 3: Quality      | Interval: 35 ms | Burst: 4.0 | Refill:  65 ms | Amp Steps: 0              |
+| Level 4: Compatible   | Interval: 32 ms | Burst: 1.0 | Refill:  32 ms | send_latest, resend 40 ms |
++---------------------------------------------------------------------------------------------------+
 ```
 
 ### Physical Calibration Parameters
 
 ```rust
 // In src/encoding/standard.rs and tests/guardrails.rs
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HdBtLevel {
-    pub min_interval_ms: i64,
-    pub burst_capacity: f32,
-    pub refill_ms: i64,
-    pub max_amp_step: i32,
-    pub max_low_freq_step: i32,
-    pub max_high_freq_step: i32,
+    pub level: i32,
+    pub name: &'static str,
+    pub spacing_ms: i32,
+    pub burst: f64,
+    pub refill_ms: f64,
+    pub amp_steps: i32,
+    pub high_freq: i32,
+    pub low_freq: i32,
     pub stop_priority: bool,
+    /// Send the newest sample instead of the held peak (level 4).
+    pub send_latest: bool,
+    /// Re-send a still-rumbling packet after this many ms; 0 = never.
+    pub resend_ms: i32,
 }
 
-pub const HD_BT_LEVELS: [HdBtLevel; 3] = [
-    // Level 1: Stable - Highly congested environments
+pub const HD_BT_LEVELS: [HdBtLevel; 4] = [
     HdBtLevel {
-        min_interval_ms: 60,
-        burst_capacity: 2.0,
-        refill_ms: 100,
-        max_amp_step: 2,
-        max_low_freq_step: 16,
-        max_high_freq_step: 4,
+        level: 1,
+        name: "Stable",
+        spacing_ms: 60,
+        burst: 2.0,
+        refill_ms: 100.0,
+        amp_steps: 2,
+        high_freq: 16,
+        low_freq: 4,
         stop_priority: false,
+        send_latest: false,
+        resend_ms: 0,
     },
-    // Level 2: Balanced - Legacy Ryuhdr default (superseded by Level 4 Compatible outside Ryuhdr)
     HdBtLevel {
-        min_interval_ms: 45,
-        burst_capacity: 3.0,
-        refill_ms: 80,
-        max_amp_step: 1,
-        max_low_freq_step: 8,
-        max_high_freq_step: 2,
+        level: 2,
+        name: "Balanced",
+        spacing_ms: 45,
+        burst: 3.0,
+        refill_ms: 80.0,
+        amp_steps: 1,
+        high_freq: 8,
+        low_freq: 2,
         stop_priority: true,
+        send_latest: false,
+        resend_ms: 0,
     },
-    // Level 3: Quality - Clean RF conditions, maximum tactile fidelity
     HdBtLevel {
-        min_interval_ms: 35,
-        burst_capacity: 4.0,
-        refill_ms: 65,
-        max_amp_step: 0,
-        max_low_freq_step: 4,
-        max_high_freq_step: 1,
+        level: 3,
+        name: "Quality",
+        spacing_ms: 35,
+        burst: 4.0,
+        refill_ms: 65.0,
+        amp_steps: 0,
+        high_freq: 4,
+        low_freq: 1,
         stop_priority: true,
+        send_latest: false,
+        resend_ms: 0,
+    },
+    // amp_steps / freq 0: any change counts as real (hd_is_small_change only skips diffs <= these).
+    HdBtLevel {
+        level: 4,
+        name: "Compatible",
+        spacing_ms: 32,
+        burst: 1.0,
+        refill_ms: 32.0,
+        amp_steps: 0,
+        high_freq: 0,
+        low_freq: 0,
+        stop_priority: true,
+        send_latest: true,
+        resend_ms: 40,
     },
 ];
 ```
@@ -97,7 +128,7 @@ pub const HD_BT_LEVELS: [HdBtLevel; 3] = [
 ### Operational Dynamics
 
 - **`stop_priority = true`**: When the game commands a stop (amplitude zero), the token bucket allows the stop packet to preempt regular rate limits, ensuring vibration cuts off instantly without lingering buzz.
-- **Slew Rate Clamping**: `max_amp_step`, `max_low_freq_step`, and `max_high_freq_step` restrict large instantaneous jumps, smoothing the frequency gradient across Bluetooth packets.
+- **Slew Rate Clamping**: `amp_steps`, `high_freq`, and `low_freq` restrict large instantaneous jumps, smoothing the frequency gradient across Bluetooth packets.
 - **Burst Allowance**: During brief combat explosions or note attacks, the bucket permits up to $N$ rapid bursts before enforcing the steady-state interval.
 
 ### Finding 2026-11-13: the "level 3 only" lock and level 4

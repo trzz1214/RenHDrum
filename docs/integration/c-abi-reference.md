@@ -16,7 +16,7 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000701` | Encoded as `0xMMNNPP` (Major 0, Minor 7, Patch 1). |
+| `RENHDRUM_VERSION` | `0x000702` | Encoded as `0xMMNNPP` (Major 0, Minor 7, Patch 2). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
@@ -26,11 +26,11 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Host / game build | Compatible `renhdrum.dll` | Behavior |
 |---|---|---|
-| Built with the `0.5` bridge (`dkb-pc-recomp`, `mkw-recomp`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x` and `0.7.x`. |
-| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x` or `0.7.x` (drop-in) | `0.7.x` keeps every `0.6.x` export unchanged; drop it in without rebuilding. |
-| Built with `0.7.0` (TotK `rh070`, Longshot `rh3`) | **`0.7.0` or newer** | `RENHDRUM_ABI_COMPATIBLE` requires `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x` and `0.7.x`. |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x` or `0.7.2` (drop-in) | `0.7.2` keeps every `0.6.x` export unchanged; drop it in without rebuilding. |
+| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.7.2`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
 
-Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between games.
+Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
 ---
 
@@ -98,7 +98,7 @@ for (int i = 0; i < n; i++) {
 - `flags` (`uint32_t` bitmask): `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`) marks a row that is only meaningful when the host has a game-state trigger layer (hosts without one hide it). `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) marks rows that are only meaningful when the host routes per-sound game audio to the controller speaker. Only read `o->flags` when `stride >= offsetof(RenHdcOption, flags) + sizeof(uint32_t)` (an older DLL without the field has a smaller stride; treat `flags` as `0`).
 - `renhdrum_store_set` clamps to `[min, max]`; an unknown key returns `RENHDRUM_ERR_INVALID_ARG`. Never rename a key after release.
 - `switch_bt_mode` 0 (Detailed) writes level 4 + `hd_rumble_experimental_bt_fast = true`; 1 (Compatible) writes level 4 + false.
-- `renhdrum_store_is_recommended`: true when every value equals its default. Keys with no `RenHdcConfig` field (`gain`, `low_boost`, `dualsense_hd_triggers`, `xbox_*`) are host settings: the host reads them with `renhdrum_store_get`.
+- `renhdrum_store_is_recommended`: true when every value equals its default. Keys with no `RenHdcConfig` field (`gain`, `low_boost`, `dualsense_hd_triggers`, `dualsense_trigger_strength`, `dualsense_game_sounds`, `dualsense_game_sounds_volume`, `dualsense_game_sounds_preset`, `dualsense_snd_*`, `xbox_*`) are host/core-table settings: read them with `renhdrum_store_get` (and sync game-audio keys with `renhdrum_game_audio_sync_store`).
 - `RenHdcStore` is not thread-safe; the host keeps it on one thread.
 
 ## 3. Stateless Encoders
@@ -109,7 +109,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000701`.
+Returns the integer library version `0x000702` (for `0.7.2`).
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -342,6 +342,17 @@ int32_t renhdrum_pro2_silent_report(RenHdcPro2 *h, uint8_t *out_report64);
 - **Host send loop (USB via SDL)**: send the 64-byte block via `SDL_SendGamepadEffect` / `SDL_SendJoystickEffect` on patched SDL (patch `0003`, `SDL_hidapi_switch2.c`). Poll `renhdrum_pro2_build_report` roughly every 5 ms using a monotonic microsecond clock `now_us`; the core returns `1` only once every 15 ms (`RENHDRUM_PRO2_PERIOD_US`) when a report is due, emits three silent packets when vibration stops (or after 2 s with no pushes), and then returns `0` until vibration resumes.
 - **Bluetooth**: send bytes 1..32 of the report after a `0x00` byte (33 bytes) to the vibration characteristic (handle `0x0012`, write without response), every 15 ms, latest wins, but always deliver the silent reports. SDL has no Switch 2 Bluetooth yet (`libsdl-org/SDL#15963`), so the host must own the BLE link.
 - **Virtual-joystick `SendEffect` bridge (Brontide-NS2 / Longshot pattern)**: when the host owns the transport itself (BLE GATT in Brontide-NS2, or WinUSB in Longshot), expose the controller as an SDL virtual joystick (`SDL_AttachVirtualJoystick`) with `SDL_VirtualJoystickDesc::SendEffect` implemented. Inside `SendEffect`, accept only `size == 64 && data[0] == 0x02` (return `SDL_Unsupported()` / `false` otherwise), copy the payload under a tiny dedicated lock with **no** WinRT, `WriteFile`, or SDL calls inside the callback, set a short raw-mode timeout (e.g. 100 ms), and count 3 stop writes when all samples have zero amplitude so silent reports are never dropped. A dedicated writer thread takes the buffered bytes after releasing that lock and sends either the 33-byte `0x00` packet (BLE) or the 64-byte `0x02` report (USB). On the RenHDrum side, probe once on attach with `renhdrum_pro2_silent_report` via `SDL_SendJoystickEffect` (falling back to standard rumble if rejected) and always call `SDL_SendJoystickEffect` outside any driver lock.
+- **Report layout (`0x02`, 64 bytes, from `src/nintendo2/pro2.rs`)**: bytes 33..63 are zero.
+
+  | Byte(s) | Content |
+  |---|---|
+  | 0 | `0x02` |
+  | 1 | `0x70 \| tid` (`tid` = 4-bit counter, +1 per report; the high nibble `7` was measured by 101Leafy, meaning unconfirmed) |
+  | 2..6, 7..11, 12..16 | left side, 3 samples of 5 bytes (oldest first, 5 ms slots) |
+  | 17 | `0x70 \| tid` (same value as byte 1) |
+  | 18..22, 23..27, 28..32 | right side, 3 samples of 5 bytes |
+
+  Each 5-byte sample is a 40-bit little-endian value of four 10-bit fields (`encode_sample`): bits 0..9 high-band frequency code, bits 10..19 high-band amplitude, bits 20..29 low-band frequency code, bits 30..39 low-band amplitude. Frequency code = `round(96 * log2(hz / 10))`, clamped to `0..=511` (higher codes not measured). Amplitude = normalised amplitude scaled linearly to `0..=ceiling` (default 450, max 1023). Per byte: `b0 = hf[7:0]`; `b1 = ha[5:0] << 2 | hf[9:8]`; `b2 = lf[3:0] << 4 | ha[9:6]`; `b3 = la[1:0] << 6 | lf[9:4]`; `b4 = la[9:2]`.
 - **`renhdrum_pro2_silent_report`**: fills `out_report64` with a zero-amplitude `0x02` report and increments `tid` (used for probing `SDL_SendGamepadEffect` / `SDL_SendJoystickEffect` on open and sending 3 stop packets on shutdown or disable).
 
 ---
@@ -351,7 +362,7 @@ int32_t renhdrum_pro2_silent_report(RenHdcPro2 *h, uint8_t *out_report64);
 One VID/PID table for every host, so hosts do not each keep their own list.
 
 ```c
-#define RENHDRUM_ABI_COMPATIBLE(v) /* same major.minor-high bits, DLL >= header */
+#define RENHDRUM_ABI_COMPATIBLE(v) /* same major (v >> 16), DLL >= header */
 int32_t renhdrum_device_classify(uint16_t vid, uint16_t pid, RenHdcDeviceInfo *out);
 const char *renhdrum_claim_status_text(int32_t code);
 ```
@@ -408,6 +419,17 @@ int32_t renhdrum_test_meter_format(const RenHdTestMeter *meter, char *out, size_
 
 Full architecture, call flows, sound-class table, and C example: [hd-haptics-plus.md](hd-haptics-plus.md).
 
+### Adaptive Trigger Presets (`RenHdcTriggerPreset`)
+```c
+RenHdcTriggerPreset *renhdrum_trigger_preset_create(void);
+void renhdrum_trigger_preset_destroy(RenHdcTriggerPreset *h);
+void renhdrum_trigger_preset_set(RenHdcTriggerPreset *h, uint8_t preset_id, float level, uint32_t now_ms);
+void renhdrum_trigger_preset_set_strength(RenHdcTriggerPreset *h, int32_t percent);
+int32_t renhdrum_trigger_preset_tick(RenHdcTriggerPreset *h, uint32_t now_ms, uint8_t *out11);
+```
+- `preset_id`: `RENHDRUM_TRIG_*` (`0..14`, including `14 = RENHDRUM_TRIG_KNOCK` 50 ms feedback push-back).
+- `renhdrum_trigger_preset_set_strength`: global force multiplier `percent` `1..100` (`100` = unchanged; scales force only, never timing).
+
 ### Adaptive Trigger Director (`RenHdcTriggerDirector`)
 ```c
 RenHdcTriggerDirector *renhdrum_trigger_director_create(void);
@@ -419,9 +441,11 @@ int32_t renhdrum_trigger_director_set_item_rules(RenHdcTriggerDirector *d, const
 void renhdrum_trigger_director_pull(RenHdcTriggerDirector *d, uint8_t side, float depth01, uint32_t now_ms);
 void renhdrum_trigger_director_ammo(RenHdcTriggerDirector *d, uint8_t side, int32_t n);
 void renhdrum_trigger_director_game_rumble(RenHdcTriggerDirector *d, float amp01, uint32_t now_ms);
+void renhdrum_trigger_director_set_strength(RenHdcTriggerDirector *d, int32_t percent);
 int32_t renhdrum_trigger_director_tick(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint8_t *out11);
 ```
-- `side`: `0 = L2`, `1 = R2`. Intents `RENHDRUM_INTENT_*` (`0..11`), item kinds `RENHDRUM_ITEM_*` (`0..6`).
+- `side`: `0 = L2`, `1 = R2`. Intents `RENHDRUM_INTENT_*` (`0..12`, including `12 = RENHDRUM_INTENT_KNOCK`), item kinds `RENHDRUM_ITEM_*` (`0..6`).
+- `renhdrum_trigger_director_set_strength`: global force multiplier for both triggers (`1..100` percent, `100` = unchanged; force only, never timing). The `recomp-c` bridge reads `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`) and calls this automatically.
 - `tick` returns `1` when `out11` has a preset update (including one-shot `OFF`), `0` when idle/unchanged (host uses Tier 1 `renhdrum_tri_trigger_update`), or `< 0` on error.
 
 ### Controller Speaker Game Audio (`renhdrum_game_audio_*`)
@@ -468,7 +492,7 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 
 ## Upgrading from 0.5 to 0.6
 
-1. **Replace `include/renhdrum.h` and `renhdrum.dll` together.** Check compatibility at load time with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())`.
+1. **Replace `include/renhdrum.h` and `renhdrum.dll` together.** Check compatibility at load time with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` (same major `v >> 16`, `DLL >= header`).
 2. **All 0.5 functions keep identical signatures and behavior.** Existing hosts continue to work with zero breaking changes.
 3. **All new 0.6 functions are optional.** Load them by name if you use them:
    - Adaptive trigger presets: `renhdrum_trigger_preset_create` / `destroy` / `set` / `tick`
@@ -477,3 +501,15 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
    - Test vibration & send-rate meter: `renhdrum_demo_sample` (`RENHDRUM_DEMO_CHECKUP`) and `renhdrum_test_meter_create` / `destroy` / `record` / `format`
 4. **Standard checkup report line format** (for copy-paste bug/controller reports):
    `<pad name> | <VID:PID> | <USB|BT> | RenHDrum <x.y.z> | <host> <ver> | <meter text> | <answer>`
+
+### New in 0.7.0–0.7.2
+
+1. **HD Haptics+ core blocks (`0.7.0`)**:
+   - Adaptive Trigger Director: `renhdrum_trigger_director_*`, `RENHDRUM_INTENT_*` (`0..12`, adding `RENHDRUM_INTENT_KNOCK` / `RENHDRUM_TRIG_KNOCK`), `RENHDRUM_ITEM_*` (`0..6`).
+   - Controller speaker game audio: `renhdrum_game_audio_sync_store` / `route` / `push` / `headphones` (`RENHDRUM_SND_*`, `RENHDRUM_ROUTE_*`).
+   - BARS / BWAV sound classifier: `renhdrum_sound_table_create` / `destroy` / `add_bars` / `set_rules` / `classify_wave` / `name_of`.
+   - Settings flags & rows: `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`), `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`), `dualsense_hd_triggers`, `dualsense_game_sounds*`, `dualsense_snd_*`.
+2. **Pro 1 / Xbox Switch 2 curve (`0.7.1`)**: lighter `PRO_DEFAULT` (`0.004, 0.026, 0.170, 0.570, 0.975`) + prebuilt `librenhdrum.so` / `librenhdrum.dylib` (Tier 2).
+3. **Global trigger force & speaker calibration (`0.7.2`)**:
+   - `renhdrum_trigger_director_set_strength` and `renhdrum_trigger_preset_set_strength`, plus store key `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`, default `100 %`; force only, never timing).
+   - Controller speaker game-sounds `100 %` level halved relative to pre-0.7.2 (range `0–200 %` unchanged; DualSense BT `crisp_notes` off by default).

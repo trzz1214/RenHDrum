@@ -1,9 +1,9 @@
 # Integrating RenHDrum with a C# / .NET Host
 
-This guide covers integrating `renhdrum.dll` into managed C# / .NET applications and emulators (such as Ryujinx forks targeting SDL3).
+This guide covers integrating `renhdrum.dll` (Windows), `librenhdrum.so` (Linux `x86_64`, Tier 2), or `librenhdrum.dylib` (macOS `arm64`, Tier 2) into managed C# / .NET applications and emulators (such as Ryujinx forks targeting SDL3).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)`.
+> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -48,6 +48,17 @@ namespace MyEmulator.Input
     internal static partial class RenHDrumNative
     {
         private const string LibName = "renhdrum";
+        private const uint ExpectedVersion = 0x000702; // match include/renhdrum.h RENHDRUM_VERSION
+
+        [LibraryImport(LibName)]
+        public static partial uint renhdrum_version();
+
+        // Equivalent to RENHDRUM_ABI_COMPATIBLE(v): same major (v >> 16) and DLL >= header
+        public static bool IsAbiCompatible()
+        {
+            uint v = renhdrum_version();
+            return (v >> 16) == (ExpectedVersion >> 16) && v >= ExpectedVersion;
+        }
 
         [LibraryImport(LibName)]
         public static partial IntPtr renhdrum_engine_create(

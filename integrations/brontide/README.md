@@ -38,7 +38,7 @@ git checkout 989768aa46
 git am /path/to/RenHDrum/integrations/brontide/*.patch
 ```
 
-All patches apply in order on a clean checkout of that commit. A build of `renhdrum.dll` from this repository is required (`cargo build --release`).
+All patches apply in order on a clean checkout of that commit. A matching `renhdrum.dll` (or prebuilt `librenhdrum.so` on Linux `x86_64` / `librenhdrum.dylib` on macOS `arm64`, Tier 2) is required: download it from [GitHub Releases](https://github.com/trzz1214/RenHDrum/releases) (see [Linux & macOS guide](../../docs/integration/linux-macos.md)) or build from source with `cargo build --release`.
 
 ## HD Rumble Studio
 

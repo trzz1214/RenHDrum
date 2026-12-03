@@ -1,6 +1,6 @@
 # HD Haptics+ Integration Guide
 
-HD Haptics+ adds three host-agnostic blocks inside `renhdrum.dll` so emulators and PC recomp ports get context-aware adaptive triggers, routed controller-speaker game sounds, and Nintendo BARS/BWAV sound classification without reimplementing the DSP, timing, or routing rules in every host:
+HD Haptics+ adds three host-agnostic blocks inside `renhdrum.dll` (`librenhdrum.so` on Linux, `librenhdrum.dylib` on macOS, Tier 2) so emulators and PC recomp ports get context-aware adaptive triggers, routed controller-speaker game sounds, and Nintendo BARS/BWAV sound classification without reimplementing the DSP, timing, or routing rules in every host:
 
 1. **Adaptive Trigger Director (`RenHdcTriggerDirector`)**: translates high-level player intents or equipped item kinds + analog pull depth + game rumble into Tier 2 DualSense trigger presets, with anti-chatter holds, pulse priority, and clean one-shot release back to Tier 1 (`RenHdcTriTrigger`).
 2. **Controller Speaker Game Audio (`renhdrum_game_audio_*`)**: routes, resamples, high-passes, ducks, anti-spams, mixes, and soft-limits per-sound game PCM onto DualSense USB channel 1 and Bluetooth `0x36` Opus (`0x93`), while keeping tap synthesis bit-identical when no game audio is active.
@@ -69,13 +69,15 @@ audio_core Voice Decode Output
 
 `RenHdcTriggerDirector` drives L2 (`side = 0`) and R2 (`side = 1`) independently on top of `TriggerPreset` (Tier 2). Check `renhdrum_store_get(store, "dualsense_hd_triggers", &on)` before applying Tier 2 trigger blocks if your host exposes the `HD Triggers` toggle.
 
+Optional global force level: `renhdrum_trigger_director_set_strength(d, percent)` and `renhdrum_trigger_preset_set_strength(h, percent)` (percent `1..100`, default `100` = unchanged; force only, never timing). The shared bridge reads the `dualsense_trigger_strength` core key (`25 / 50 / 75 / 100 %`) and applies it for you.
+
 ### Modes of Use
-- **Direct intent (`renhdrum_trigger_director_intent`)**: host reports semantic intents (`RENHDRUM_INTENT_*` `0..11`) with `level` in `0.0..=1.0` and monotonic `now_ms`. Direct sustained intents override item inference until released or replaced.
+- **Direct intent (`renhdrum_trigger_director_intent`)**: host reports semantic intents (`RENHDRUM_INTENT_*` `0..12`, including `RENHDRUM_INTENT_KNOCK = 12`) with `level` in `0.0..=1.0` and monotonic `now_ms`. Direct sustained intents override item inference until released or replaced.
 - **Item-driven (`_set_item_rules`, `_item` / `_item_by_code`, `_pull`, `_ammo`)**: host loads a newline-separated rules string (`0x1E=BOW`, `#` comments) and forwards the equipped item code/kind, analog pull depth (`0.0..=1.0`), and ammo (`-1` = unknown). I infer `DRAW`, `AIM`, `CHARGE`, `ENGINE`, `BRAKE`/`THROTTLE`, `FIRE`, `EMPTY`, and `IMPACT` automatically.
 
 ### Built-In Arbitration & Safety Rules
 - **80 ms anti-chatter hold**: newly equipped items (`_item` / `_item_by_code`) and newly requested sustained intents must stay active for `>= 80 ms` before switching presets. Note: `_item` does not take `now_ms`, so its 80 ms timer starts on the next `_pull` or `_tick` call.
-- **150 ms pulse priority & timeout**: event intents (`FIRE`, `EMPTY`, `IMPACT`) take priority for `150 ms`, then restore an active sustained intent or emit one `OFF`. If the host stops feeding a sustained intent or pull updates for `> 150 ms`, I emit **one** `OFF` (`[0x05, 0..0]`) and then return `0` on subsequent ticks so the host falls back to Tier 1 (`renhdrum_tri_trigger_update`).
+- **150 ms pulse priority & timeout**: event intents (`FIRE`, `EMPTY`, `IMPACT`, `KNOCK`) take priority for `150 ms` (`50 ms` for `KNOCK`), then restore an active sustained intent or emit one `OFF`. If the host stops feeding a sustained intent or pull updates for `> 150 ms`, I emit **one** `OFF` (`[0x05, 0..0]`) and then return `0` on subsequent ticks so the host falls back to Tier 1 (`renhdrum_tri_trigger_update`).
 - **Rumble modulation with 30% floor**: while `CHARGE` or `ENGINE` is active, `renhdrum_trigger_director_game_rumble(d, amp01, now_ms)` modulates trigger strength with hysteresis (on at `0.03`, off below `0.015` for `100 ms`), never dropping below `30%` of the base level.
 - **Menu & quiet release**: `RENHDRUM_INTENT_MENU` and `RENHDRUM_INTENT_QUIET` immediately release both triggers (`L2` and `R2`) and ignore events and item-based inference until the host calls `_intent(..., RENHDRUM_INTENT_NONE, ...)` or another sustained intent.
 
@@ -83,7 +85,7 @@ audio_core Voice Decode Output
 
 ## 3. Controller Speaker Game Audio & Sound Classes
 
-The core defines **10 generic sound classes** (`RENHDRUM_SND_*`) plus `RENHDRUM_SND_NONE` (`0`). Per-game sound names map to these classes via rules rather than per-game sliders; players only tune the master switch, volume (`0–200%`), preset (`Minimal`, `Standard`, `Extended`), and per-class routing (`Off`, `Controller only`, `Both`).
+The core defines **10 generic sound classes** (`RENHDRUM_SND_*`) plus `RENHDRUM_SND_NONE` (`0`). Per-game sound names map to these classes via rules rather than per-game sliders; players only tune the master switch, volume (`0–200%`; from `0.7.2`, `100 %` equals half the earlier full level, while HD Haptics+ rumble is unchanged), preset (`Minimal`, `Standard`, `Extended`), and per-class routing (`Off`, `Controller only`, `Both`).
 
 | Constant | ID | Settings Key | Minimal | Standard (Default) | Extended | Typical Sounds |
 |---|---:|---|---|---|---|---|
@@ -109,7 +111,7 @@ Leave these out of your classification rules (or override specific prefixes to `
 ### Automatic Fallback & DSP Behavior
 - **Automatic fallback to main**: `renhdrum_game_audio_route(dsp, store, cls)` returns a bitmask of `RENHDRUM_ROUTE_MAIN` (`1`) and `RENHDRUM_ROUTE_PAD` (`2`). Whenever a class is configured as `RENHDRUM_SND_PAD` (`Controller only`), I automatically fall back to `RENHDRUM_ROUTE_MAIN` if master switches are off, controller speaker volume is `0`, headphones are plugged (`renhdrum_game_audio_headphones(dsp, 1)`), explicit speaker level is `0`, or `dsp` is `NULL` / a non-DualSense Steam grip handle.
 - **Store synchronization**: call `renhdrum_game_audio_sync_store(dsp, store)` on startup and whenever settings change so `push` and `route(..., NULL, ...)` share the store's modes and volume. Both `dsp` and `store` may be `NULL` when calling `renhdrum_game_audio_route`.
-- **DSP pipeline (`src/dualsense/game_audio.rs`)**: up to 16 voices in fixed 8192-sample rings (zero heap allocations after the first push), stereo-to-mono downmix, linear resampling to 48 kHz (high-frequency sources away from 48 kHz experience mild linear-interpolation roll-off/aliasing), `> 100 ms` voice expiry, `< 60 ms` `-6 dB` anti-spam on `PICKUP`/`UI`, priority ducking (`DEVICE`/`ALERT` duck lower classes by `-9 dB`; `HIT` ducks `PICKUP`/`ENV`/`DRIFT`; 150 ms linear release), 2nd-order Butterworth ~250 Hz high-pass filter, `0–200%` speaker gain, mix with tap synthesis, and soft limiting at `0.89 FS`.
+- **DSP pipeline (`src/dualsense/game_audio.rs`)**: up to 16 voices in fixed 8192-sample rings (zero heap allocations after the first push), stereo-to-mono downmix, linear resampling to 48 kHz (high-frequency sources away from 48 kHz experience mild linear-interpolation roll-off/aliasing), `> 100 ms` voice expiry, `< 60 ms` `-6 dB` anti-spam on `PICKUP`/`UI`, priority ducking (`DEVICE`/`ALERT` duck lower classes by `-9 dB`; `HIT` ducks `PICKUP`/`ENV`/`DRIFT`; 150 ms linear release), 2nd-order Butterworth ~250 Hz high-pass filter, `0–200%` speaker gain (from `0.7.2`, `100 %` equals half the earlier full level), mix with tap synthesis, and soft limiting at `0.89 FS`.
 - **Thread safety**: `renhdrum_game_audio_push` runs on the game/audio-decode thread under a short `dsp` mutex; `fill_f32` / `build_bt36_report` run on the audio/Bluetooth thread; `headphones` is lock-free atomic; `sync_store` runs on the UI/game thread; `store` itself is single-threaded/host-owned.
 
 ---

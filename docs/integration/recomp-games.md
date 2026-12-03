@@ -1,6 +1,6 @@
 # Static Recompilation Games HD Rumble Integration Guide
 
-This guide explains how I integrate `renhdrum.dll` (`0.7.1`) into C and C++ static recompilation runtimes on Windows using SDL3 (or SDL2) to deliver HD Rumble across the five controller families supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
+This guide explains how I integrate `renhdrum.dll` (`0.7.2`) into C and C++ static recompilation runtimes on Windows using SDL3 (or SDL2) to deliver HD Rumble across the five controller families supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
 
 > [!NOTE]
 > **Supported Controllers**: `✅ Nintendo Pro Controller` · `✅ DualSense` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB, experimental)`.
@@ -22,12 +22,12 @@ Eight checks I run before shipping any recomp integration. They come from real P
 
 ---
 
-## 1. What You Need (`renhdrum.dll` 0.7.1 and Header)
+## 1. What You Need (`renhdrum.dll` 0.7.2 and Header)
 
 To integrate RenHDrum into a C/C++ recomp runtime:
 
-- **`renhdrum.dll` (`0.7.1`)** placed directly beside the compiled game executable (Windows x64).
-- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000701`).
+- **`renhdrum.dll` (`0.7.2`)** placed directly beside the compiled game executable (Windows x64).
+- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000702`).
 - Optional drop-in reference implementation:
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.c)
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.h`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.h)
@@ -39,7 +39,7 @@ Your host does have to provide three small functions the bridge declares and cal
 
 With the bridge, call `rh_set_switch_gen(1)` for a Switch 1 title or `rh_set_switch_gen(2)` for a Switch 2 title **before** `rh_load()` (it sets `renhdrum_set_nx2_mode` to `0` or `2`). Switch 2 guest commands use audio-range amplitudes and frequencies; Switch 1 commands do not.
 
-**Coming from 0.5 or 0.6?** Replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.7.1` header refuses an older DLL. Replace any hand-written `major.minor` check with `RENHDRUM_ABI_COMPATIBLE`, and see "Upgrading from 0.5 to 0.6" in the [C ABI Reference](c-abi-reference.md#upgrading-from-05-to-06).
+**Coming from 0.5 or 0.6?** Replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.7.2` header refuses an older DLL (`RENHDRUM_ABI_COMPATIBLE` checks same major `v >> 16` and `DLL >= header`). Replace any hand-written `major.minor` check with `RENHDRUM_ABI_COMPATIBLE`, and see "Upgrading from 0.5 to 0.6" in the [C ABI Reference](c-abi-reference.md#upgrading-from-05-to-06).
 
 ---
 
@@ -157,7 +157,7 @@ Follow strict lock discipline:
 - **Detection**: `vid == 0x054C && (pid == 0x0CE6 || pid == 0x0DF2)`.
 - **Wired USB**: Create `renhdrum_dualsense_dsp_create(volume, crisp_notes)` from the `dualsense_volume` and `dualsense_crisp_notes` settings (defaults 100, on). Initialize SDL audio (`hos_sdl_init(0x10)`), **call `SDL_PumpEvents()` first** (Windows recomp builds with Vulkan windows often never pump SDL events, so SDL3 audio hotplug never registers a DualSense plugged in after startup without pumping), then enumerate playback devices matching `"DualSense"` or `"Wireless Controller"` with `channels >= 4`. Open a 4-channel `48000 Hz` `SDL_AUDIO_F32` stream (`0x8120`). Retry if the audio endpoint appears late, and clear SDL's HID rumble (`SDL_RumbleGamepad(pad, 0, 0, 0)`) once opened.
 - **Bluetooth**: There is no audio device, so the host sends HID reports itself. Create the DSP the same way but with `crisp_notes = false` (the core default `dualsense_bt_crisp_notes=false`: over Bluetooth the 3 kHz stream makes per-note accents too strong), open the controller's HID path via `SDL_GetGamepadPath` / `SDL_GetJoystickPath` (falling back to `SDL_hid_enumerate(vid, pid)`), stop SDL's motor rumble, and spawn a dedicated high-resolution timer thread that sends one report every `RENHDRUM_DS5_BT_PERIOD_NS` (`10666666` ns).
-  With HD Haptics on (the default) that is the combined report `0x36` (`renhdrum_dualsense_dsp_build_bt36_report`: rumble, triggers and speaker, `RENHDRUM_DS5_BT36_REPORT_SIZE` bytes), sent while the call returns `1` (see [dualsense.md](dualsense.md), section 6). With HD Haptics off it is the 142-byte report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`), sent until 2 seconds after the last active vibration so the radio stays idle when silent.
+  With HD Haptics+ on (the default) that is the combined report `0x36` (`renhdrum_dualsense_dsp_build_bt36_report`: rumble, triggers and speaker, `RENHDRUM_DS5_BT36_REPORT_SIZE` bytes), sent while the call returns `1` (see [dualsense.md](dualsense.md), section 6). With HD Haptics+ off it is the 142-byte report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`), sent until 2 seconds after the last active vibration so the radio stays idle when silent.
 
 ### 4.3 Microsoft Xbox One S / Xbox Series (`XBOXONE` or VID `0x045E`)
 - **Detection**: `SDL_GetGamepadType(pad) == 3` (`SDL_GAMEPAD_TYPE_XBOXONE` in SDL3; `2` in SDL2) **or** `vid == 0x045E` (third-party XInput pads may report another SDL type).
@@ -243,7 +243,7 @@ When building from source:
 Before considering an integration complete, verify every case below (using mock DLL tests for automated CI plus hardware checks where available):
 
 - [ ] **Missing DLL**: Removing `renhdrum.dll` falls back to host rumble with zero crashes.
-- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.6.1` under a `0.7.1` header) or one missing `renhdrum_version` is rejected and unloaded (`FreeLibrary`).
+- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.6.1` under a `0.7.2` header) or one missing `renhdrum_version` is rejected and unloaded (`FreeLibrary`).
 - [ ] **Missing optional exports**: A mock DLL lacking `renhdrum_valve_grip_*` or `renhdrum_xbox_rumble_*` leaves only that controller unclaimed while Pro/DualSense still work.
 - [ ] **Controls menu & INI**: `"HD Rumble"` appears directly above `"Rumble strength"`, defaults to on, locks `"Rumble strength"` to `"-"`, preserves saved `rumble_strength` in INI, and updates `rh_status_line()`.
 - [ ] **Runtime toggle**: Turning HD Rumble off mid-session detaches engines and restores host rumble; turning it back on re-attaches connected pads.
@@ -332,15 +332,15 @@ I ported the `0.5.0` bridge to Longshot, to totk-pc-recomp (a Switch 1 game), to
     - **Wired Pro Controller stops rumbling during a steady rumble.** On USB the core skips a packet equal to the last one, and stock SDL3 does not resend it. Fix: when rumbling, the host resends the last packet every 40 ms (or uses the patched `SDL3.dll`).
     - **Switch 2 Pro, paired Joy-Cons or third-party Switch pads lose all rumble.** Treating every Switch `SDL_GamepadType` as a real Pro Controller sends them down the HD path, and the failed send is ignored. Fix: use the HD path only for a real `057E:2009` (not virtual, not Steam), and when the send function fails, fall back to the normal motor rumble.
     - **A pad stays stuck after closing the window or restarting.** The close-window and relaunch paths are exit paths too (lesson 1). Fix: call `rh_shutdown()` there, and close the `SDL_Gamepad` handles on the thread that owns them.
-    - **Rumble feels wrong when the strength is not 100%, or the wired DualSense feels dull; Xbox trigger rumble lingers.** Scaling the raw value before the core moves its thresholds. Fix: push the raw value, apply gain after the curve (checklist item 2), pass `crisp_notes = true` for wired DualSense (`false` only for Bluetooth `0x32`), detect Xbox by VID `0x045E`, hold triggers for 200 ms and call `renhdrum_xbox_rumble_resend`.
+    - **Rumble feels wrong when the strength is not 100%, or the wired DualSense feels dull; Xbox trigger rumble lingers.** Scaling the raw value before the core moves its thresholds. Fix: push the raw value, apply gain after the curve (checklist item 2), pass `crisp_notes = true` for wired DualSense and `crisp_notes = false` for Bluetooth (both `0x36` and `0x32`, matching `dualsense_bt_crisp_notes = false`), detect Xbox by VID `0x045E`, hold triggers for 200 ms and call `renhdrum_xbox_rumble_resend`.
     - **Switch 2 games report an unimplemented import, or ignore the pause of vibration.** `IsOunceVibrationDeviceMounted` is missing and `PermitVibration(bool)` is empty. Fix: return 1 from the first and wire the second to `rh_permit`.
     - **The DualSense speaker and HD Haptics fight each other.** A second 4-channel stream makes both sides toggle the speaker on and off. Fix: mix the game's controller-speaker audio into channels 0 and 1 of the one 48 kHz 4-channel stream the bridge already runs.
 
 ### Which controller is wired in where
 
-This table is about my own builds. The upstream dkb-pc-recomp and mkw-recomp ship their own integration on the older 0.5 bridge.
+This table is about my own builds. Upstream `mkw-recomp` (currently `v0.1.21`) and `dkb-pc-recomp <= v0.5.4` ship their own integration on the older `0.5` bridge (`0.5.0` only); `dkb-pc-recomp v0.5.5+` uses `0.7.x`.
 
-| Controller | Brontide-NS2 / oot / Brontide | Longshot | totk-pc-recomp | dkb-pc-recomp | mkw-recomp |
+| Controller | Brontide-NS2 / Brontide | Longshot | totk-pc-recomp | dkb-pc-recomp | mkw-recomp |
 |---|:---:|:---:|:---:|:---:|:---:|
 | Switch Pro Controller | yes | yes | yes | yes | yes |
 | DualSense, wired (motors + speaker + triggers) | yes | yes | yes | yes | yes |
@@ -354,7 +354,7 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 ## Appendix: Linux udev Rules (Community Example, Not Official)
 
-The recomp-c bridge on this page is Windows-only. The core itself is also released for Linux; see the [Linux & macOS guide](linux-macos.md) for the library and the `udev` rules. The `057E:2073` pad is not in those rules, but a host must still call `renhdrum_device_classify` and never write HD Rumble to that pad (see section 3.4).
+The recomp-c bridge on this page is Windows-only. The core itself is also released as prebuilt libraries for Linux `x86_64` (`librenhdrum.so`) and macOS Apple Silicon `arm64` (`librenhdrum.dylib`, Tier 2); see the [Linux & macOS guide](linux-macos.md) for the libraries and `udev` rules. The `057E:2073` pad is not in those rules, but a host must still call `renhdrum_device_classify` and never write HD Rumble to that pad (see section 3.4).
 
 ---
 

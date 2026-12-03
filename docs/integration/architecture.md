@@ -9,7 +9,7 @@ RenHDrum is an ultra-low-latency HD Rumble and DualSense audio haptics DSP engin
 ```mermaid
 graph TD
     subgraph Emulators & Host Applications
-        A1[C++ Emulator / Brontide] -->|C ABI P/Invoke| FFI[renhdrum.dll / include/renhdrum.h]
+        A1[C++ Emulator / Brontide] -->|Direct C ABI| FFI[renhdrum.dll / .so / .dylib + include/renhdrum.h]
         A2[C# .NET Emulator / Ryu-HDRum] -->|C ABI LibraryImport| FFI
         A3[Native PC Ports] -->|Static / Dynamic Link| FFI
     end
@@ -70,7 +70,7 @@ graph TD
 | `src/test_meter.rs` | Thread-safe send-rate meter for controller checkup tests. |
 | `src/trace.rs` | Optional CSV trace of what the core sends (`hdrumble_trace.txt` flag file). |
 | `src/audio/bars.rs` | Nintendo BARS / AMTA / BWAV sound-name lookup and rule-based sound classes. |
-| `src/dualsense/bt_haptics.rs` | DualSense voice-coil haptics over Bluetooth (HID output report `0x32`). |
+| `src/dualsense/bt_haptics.rs` | DualSense over Bluetooth: default combined report `0x36` (rumble + adaptive triggers + Opus speaker) and fallback report `0x32` when HD Haptics+ is off. |
 | `src/dualsense/game_audio.rs`, `speaker.rs`, `opus_codec.rs` | Controller speaker game-audio mixer, speaker synthesis, and the embedded Opus encoder for Bluetooth speaker packets. |
 | `src/dualsense/motor.rs`, `tri_trigger.rs`, `trigger_preset.rs`, `trigger_director.rs` | Motor-style body shift, vibration-reactive adaptive trigger, trigger presets, and the intent-based trigger director. |
 | `src/nintendo2/pro2.rs` | Switch 2 Pro Controller HD Rumble 2 packer (experimental, USB). |
@@ -83,7 +83,7 @@ graph TD
 
 RenHDrum enforces a comprehensive 3-tier testing regimen across all commits:
 
-1. **Unit Test Suite (501 unit tests in `src/`, plus 15 integration tests in `tests/`)**:
+1. **Unit Test Suite (507 unit tests in `src/` — 504 active, 3 ignored — plus 27 integration tests in `tests/` — 26 active, 1 ignored)**:
    - Covers bit-level packing, frequency-to-code formulas, token-bucket timers, auto-slowdown state transitions, and edge cases (such as sub-5-bit silent floor handling).
 2. **DualSense Golden Waveform Test (`tests/golden_dualsense.rs`)**:
    - Compares the real-time synthesized 48 kHz PCM output against reference hardware recordings across varying chunk buffer sizes.

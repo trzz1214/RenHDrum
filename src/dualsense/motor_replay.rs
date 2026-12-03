@@ -7,7 +7,7 @@ use super::haptics::{
     DualSenseHapticsDsp, DUALSENSE_BUFFER_FRAMES, DUALSENSE_CHANNELS, DUALSENSE_LEFT_CHANNEL,
     DUALSENSE_RIGHT_CHANNEL, DUALSENSE_SAMPLE_RATE, HD_HAPTICS_SPEAKER_PERCENT,
 };
-use super::speaker_replay::{load_type_a, load_type_b, TraceEvent};
+use super::speaker_replay::{load_type_a, load_type_b, trace_dir, trace_out_dir, TraceEvent};
 
 const ACTIVE_RUMBLE_THRESHOLD: f32 = 0.01;
 
@@ -251,16 +251,10 @@ fn motor_replay_report() {
     }
 
     for (name, path) in [
-        (
-            "bananza-trace.csv",
-            Path::new(r"D:\AGY\scratch\118-buoc6\bananza-trace.csv"),
-        ),
-        (
-            "mkw-trace.csv",
-            Path::new(r"D:\AGY\scratch\118-buoc6\mkw-trace.csv"),
-        ),
+        ("bananza-trace.csv", trace_dir().join("bananza-trace.csv")),
+        ("mkw-trace.csv", trace_dir().join("mkw-trace.csv")),
     ] {
-        if let Some((evs, mode)) = load_type_a(path) {
+        if let Some((evs, mode)) = load_type_a(&path) {
             let m = replay_events(&evs, mode);
             rows.push(ReportRow {
                 name: name.to_string(),
@@ -332,8 +326,8 @@ fn motor_replay_report() {
         push_row(&mut md, r);
     }
 
-    let out_dir = Path::new(r"D:\AGY\scratch\122-motor");
-    fs::create_dir_all(out_dir).expect("create D:\\AGY\\scratch\\122-motor");
+    let out_dir = trace_out_dir();
+    fs::create_dir_all(&out_dir).expect("create report folder");
     let out_path = out_dir.join(format!("bao-cao-{label}.md"));
     fs::write(&out_path, &md).expect("write report markdown");
     println!("{md}");

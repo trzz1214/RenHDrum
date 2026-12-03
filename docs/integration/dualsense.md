@@ -1,9 +1,9 @@
 # DualSense HD Haptics Integration
 
-This guide details how to integrate PlayStation 5 DualSense (`0x054C:0x0CE6` / `0x0DF2`) with `renhdrum.dll`: 4-channel 48 kHz audio haptics over a wired USB connection using SDL3 (sections 1-5), and **HD Haptics**, the motors, speaker and L2/R2 triggers driven together, over USB and Bluetooth (section 6).
+This guide details how to integrate PlayStation 5 DualSense (`0x054C:0x0CE6` / `0x0DF2`) with `renhdrum.dll` (`librenhdrum.so` on Linux, `librenhdrum.dylib` on macOS, Tier 2): 4-channel 48 kHz audio haptics over a wired USB connection using SDL3 (sections 1-5), and **HD Haptics+**, the motors, speaker and L2/R2 triggers driven together, over USB and Bluetooth (section 6).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)`.
+> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -146,16 +146,16 @@ When dispatching Switch 2 guest IPC command 214 (`SendNx2VibrationValues`), call
 
 ---
 
-## 6. HD Haptics: motors, speaker and triggers
+## 6. HD Haptics+: motors, speaker and triggers
 
-HD Haptics upgrades HD Rumble on the DualSense. The game still sends only HD Rumble; RenHDrum splits that one signal between the three parts of the controller. It is **on by default** and has one switch (`dualsense_hd_haptics`, shown as **HD Haptics** in the settings page; in `RenHdcConfig` the field is `dualsense_hd_haptics_off`, `false` = on). With the switch off the DualSense rumbles exactly like before.
+HD Haptics+ upgrades HD Rumble on the DualSense. The game still sends only HD Rumble (and optionally player state / game sounds); RenHDrum splits the signal between the three parts of the controller. It is **on by default** and has one switch (`dualsense_hd_haptics`, shown as **HD Haptics+** in the settings page; in `RenHdcConfig` the field is `dualsense_hd_haptics_off`, `false` = on). With the switch off the DualSense rumbles exactly like before.
 
 | | Wired USB | Bluetooth |
 |---|---|---|
 | Motors | Yes (audio channels 2-3) | Yes (report `0x36`) |
 | Speaker | Yes (audio channel 1) | Yes (Opus inside report `0x36`) |
 | L2/R2 triggers | Yes | Yes |
-| Switch | HD Haptics | same switch |
+| Switch | HD Haptics+ | same switch |
 | Restart needed | No | No |
 
 ### 6.1 What each part does
@@ -181,7 +181,7 @@ RenHdcTriTrigger *tri = renhdrum_tri_trigger_create();
 Send trigger blocks from **one thread only**, release the speaker and the triggers on unplug and on exit, and give each wired DualSense its own audio stream. Signatures: [c-abi-reference.md](c-abi-reference.md) and `include/renhdrum.h`.
 
 #### Trigger presets
-When a game integration knows what the player is doing (pulling a bow, out of ammo, braking, skidding), I expose a shared set of 14 trigger presets (`RenHdcTriggerPreset`) so every game layer speaks one vocabulary (`preset_id`, `level` in `0.0..=1.0`, monotonic `now_ms`).
+When a game integration knows what the player is doing (pulling a bow, out of ammo, braking, skidding), I expose a shared set of 15 trigger presets (`RenHdcTriggerPreset`) so every game layer speaks one vocabulary (`preset_id`, `level` in `0.0..=1.0`, monotonic `now_ms`).
 
 | ID (`RENHDRUM_TRIG_*`) | Name | When I use it |
 |---|---|---|
@@ -199,8 +199,10 @@ When a game integration knows what the player is doing (pulling a bow, out of am
 | `11` `HEAVY_LOAD` | Heavy load | Carrying a heavy object or holding a heavy shield (caps to strength 3 after 12 s; soft release) |
 | `12` `IMPACT_PULSE` | Impact pulse | One-shot 150 ms overlay (gear shift, collision, parry; >= 80 ms rest between pulses), restores prior preset |
 | `13` `ENGINE_ROUGH` | Engine / rough | Gravel, rev limiter, machinery vibration (caps to amplitude 2 after 10 s; soft release) |
+| `14` `KNOCK` | Knock | One-shot 50 ms feedback push-back (e.g. shield block), overlays and restores prior preset |
 
 - **500 ms TTL:** Keep calling `renhdrum_trigger_preset_set` periodically (e.g. every frame). If no update arrives for 500 ms, I softly step resistance down over 200 ms and return to `Off`.
+- **Global force scaling (`Trigger strength`):** `renhdrum_trigger_preset_set_strength(h, percent)` and `renhdrum_trigger_director_set_strength(d, percent)` (`1..100`, `100` = unchanged; scales force only, never timing). The `recomp-c` bridge reads `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`, default `100 %`) and applies it automatically. Tier 1 (`RenHdcTriTrigger`) is not scaled.
 - **Tier 1 / Tier 2 priority:** I do not blend `RenHdcTriggerPreset` (Tier 2) and `RenHdcTriTrigger` (Tier 1) inside the core. When `renhdrum_trigger_preset_tick` outputs a non-Off effect (`out11[0] != 0x05`), send that; while the preset is `Off`, fall back to `renhdrum_tri_trigger_update`.
 - **High-level Trigger Director (`RenHdcTriggerDirector`):** For hosts that want the core to handle preset selection, 80 ms anti-chatter holds, 150 ms event priority/timeouts, game-rumble modulation, and one-shot `Off` fallback to Tier 1 automatically, use `renhdrum_trigger_director_*` (see [hd-haptics-plus.md](hd-haptics-plus.md) and [c-abi-reference.md](c-abi-reference.md)).
 - **Safety:** Do not hold heavy static resistance for long periods. Built-in duration caps (3–12 s), a 40 Hz vibration ceiling, and 200 ms soft releases exist to protect fingers and plastic trigger gears.
@@ -216,12 +218,13 @@ if (n == 1) { /* send report with HID output report 0x36 */ }
 ```
 
 - `state47_or_null` carries the trigger block (the same 47-byte block as USB); `NULL` leaves the triggers alone.
-- Also call `renhdrum_dualsense_dsp_set_speaker` on Bluetooth. If you never do, the core turns the speaker on by itself at the HD Haptics level, and turns it off again when you go back to the plain `0x32` builder.
-- The speaker audio is compressed with Opus (48 kHz stereo, constant 160 kb/s, exactly 200 bytes per report) inside the core. The encoder (libopus 1.5.2, BSD-3-Clause) is linked into `renhdrum.dll`: nothing extra to install, no extra DLL, and the send path allocates no memory.
-- With HD Haptics off, or the speaker at 0, the report is the same as before the speaker was added.
+- Pass `crisp_notes = false` when creating the DSP over Bluetooth (matching core default `dualsense_bt_crisp_notes = false` and the `recomp-c` bridge; over Bluetooth the 3 kHz stream makes per-note accents too strong).
+- Also call `renhdrum_dualsense_dsp_set_speaker` on Bluetooth. If you never do, the core turns the speaker on by itself at the HD Haptics+ level, and turns it off again when you go back to the plain `0x32` builder.
+- The speaker audio is compressed with Opus (48 kHz stereo, constant 160 kb/s, exactly 200 bytes per report) inside the core. The encoder (libopus 1.5.2, BSD-3-Clause) is linked into `renhdrum.dll` (`librenhdrum.so` / `librenhdrum.dylib`): nothing extra to install, no extra DLL, and the send path allocates no memory.
+- With HD Haptics+ off, or the speaker at 0, the report is the same as before the speaker was added.
 - If a Bluetooth write fails, restart the Bluetooth worker.
 
 The `0x36` layout and the Opus speaker framing were learned from Enhanced-PS5-DualSense-Haptics-Bridge by ragnarok179 (MIT), then written again in Rust. See [CREDITS](../CREDITS.md).
 
 ### 6.4 Where it runs
-Brontide-NS2, Brontide-oot, Brontide (Switch 1), totk-pc-recomp, dkb-pc-recomp, mkw-recomp and Longshot, through the `recomp-c` bridge or the Eden patch series. The host pages are the [recompiled PC ports guide](recomp-games.md) and [Switch 2 games](switch2-games.md).
+Brontide-NS2, Brontide (Switch 1), totk-pc-recomp, dkb-pc-recomp, mkw-recomp and Longshot, through the `recomp-c` bridge or the Eden patch series. The host pages are the [recompiled PC ports guide](recomp-games.md) and [Switch 2 games](switch2-games.md).

@@ -15,19 +15,19 @@
 
 | Controller | USB | Bluetooth | What you feel |
 |---|:---:|:---:|---|
-| Sony DualSense | ✅ | ✅ | **HD Haptics**: motors, speaker, triggers ([details](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers)) |
+| Sony DualSense | ✅ | ✅ | **HD Haptics+**: motors, speaker, reactive & game-aware triggers ([details](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers)) |
 | Nintendo Switch Pro Controller | ✅ | ✅ | Full HD Rumble ([Bluetooth pacing](docs/research/03-bluetooth-congestion-and-pacing.md)) |
 | Xbox One / Series | ✅ | ✅ | HD Rumble [translated to four motors](docs/research/10-xbox-one-rumble.md) |
 | Steam Controller (2026) | ✅ | ✅ | Grips only, experimental |
 | 🧪 Switch 2 Pro Controller | 🧪 | 🧪 | Experimental, see [website](https://ryuhdr.threedola.workers.dev/pro2-controller.html); have one? [help test it](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) |
 
-**HD Haptics on the DualSense** splits Switch HD Rumble across studio-tuned motors, speaker taps (via built-in Opus over Bluetooth), and L2/R2 trigger kicks — see [DualSense integration](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers).
+**HD Haptics+ on the DualSense** splits Switch HD Rumble across studio-tuned motors, speaker taps and routed game sounds (via built-in Opus over Bluetooth), and reactive / game-aware L2/R2 triggers — see [DualSense integration](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers).
 
-**Where it runs:** **Brontide**, **Brontide-NS2**, **Longshot**, **dkb-pc-recomp**, and **mkw-recomp** — grab ready-made builds on the [website](https://ryuhdr.threedola.workers.dev/#download) or read the [Getting Started & FAQ guide](docs/GETTING-STARTED.md).
+**Where it runs:** **Brontide**, **Brontide-NS2**, **Longshot**, **totk-pc-recomp**, **dkb-pc-recomp**, and **mkw-recomp** — grab ready-made builds on the [website](https://ryuhdr.threedola.workers.dev/#download) or read the [Getting Started & FAQ guide](docs/GETTING-STARTED.md).
 
 ## For developers
 
-RenHDrum is written in Rust (with the Opus encoder built into the DLL) and exposes a small C ABI (`renhdrum.dll` + [`include/renhdrum.h`](include/renhdrum.h)) so any C, C++, or C# host can load it.
+RenHDrum is written in Rust (with the Opus encoder built in) and exposes a small C ABI (`renhdrum.dll` on Windows; prebuilt `librenhdrum.so` on Linux x86_64 and `librenhdrum.dylib` on macOS Apple Silicon as Tier 2 + [`include/renhdrum.h`](include/renhdrum.h)) so any C, C++, or C# host can load it.
 
 - Start here: [Integrating RenHDrum](docs/integration/README.md) (overview by integration level), then [C++ / SDL3 host guide](docs/integration/sdl3-host.md) or [C# host guide](docs/integration/csharp-host.md)
 - Other hosts: [recompiled PC ports](docs/integration/recomp-games.md) · [Switch 2 games](docs/integration/switch2-games.md) · [C ABI reference](docs/integration/c-abi-reference.md) · [eleven research write-ups](docs/research/README.md)

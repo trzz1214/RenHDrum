@@ -1,11 +1,11 @@
 # Xbox One Rumble Integration
 
-This guide shows how to drive a Microsoft Xbox One controller (`0x045E`, tested on the Xbox One S) with the "Xbox One Rumble" converter in `renhdrum.dll`. It turns Switch HD Rumble (two linear actuators, low and high band) into the four motors of an Xbox One pad: left grip, right grip, left trigger, right trigger.
+This guide shows how to drive a Microsoft Xbox One controller (`0x045E`, tested on the Xbox One S) with the "Xbox One Rumble" converter in `renhdrum.dll` (`librenhdrum.so` on Linux, `librenhdrum.dylib` on macOS, Tier 2). It turns Switch HD Rumble (two linear actuators, low and high band) into the four motors of an Xbox One pad: left grip, right grip, left trigger, right trigger.
 
 Background and measurements: [research/10: Xbox One Rumble](../research/10-xbox-one-rumble.md).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)`.
+> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -96,7 +96,7 @@ Each call takes an internal lock, so the functions are safe to call from differe
 
 `✅ Xbox One S`
 
-Built and tested on the Xbox One S controller (Switch 1 games, and Switch 2 games via the Pro curve followed by the four-motor converter—confirmed in *Ocarina of Time*, *Donkey Kong Bananza*, and *Mario Kart World*). Other Microsoft Xbox One and Series X|S controllers share the same four-motor design and should work too, but they have not been tested yet.
+Built and tested on the Xbox One S controller (Switch 1 games, and Switch 2 games via the Pro curve followed by the four-motor converter—confirmed in *Ocarina of Time*, *Donkey Kong Bananza*, and *Mario Kart World*). From `0.7.1` (#15), Switch 2 games use the lighter `PRO_DEFAULT` curve (`0.004, 0.026, 0.170, 0.570, 0.975`), so light rumbles are intentionally softer and closer to the console. Other Microsoft Xbox One and Series X|S controllers share the same four-motor design and should work too, but they have not been tested yet.
 
 ---
 

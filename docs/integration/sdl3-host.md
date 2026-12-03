@@ -1,6 +1,6 @@
 # Integrating RenHDrum with a C++ / SDL3 Host
 
-This guide explains how to integrate `renhdrum.dll` into a C / C++ emulator or game engine using SDL3 (`libsdl-org/SDL`).
+This guide explains how to integrate `renhdrum.dll` (`librenhdrum.so` on Linux, `librenhdrum.dylib` on macOS, Tier 2) into a C / C++ emulator or game engine using SDL3 (`libsdl-org/SDL`).
 
 > [!NOTE]
 > **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB, experimental)`.
@@ -16,8 +16,8 @@ Before shipping, go through the [integration checklist](recomp-games.md#integrat
 ## 1. Separation of Concerns: Algorithm vs. Transport
 
 High-fidelity HD Rumble requires two cooperating layers:
-1. **RenHDrum Core Engine (`renhdrum.dll`)**: Computes 5 ms multi-sample envelopes, frequency switching, crisp note transients, and token-bucket pacing. It operates in pure memory and outputs standard 10-byte Subcommand `0x10` packets.
-2. **Patched SDL3 Transport (`SDL3.dll`)**: Dispatches raw packets to controller hardware without blocking the host thread or colliding with incoming HID input reports.
+1. **RenHDrum Core Engine (`renhdrum.dll` / `librenhdrum.so` / `librenhdrum.dylib`)**: Computes 5 ms multi-sample envelopes, frequency switching, crisp note transients, and token-bucket pacing. It operates in pure memory and outputs standard 10-byte Subcommand `0x10` packets.
+2. **Patched SDL3 Transport (`SDL3.dll` / `libSDL3.so` / `libSDL3.dylib`)**: Dispatches raw packets to controller hardware without blocking the host thread or colliding with incoming HID input reports.
 
 ```
 +-------------------------------------------------------------+
@@ -55,8 +55,8 @@ Upstream SDL3 (`libsdl-org/SDL`, `release-3.4.8` through `release-3.4.20`) uses 
 
 | Patch | Key Changes | Purpose |
 |---|---|---|
-| `0001-hdrumble.patch` | Extends BT refresh to 150 ms; adds `SDL_HDRumbleSetNoQueue` and `SDL_HDRumbleSetBluetoothAfterInput`. | Eliminates Bluetooth packet flooding and synchronizes writes immediately following input reports. |
-| `0002-hdrumble-idle-write.patch` | Tracks atomic `rumble_busy`; adds `HDSync_MergeSide` peak merging and `SDL_HDRumbleSetNoQueueBluetooth`. | Prevents HID write queue blocking on USB and allows idle-gated 5 ms framing over Bluetooth. |
+| `0001-hdrumble.patch` | Extends BT refresh to 150 ms (`HD_RUMBLE_BT_REFRESH_MS`); adds `HDRumble_IsNeutral` and `HDRumble_IsClickPacket` so SDL does not keep refreshing neutral or click packets. | Eliminates Bluetooth 50 ms packet flooding and preserves one-shot click packets. |
+| `0002-hdrumble-idle-write.patch` | Tracks atomic `rumble_busy`; adds `HDSync_MergeSide` peak merging, Write-After-Input, idle-gated USB & BT 5 ms writes, and exports `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth`, and `SDL_HDRumbleSetBluetoothAfterInput`. | Prevents HID write queue blocking on USB, synchronizes BT writes after input reports, and unlocks idle-gated 5 ms framing over Bluetooth. |
 | `0003-switch2-raw-hd-rumble.patch` | Accepts 64-byte raw report `0x02` in `SendJoystickEffect` for Switch 2 Pro (`057E:2069`, USB only); sends immediately in `UpdateRumble` bypassing `RUMBLE_INTERVAL` (12 ms) and `RUMBLE_MAX`, with a 100 ms suppression window; Joy-Con 2, GameCube NSO, and Switch 1 are untouched. | **Experimental** Switch 2 Pro HD Rumble 2 pass-through (requires `SDL_HIDAPI_LIBUSB=ON`; zlib license like SDL). |
 
 ### C Function Signatures in Patched SDL3
@@ -66,17 +66,17 @@ Upstream SDL3 (`libsdl-org/SDL`, `release-3.4.8` through `release-3.4.20`) uses 
 extern "C" {
 #endif
 
-/* Enables non-blocking, idle-gated rumble writes over USB.
+/* Enables non-blocking, idle-gated rumble writes over USB (gap_ms: 5..100, pause_ms: 1..10).
    Returns: 1 on success, 0 if rejected, -1 if joystick is not a supported Switch HIDAPI device. */
-int SDL_HDRumbleSetNoQueue(SDL_Joystick *joystick, bool enabled);
+int SDL_HDRumbleSetNoQueue(SDL_Joystick *joystick, int enable, int gap_ms, int pause_ms);
 
-/* Enables non-blocking, idle-gated 5 ms multi-sample framing over Bluetooth.
+/* Enables non-blocking, idle-gated 5 ms multi-sample framing over Bluetooth (gap_ms: 5..100).
    Returns: 1 on success, 0 if rejected, -1 if joystick is not a supported Switch HIDAPI device. */
-int SDL_HDRumbleSetNoQueueBluetooth(SDL_Joystick *joystick, bool enabled);
+int SDL_HDRumbleSetNoQueueBluetooth(SDL_Joystick *joystick, int enable, int gap_ms);
 
 /* Enables Write-After-Input synchronization over Bluetooth.
    Returns: 1 on success, 0 if rejected, -1 if joystick is not a supported Switch HIDAPI device. */
-int SDL_HDRumbleSetBluetoothAfterInput(SDL_Joystick *joystick, bool enabled);
+int SDL_HDRumbleSetBluetoothAfterInput(SDL_Joystick *joystick, int enable);
 
 #ifdef __cplusplus
 }
@@ -108,18 +108,18 @@ renhdrum_settings_default(&settings);
 // Configure transport flags in patched SDL3
 if (is_bluetooth) {
     if (settings.bt_fast) {
-        if (SDL_HDRumbleSetNoQueueBluetooth(joystick, true) != 1) {
+        if (SDL_HDRumbleSetNoQueueBluetooth(joystick, 1, 10) != 1) {
             settings.bt_fast = false; // Transport rejected: clear flag in engine
         }
     }
     if (!settings.bt_fast && settings.bt_after_input) {
-        if (SDL_HDRumbleSetBluetoothAfterInput(joystick, true) != 1) {
+        if (SDL_HDRumbleSetBluetoothAfterInput(joystick, 1) != 1) {
             settings.bt_after_input = false;
         }
     }
 } else {
     if (settings.usb_no_queue) {
-        if (SDL_HDRumbleSetNoQueue(joystick, true) != 1) {
+        if (SDL_HDRumbleSetNoQueue(joystick, 1, 10, settings.usb_pause_ms) != 1) {
             settings.usb_no_queue = false;
         }
     }
@@ -194,7 +194,7 @@ SDL_CloseJoystick(joystick);
 When the player turns a family off (for example **Standard** for DualSense, or HD Rumble off for Xbox), I detach only the HD rumble part and keep tracking the controller, so the settings card and Status line stay. Likewise, when the host's own vibration layer falls back to standard rumble, it must **release** the controller (dropping only the HD rumble engine) rather than **untracking** it; only untrack and forget a pad when it physically disconnects or at shutdown. When the family is turned back on, I re-attach right away in the settings-change handler, not only when a controller is plugged in. I don't use an old "controller already claimed" flag to decide whether to re-attach: it survives a detach and blocks the re-attach. I check whether the engine is active and guard against attaching twice. Longshot `bb42c3ab9` is the worked example (`rh_release()`, `pad_sdl.c` `vib_leave()`, `rh_detect_active()`, `rh_apply_settings_live()`).
 
 ### Step 7: Fallback Path for Other Controllers
-Retain standard rumble mechanisms (e.g. `SDL_RumbleJoystick`) for non-Switch hardware (Xbox, standard DirectInput/XInput controllers).
+Retain standard rumble mechanisms (e.g. `SDL_RumbleJoystick`) for unsupported or unclaimed controllers (generic DirectInput/XInput pads, paired Joy-Cons, `057E:2073`, or whenever RenHDrum is turned off or falls back). Supported families (DualSense, Switch Pro, Xbox One / Series, experimental Steam Controller 2026, and experimental Switch 2 Pro) are handled directly by RenHDrum when claimed.
 
 ---
 
@@ -208,7 +208,7 @@ Any other host should call `renhdrum_settings_resolve_pure(&config, &settings)`:
 
 ## 5. Static Recompilation Hosts & Pro Controller Fixes
 
-For native C static recompilation runtimes and game ports using dynamic loading via `SDL_LoadObject`, see the dedicated [Static Recompilation Games Guide](recomp-games.md). It documents:
+For native C static recompilation runtimes and game ports using safe full-path loading (`LoadLibraryExW` beside the executable on Windows — never bare `SDL_LoadObject("renhdrum.dll")`) and `RENHDRUM_ABI_COMPATIBLE`, see the dedicated [Static Recompilation Games Guide](recomp-games.md). It documents:
 - Dynamic runtime loading patterns without compile-time linkage.
 - A 1 ms tick thread with a 250 ms silence watchdog preventing hanging rumble during game pauses.
 - Standalone hardware reliability fixes for the Switch Pro Controller:

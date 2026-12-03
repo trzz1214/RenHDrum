@@ -112,12 +112,15 @@ const I_DS_GAME_SOUNDS_VOLUME: usize = 25;
 const I_DS_GAME_SOUNDS_PRESET: usize = 26;
 const I_DS_SND_DEVICE: usize = 27;
 const I_DS_SND_DRIFT: usize = 36;
+/// Appended last so older row indexes stay put. CHOICE 0..=3 = 25 / 50 / 75 / 100 %.
+#[cfg(test)]
+const I_DS_TRIGGER_STRENGTH: usize = 37;
 
 const GAME_SOUND_PRESET_MINIMAL: [i32; 10] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const GAME_SOUND_PRESET_STANDARD: [i32; 10] = [1, 2, 2, 2, 2, 1, 0, 2, 2, 2];
 const GAME_SOUND_PRESET_EXTENDED: [i32; 10] = [1, 2, 2, 2, 2, 1, 2, 2, 2, 2];
 
-static OPTIONS: [RenHdcOption; 37] = [
+static OPTIONS: [RenHdcOption; 38] = [
     opt!("enable_hd_rumble", "HD Rumble", "Plays the game's HD Rumble in full detail. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, ALL, 0, 0, -1, 0),
     opt!("switch_bt_mode", "Bluetooth mode", "Detailed (5 ms): every detail, like wired. Compatible: works on every Bluetooth adapter; used automatically when Detailed cannot run.", "Detailed (5 ms)|Compatible", CHOICE, 0, 1, 1, 0, SW, 0, 2, -1, 0),
     opt!("dualsense_haptics", "Haptics", "Rumble through the two haptic voice coils. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, -1, 0),
@@ -143,7 +146,7 @@ static OPTIONS: [RenHdcOption; 37] = [
     opt!("xbox_accents", "Hit accents", "", "", INT, 0, 100, 5, 50, XB, 1, 0, 19, 0),
     opt!("xbox_trigger_mix", "Trigger rumble", "", "", INT, 0, 100, 5, 20, XB, 1, 0, 19, 0),
     opt!("dualsense_game_sounds", "Game sounds on the controller", "Plays selected game sound effects through the DualSense speaker.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, 3, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
-    opt!("dualsense_game_sounds_volume", "Controller speaker volume", "Volume of game sounds on the controller speaker.", "", INT, 0, 200, 10, 100, DS, 0, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
+    opt!("dualsense_game_sounds_volume", "Controller speaker volume", "Volume of game sounds on the controller speaker (100 % is half the earlier full level).", "", INT, 0, 200, 10, 100, DS, 0, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_game_sounds_preset", "Controller speaker preset", "Minimal: device and alerts only. Standard: balanced mix. Extended: includes environment.", "Minimal|Standard|Extended", CHOICE, 0, 2, 1, 1, DS, 0, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_device", "Speaker: device / radio", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 1, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_weapon", "Speaker: weapon mechanics", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
@@ -155,6 +158,7 @@ static OPTIONS: [RenHdcOption; 37] = [
     opt!("dualsense_snd_instrument", "Speaker: instruments", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_race", "Speaker: race countdown / lap", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_drift", "Speaker: drift / rail / wall", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
+    opt!("dualsense_trigger_strength", "Trigger strength", "How hard the L2/R2 trigger effects push back. Lower it if they feel too stiff. Timing and positions do not change.", "25%|50%|75%|100%", CHOICE, 0, 3, 1, 3, DS, 0, 0, 4, RENHDRUM_OPT_NEEDS_GAME_LAYER),
 ];
 
 pub struct RenHdcStore {
@@ -475,7 +479,7 @@ mod tests {
             "dualsense_hd_haptics"
         );
         for (i, o) in OPTIONS.iter().enumerate() {
-            if i == I_DS_TRIGGERS {
+            if i == I_DS_TRIGGERS || i == I_DS_TRIGGER_STRENGTH {
                 assert_ne!(o.flags & RENHDRUM_OPT_NEEDS_GAME_LAYER, 0);
             } else if i >= I_DS_GAME_SOUNDS {
                 assert_ne!(o.flags & RENHDRUM_OPT_NEEDS_GAME_AUDIO, 0);
@@ -504,6 +508,7 @@ mod tests {
             ("dualsense_snd_instrument", "dualsense_game_sounds"),
             ("dualsense_snd_race", "dualsense_game_sounds"),
             ("dualsense_snd_drift", "dualsense_game_sounds"),
+            ("dualsense_trigger_strength", "dualsense_hd_triggers"),
         ];
         let mut actual_requires = Vec::new();
         for (i, o) in OPTIONS.iter().enumerate() {
@@ -544,6 +549,20 @@ mod tests {
         assert_eq!(unsafe { renhdrum_store_reset(s) }, RENHDRUM_OK);
         assert_eq!(get(s, "dualsense_hd_triggers"), 1);
         assert!(recommended(s));
+        unsafe { renhdrum_store_destroy(s) };
+    }
+
+    #[test]
+    fn trigger_strength_row_default_100_and_roundtrip() {
+        let s = renhdrum_store_create();
+        assert_eq!(get(s, "dualsense_trigger_strength"), 3);
+        assert!(recommended(s));
+        assert_eq!(OPTIONS[I_DS_TRIGGER_STRENGTH].max, 3);
+        assert_eq!(set(s, "dualsense_trigger_strength", 0), RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_trigger_strength"), 0);
+        assert!(!recommended(s));
+        assert_eq!(set(s, "dualsense_trigger_strength", 9), RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_trigger_strength"), 3);
         unsafe { renhdrum_store_destroy(s) };
     }
 

@@ -135,8 +135,8 @@ pub fn hd_encode_side(
     let hf_round = ((freq_high as f64 / 10.0).log2() * 32.0).round_ties_even() as i32;
     let lf_round = ((freq_low as f64 / 10.0).log2() * 32.0).round_ties_even() as i32;
 
-    let hf = (hf_round - 0x60) * 4;
-    let lf = lf_round - 0x40;
+    let hf = hf_round.saturating_sub(0x60).saturating_mul(4);
+    let lf = lf_round.saturating_sub(0x40);
 
     let hf = hf.clamp(0x00, 0x1FC);
     let lf = lf.clamp(0x01, 0x7F);

@@ -63,6 +63,7 @@ renhdrum_set_nx2_mode(0);
   - **Nintendo Switch Pro Controller 1**: Automatically maps amplitudes through the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.026, P2 = 0.170, P3 = 0.570, P4 = 0.975`), silencing micro-vibrations at or below `0.004` instead of lifting them, and applies a 1.2x onset boost for the first 25 ms on low frequencies below 150 Hz.
   - **Microsoft Xbox One S**: Maps amplitudes through the same Pro curve (`PRO_DEFAULT`, `T = 0.004`, without the 1.2x boost), then passes them to the Switch 1 four-motor converter.
   - **🧪 Nintendo Switch 2 Pro Controller (USB + Bluetooth, experimental)**: Uses DualSense's `mode2_amp` law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`) scaled linearly into the safety ceiling (default `450 / 1023`), rather than the Switch 1 Pro Controller curve.
+- Light rumbles feel softer than in 0.7.0 on Pro 1 and Xbox: this is intentional (it matches the console more closely), not a bug.
 - **`mode == 0` (Classic Switch 1)**:
   - Input amplitudes pass through 100% bit-exact and untouched.
 
@@ -101,7 +102,7 @@ renhdrum_dualsense_dsp_set_half_target(
 );
 ```
 
-On wired USB, audio callbacks invoke `renhdrum_dualsense_dsp_fill_f32`. Over Bluetooth, a periodic 10.67 ms timer calls `renhdrum_dualsense_dsp_build_bt_report` (HID report `0x32`). See [dualsense.md](dualsense.md) for full audio device setup.
+On wired USB, audio callbacks invoke `renhdrum_dualsense_dsp_fill_f32`. Over Bluetooth, a periodic 10.67 ms timer calls `renhdrum_dualsense_dsp_build_bt36_report` (HID report `0x36`: rumble, adaptive triggers, and Opus speaker) when **HD Haptics+** is on (default), or `renhdrum_dualsense_dsp_build_bt_report` (HID report `0x32`) when off. See [dualsense.md](dualsense.md) for full audio device and Bluetooth setup.
 
 #### B. Nintendo Switch Pro Controller 1 (LRA HD Rumble)
 Target the packet encoder instance:

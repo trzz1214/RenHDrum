@@ -46,4 +46,4 @@ The following analysis references specific locations in the official `libsdl-org
 
 In SDL2, deep-forked emulators bypassed these limitations by modifying internal driver loops directly. In SDL3, modular design isolates controller drivers behind clean internal interfaces. 
 
-By applying the two minimal patches in `integrations/sdl3/sdl3-patches/`, host applications can retain standard dynamic linking to `SDL3.dll` while unlocking the full, low-latency micro-timing capabilities of the RenHDrum engine.
+By applying the three minimal patches (`0001`, `0002`, and experimental `0003-switch2-raw-hd-rumble.patch`) in `integrations/sdl3/sdl3-patches/`, host applications can retain standard dynamic linking to `SDL3.dll` (`libSDL3.so` / `libSDL3.dylib`) while unlocking the full, low-latency micro-timing capabilities of the RenHDrum engine.

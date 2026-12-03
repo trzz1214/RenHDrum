@@ -87,20 +87,20 @@ Unlike the PlayStation 5 DualSense controller—which exposes a 4-channel 48 kHz
 ## 4. Current Roadblocks & Practical Limitations
 
 1. **No Physical Hardware for Local Testing**: I do not own a 2015 or 2026 Steam Controller, so the experimental 2026 grip support relies on iafx's measurements and community testers for real-hardware validation.
-2. **Steam / Steam Input Contention & PCM Mode Reset**: On Windows, `SDL_hid_open_path` opens a shared handle even while Steam is running (observed by iafx, `RenHDrum#5`; Linux is untested), so exiting Steam may not be required on Windows. However, an active Steam client can reset the controller's PCM mode mid-session (observed by iafx; not yet handled).
+2. **Steam / Steam Input Contention & PCM Mode Reset**: On Windows, `SDL_hid_open_path` opens a shared handle even while Steam is running (observed by iafx, `RenHDrum#5`; Linux is untested), so exiting Steam may not be required on Windows. However, an active Steam client can reset the controller's PCM mode mid-session (observed by iafx); `renhdrum_valve_grip_mode_tick` refreshes `0x86` `"on"` every 3 s and immediately on `stalled = true` to re-arm PCM mode, while the `recomp-c` bridge also yields to Steam Input virtual stand-in pads.
 3. **Single-Frequency Command per Side (Trackpads Only)**: The one-frequency-per-side constraint applies only to the trackpads (`0x83`) and the 2015 controller (`0x8F`). The 2026 grips play both Low and High HD Rumble bands simultaneously via PCM.
 4. **Direct HID Write Required for Trackpad Tones (`0x83`)**: Stock SDL 3.4.8 blocks `SendJoystickEffect` on Triton, so sending `0x83` trackpad tones requires either a small SDL3 driver patch or direct `hidapi` handle access (grip PCM already uses a second `SDL_hid_open_path` handle).
 5. **Known Limits of the Experimental Grip Implementation**:
-   - **Power-off behind the dongle**: powering the controller off while the dongle remains plugged in loses PCM mode until re-plugged or restarted.
+   - **Power-off behind the dongle**: powering the controller off while the dongle remains plugged in stops PCM mode until the next vibration triggers a fresh `0x86` `"on"` via `renhdrum_valve_grip_mode_tick` or the controller is re-plugged / restarted.
    - **Startup-only DSP settings**: volume and Crisp Notes settings for the Steam grip DSP are captured when the controller is opened and do not update live from the HD Rumble dialog while connected.
    - **Bluetooth outside Windows**: `28DE:1303` on non-Windows platforms is unmeasured and falls back to standard rumble.
-6. **Target Emulator Constraint**: Ryuhdr runs on SDL2 with its vibration logic frozen as the reference baseline, so Steam Controller support will not be added to Ryuhdr. Experimental 2026 grip support lives in RenHDrum and the SDL3-based Eden Switch 2 patch series (`integrations/eden-switch2/`).
+6. **Target Emulator Constraint**: Ryuhdr runs on SDL2 with its vibration logic frozen as the reference baseline, so Steam Controller support will not be added to Ryuhdr. Experimental 2026 grip support lives in RenHDrum, the `recomp-c` bridge (`integrations/recomp-c/`), and the SDL3-based Eden Switch 2 patch series (`integrations/eden-switch2/`).
 
 ---
 
 ## 5. Current Implementation & Remaining Research
 
-RenHDrum now implements the **2026 Steam Controller ("Triton") grip PCM backend** as an experimental profile of `DualSenseHapticsDsp` (`src/valve/grip.rs`), exposed via `renhdrum_valve_grip_dsp_create` and `renhdrum_valve_grip_build_report` (`include/renhdrum.h`):
+RenHDrum now implements the **2026 Steam Controller ("Triton") grip PCM backend** as an experimental profile of `DualSenseHapticsDsp` (`src/valve/grip.rs`), exposed via `renhdrum_valve_grip_dsp_create`, `renhdrum_valve_grip_dsp_create_ex`, `renhdrum_valve_grip_build_report`, `renhdrum_valve_grip_mode_tick`, and `renhdrum_valve_grip_mode_off` (`include/renhdrum.h`):
 
 - **Implemented — Triton Grip PCM (`0x86` / `0x88`, Experimental)**:
   - Reuses the 48 kHz dual-band DualSense sine synthesizer (preserving Switch 1 sqrt and Switch 2 L1 amplitude laws), applies the per-band `-5 dB` / `-20 dB` grip gain table, downsamples to 8 kHz (USB) or 4 kHz (dongle / Windows Bluetooth), encodes mu-law G.711, and packs 64-byte `0x88` reports.

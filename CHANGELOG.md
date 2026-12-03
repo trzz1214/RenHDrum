@@ -7,13 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-03
+
+### Compatibility
+
+| Host / game build | Compatible library (`0.7.2`) | Notes |
+|---|---|---|
+| Built with RenHDrum `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.7.2`** (drop-in) | Replaces `0.6.x` directly without rebuilding the host (`RENHDRUM_ABI_COMPATIBLE`: same major, `DLL >= header`). |
+| Built with RenHDrum `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.7.2`** (drop-in, `>=` header) | A `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | `0.6+` and `0.7.x` are rejected by the `0.5` bridge. |
+
+Use the latest `renhdrum.dll` (`librenhdrum.so` on Linux `x86_64`, `librenhdrum.dylib` on macOS `arm64`, Tier 2): it works with any build made for RenHDrum `0.6` or newer. Older `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
+
 ### Changed
 - recomp bridge: DualSense over Bluetooth no longer accents each note, matching the core default.
+- I halved the DualSense controller speaker game-sounds level: `dualsense_game_sounds_volume` 100 % now equals the old 50 % (range 0–200 % and default unchanged). HD Haptics rumble is unchanged.
+
+### Added
+- I added a global trigger force level: core key `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`, default `100 %` = unchanged feel), `renhdrum_trigger_director_set_strength` and `renhdrum_trigger_preset_set_strength`. It scales force only, never timing; the rumble-following trigger (Tier 1) is not scaled. The shared `recomp-c` bridge applies it.
+
+### Fixed
+- Two integer overflows (`preset_code`, `hd_encode_side`) that hostile input could reach no longer panic, so hosts that build RenHDrum in with `panic = "abort"` stay safe. New `tests/panic_free.rs` feeds bad input straight into the core.
+
+### Changed (other)
+- `RENHDRUM_VERSION` is now `0x000702` (ABI additive: drop-in for `0.6.x` / `0.7.x` hosts).
+
+### Docs
+- I synced every guide, integration page and README with the current behaviour (DLL compatibility rule, `HD Haptics+` naming, Linux / macOS libraries, SDL3 patch signatures, Switch 2 Pro report layout, softer light rumble on Pro / Xbox in Switch 2 games since 0.7.1).
 
 ## [0.7.1] - 2026-12-02
 
 ### Changed
-- Pro 1 / Xbox in Switch 2 games use a lighter curve, fewer light rumbles over-driven (#15).
+- Pro 1 / Xbox in Switch 2 games use a lighter curve, fewer light rumbles over-driven (#15). Light rumble is intentionally softer than before and matches the console more closely.
 - `RENHDRUM_VERSION` is now `0x000701` (ABI unchanged: drop-in replacement for `0.7.0` and `0.6.x` hosts).
 
 ### Added

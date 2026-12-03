@@ -4,7 +4,7 @@ Longshot added RenHDrum in its own code in 3.2.0, and I am glad it did. While I 
 
 - All file and line numbers are from Longshot tag `v3.2.0` (commit `79d192c6`).
 - I found these by reading the code. My fork has every fix below. I tested it by hand on a Switch Pro Controller (Bluetooth and USB) and a DualSense (cable). I did not test the Switch 2 Pro Controller or Joy-Con items on hardware.
-- Reference patch with all fixes (uses the shared `recomp-c` bridge and keeps Longshot's `pad_speaker.c` working): [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch).
+- Reference patch with all fixes (uses the shared `recomp-c` bridge and keeps Longshot's `pad_speaker.c` working; updated to target upstream `nightly-895` `22d0d200` for RenHDrum `0.7.0+`): [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch).
 - The general lessons are in [recomp-games.md, section 11, lesson 15](recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports).
 
 ## Summary
@@ -47,7 +47,7 @@ Fix: call the shutdown inside `hos_close_finish()`. In my fork it stops the pad 
 ### 5. Smaller items
 
 - `host/rumble_renhdrum.c:172-177` multiplies Vibration strength into the samples before `engine_push_half_sample`. That moves the core's thresholds and curve breakpoints when strength is not 100%. The DualSense path already applies gain after the curve (lines 332-338); the Switch path should do the same.
-- `host/rumble_renhdrum.c:372` creates the wired DualSense DSP with `crisp_notes = false`. `true` is meant for a cable; `false` only for the Bluetooth `0x32` report.
+- `host/rumble_renhdrum.c:372` creates the wired DualSense DSP with `crisp_notes = false`. `true` is meant for a wired USB cable; `false` is the default for Bluetooth (both `0x36` and `0x32`, matching `dualsense_bt_crisp_notes = false`).
 - `host/vibration.h:48` picks Xbox pads by `SDL_GamepadType` 3 only; also checking VID `0x045E` is safer. `host/pad_sdl.c:449-450` holds the Xbox triggers for 1000 ms (200 ms is enough), and `renhdrum_xbox_rumble_resend` is not called.
 
 ### 6. Switch 2 HLE

@@ -146,6 +146,18 @@ struct ReportRow {
     note: Option<String>,
 }
 
+/// Folder with the measured trace CSVs (`RENHDRUM_TRACE_DIR`, default `replay-traces`).
+/// A missing file is reported with a missing-file note; reports are written to its `out` subfolder.
+pub(super) fn trace_dir() -> PathBuf {
+    env::var_os("RENHDRUM_TRACE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("replay-traces"))
+}
+
+pub(super) fn trace_out_dir() -> PathBuf {
+    trace_dir().join("out")
+}
+
 pub(super) fn load_type_b(path: &Path) -> Option<Vec<TraceEvent>> {
     let text = fs::read_to_string(path).ok()?;
     let mut events = Vec::new();
@@ -484,8 +496,8 @@ fn speaker_replay_report() {
         }
     }
 
-    let bananza_path = Path::new(r"D:\AGY\scratch\118-buoc6\bananza-trace.csv");
-    if let Some((evs, mode)) = load_type_a(bananza_path) {
+    let bananza_path = trace_dir().join("bananza-trace.csv");
+    if let Some((evs, mode)) = load_type_a(&bananza_path) {
         let (full, sub, _) = replay_events(&evs, mode, Some((210_000_000, 270_000_000)), &[]);
         rows.push(ReportRow {
             name: "bananza-trace.csv".to_string(),
@@ -505,9 +517,9 @@ fn speaker_replay_report() {
         });
     }
 
-    let mkw_path = Path::new(r"D:\AGY\scratch\118-buoc6\mkw-trace.csv");
+    let mkw_path = trace_dir().join("mkw-trace.csv");
     let mut mkw_menu_summary = None;
-    if let Some((evs, mode)) = load_type_a(mkw_path) {
+    if let Some((evs, mode)) = load_type_a(&mkw_path) {
         let clicks = extract_mkw_menu_clicks(&evs);
         let (full, _, (hit_l, hit_r)) = replay_events(&evs, mode, None, &clicks);
         mkw_menu_summary = Some((hit_l, hit_r, clicks.len()));
@@ -593,8 +605,8 @@ fn speaker_replay_report() {
         );
     }
 
-    let out_dir = Path::new(r"D:\AGY\scratch\121-loa");
-    fs::create_dir_all(out_dir).expect("create D:\\AGY\\scratch\\121-loa");
+    let out_dir = trace_out_dir();
+    fs::create_dir_all(&out_dir).expect("create report folder");
     let out_path = out_dir.join(format!("bao-cao-{label}.md"));
     fs::write(&out_path, &md).expect("write report markdown");
     println!("{md}");

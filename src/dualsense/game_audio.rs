@@ -43,6 +43,8 @@ const DUCK_RELEASE_STEP: f64 = (1.0 - DUCK_GAIN) / DUCK_RELEASE_FRAMES;
 const HPF_CUTOFF_HZ: f64 = 250.0;
 const SOFT_LIMIT_KNEE: f64 = 0.65;
 const SOFT_LIMIT_CEIL: f64 = 0.89;
+// ponytail: 100 % = old 0.5 scale, set by hand test 2026-12-03; raise if reported too quiet
+const SPEAKER_FULL_SCALE: f64 = 0.5;
 const AUDIBLE_THRESHOLD: f32 = 1e-5;
 
 #[repr(u8)]
@@ -661,7 +663,7 @@ impl GameAudioMixer {
         }
 
         let filtered = self.hpf.process(sum);
-        let vol = self.config.volume_percent as f64 / 100.0;
+        let vol = self.config.volume_percent as f64 / 100.0 * SPEAKER_FULL_SCALE;
         Some(filtered * vol)
     }
 }
@@ -717,6 +719,28 @@ mod tests {
     }
 
     #[test]
+    fn speaker_volume_100_is_half_of_old_level() {
+        let tone = sine_vec(2000.0, 48_000, 4800, 0.4);
+        let run = |pct: i32| {
+            let mut m = GameAudioMixer::new();
+            m.set_config(GameAudioConfig {
+                volume_percent: pct,
+                ..Default::default()
+            });
+            m.push(1, SoundClass::Weapon, &tone, 1, 48_000);
+            (0..4800)
+                .map(|_| m.next_sample().unwrap_or(0.0))
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (run(100), run(200));
+        // 200 % is the old 100 %: exactly twice the 100 % output.
+        for (x, y) in a.iter().zip(&b) {
+            assert!((x * 2.0 - y).abs() < 1e-9);
+        }
+        assert!(rms(&a[2400..]) > 0.05);
+    }
+
+    #[test]
     fn soft_limiter_stays_under_ceiling_with_many_loud_voices() {
         let mut mixer = GameAudioMixer::new();
         let cfg = GameAudioConfig {
@@ -747,7 +771,7 @@ mod tests {
         for _ in 0..4800 {
             out_low.push(mixer.next_sample().unwrap_or(0.0));
         }
-        let in_rms_low = 0.8 / 2.0f64.sqrt();
+        let in_rms_low = 0.8 / 2.0f64.sqrt() * SPEAKER_FULL_SCALE;
         let out_rms_low = rms(&out_low[2400..]);
         let atten_db = 20.0 * (in_rms_low / out_rms_low).log10();
         assert!(
@@ -935,7 +959,7 @@ mod tests {
         for _ in 0..2400 {
             out.push(mixer.next_sample().unwrap_or(0.0));
         }
-        assert!(rms(&out[600..2000]) > 0.25);
+        assert!(rms(&out[600..2000]) > 0.25 * SPEAKER_FULL_SCALE);
     }
 
     #[test]

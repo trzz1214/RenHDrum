@@ -136,7 +136,7 @@ flowchart TD
     end
 
     subgraph Hardware ["Physical Controller Actuation"]
-        DS_DSP["DualSense Audio DSP\n4-ch 48 kHz float32 / BT Report 0x32"]
+        DS_DSP["DualSense Audio DSP\n4-ch 48 kHz float32 / BT Report 0x36 (HD Haptics+) or 0x32"]
         Pro_Encoder["Switch 1 HD Rumble Encoder\n8-byte Packet / dekuNukem LUT / 15 ms"]
         Xbox_Mapper["Switch 1 Xbox 4-Motor Converter\nERM Rotor Model / Overdrive / Trigger Pacing"]
 

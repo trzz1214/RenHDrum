@@ -191,7 +191,7 @@ impl HdAmFmEncoding {
     }
 
     pub fn preset_code(high: bool, freq7: i32) -> i32 {
-        let diff = freq7 - Self::DEFAULT_FREQ7;
+        let diff = freq7.saturating_sub(Self::DEFAULT_FREQ7);
         let index = Self::PRESET_STEPS.iter().position(|&s| s == diff);
 
         match index {

@@ -7,7 +7,7 @@ Built and played on Fritchii v5.8.4; applies to NovaS v0.2.1 with one hand-fixed
 |---|---|
 | `0001` | HD Rumble and DualSense haptics through RenHDrum, settings dialog, `sdl3-hdrumble` package. **By [samaBR85](https://github.com/samaBR85/renhdrum-eden)** (GPL-3.0-or-later; author kept in the commit). |
 | `0002` | `EDEN_HDRUMBLE_TRACE=1`: CSV trace of command 214 values (samaBR85, optional). |
-| `0003` | RenHDrum header 0.4.0 (adds `renhdrum_set_nx2_mode`; Steam Controller grip functions added in `0018`). |
+| `0003` | RenHDrum header `0.3.1` (Switch 2 mode `renhdrum_set_nx2_mode` was already added in `0001`; Steam Controller grip functions are added in `0018`). |
 | `0004` | Real command 213 (`SendVibrationValueInMode`); the Switch 2 Mode reaches RenHDrum. |
 | `0005` | DualSense audio is started once and never shut down, so unplugging the pad no longer crashes. SDL3 patches on by default. |
 | `0006` | Ignores bogus stick centre offsets (`abs > 0.5`), which made a Pro Controller stick drift. |
@@ -49,14 +49,14 @@ Built and played on Fritchii v5.8.4; applies to NovaS v0.2.1 with one hand-fixed
 | `0042` | Makes **Song Rung Art** the default theme and Grid View the default game list mode for new installs; an empty theme value is treated as Art (`uisettings.h`, `game_list_p.h`). Existing choices are untouched. |
 
 ## Files to ship next to the exe
-- `renhdrum.dll` 0.5.0 (or newer).
+- `renhdrum.dll` `0.7.2` (Windows; prebuilt `librenhdrum.so` on Linux `x86_64` and `librenhdrum.dylib` on macOS `arm64`, Tier 2; patch `0036` Switch 2 Pro needs `>= 0.6.0`, and `0.7.2` is a drop-in replacement for `0.6.x` / `0.7.x` hosts).
 - Microsoft Visual C++ Redistributable x64 (`vc_redist.x64.exe`): the emulator needs `MSVCP140` / `VCRUNTIME140`.
 - `recipes\*.nx2recipe` (Fritchii only): data for pre-building shaders, not in the repo. Without it the game runs but stutters on new scenes.
 - Copy them all with `tools\sw2-kit.ps1 -Dest <exe folder> -Repo <core source>` in the RenHDrum workshop.
 
 ## Build
 Add `-DENABLE_RENHDRUM=ON` (and leave `-DRENHDRUM_DOWNLOAD=OFF`). `RENHDRUM_SDL_PATCHES` is ON by default, so SDL3 is built from the `sdl3-hdrumble` package.
-Put **RenHDrum 0.5.0** `renhdrum.dll` next to the executable. The `RENHDRUM_DOWNLOAD` option still fetches 0.2.1, which has no Mode 2 support.
+Put **RenHDrum `0.7.2`** `renhdrum.dll` (or `librenhdrum.so` / `librenhdrum.dylib` from GitHub Releases) next to the executable. The `RENHDRUM_DOWNLOAD` option still fetches `0.2.1`, which has no Mode 2 support.
 With patch `0022` applied and HD Rumble enabled, short (< 15 ms) vibration pulses are kept automatically even with "Enable Accurate Vibration" off (enable it only if applying earlier patches without `0022`). Without the DLL every pad keeps the standard rumble.
 With two wired DualSense controllers the speakers are matched in listing order; plug them in one after the other if the rumble lands on the wrong pad.
 

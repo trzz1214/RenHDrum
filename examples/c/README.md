@@ -1,10 +1,10 @@
 # Minimal C Integration Example
 
-This example demonstrates how to integrate `renhdrum.dll` into a C / C++ project using the C ABI header `renhdrum.h`.
+This example demonstrates how to integrate `renhdrum.dll` (`librenhdrum.so` on Linux `x86_64`, `librenhdrum.dylib` on macOS `arm64`, Tier 2) into a C / C++ project using the C ABI header `renhdrum.h`.
 
 ## Building the Example
 
-First, build the RenHDrum release library:
+First, download the prebuilt library from [GitHub Releases](https://github.com/trzz1214/RenHDrum/releases) (see [Linux & macOS guide](../../docs/integration/linux-macos.md)) or build the RenHDrum release library from source:
 
 ```bash
 cargo build --release
@@ -27,10 +27,17 @@ gcc -I../../include minimal_tick_loop.c -L../../target/release -lrenhdrum -Wl,-r
 ./minimal_tick_loop
 ```
 
+### On macOS (Clang, Apple Silicon Tier 2)
+
+```bash
+clang -I../../include minimal_tick_loop.c -L../../target/release -lrenhdrum -Wl,-rpath,../../target/release -o minimal_tick_loop
+./minimal_tick_loop
+```
+
 ## Expected Output
 
 ```text
-RenHDrum C Integration Example (Version 0x000100)
+RenHDrum C Integration Example (Version 0x000702)
 Emitted Subcommand 0x10 packet at t=15 ms:
   10 01 ...
 RenHDrum tick loop completed successfully.
@@ -41,13 +48,13 @@ RenHDrum tick loop completed successfully.
 Standalone SDL3 tool to verify USB speaker routing (`[0] = 0xA0`, `[1] = 0x80`, `[5] = 100`, `[7] = 0x30`, `[37] = 0x02`) and 4-channel playback on a wired PS5 DualSense.
 
 ```cmd
-cl.exe /W4 /MD /I"D:\do-096\fritchii\.cache\cpm\sdl3\release-3.4.8\include" ds_loa_thu.c /link "D:\do-096\fritchii\build\_deps\sdl3-build\Release\SDL3-static.lib" kernel32.lib user32.lib gdi32.lib winmm.lib imm32.lib ole32.lib oleaut32.lib version.lib uuid.lib advapi32.lib setupapi.lib shell32.lib dinput8.lib /out:ds_loa_thu.exe
+cl.exe /W4 /MD /I"<PATH_TO_SDL3>\include" ds_loa_thu.c /link "<PATH_TO_SDL3_BUILD>\SDL3-static.lib" kernel32.lib user32.lib gdi32.lib winmm.lib imm32.lib ole32.lib oleaut32.lib version.lib uuid.lib advapi32.lib setupapi.lib shell32.lib dinput8.lib /out:ds_loa_thu.exe
 ```
 
 
 ## DualSense Bluetooth 0x36 Test (`ds_bt36_thu.c`)
 
-Pair a DualSense over Bluetooth, then run 10 s of the combined report 0x36 (rumble + triggers) followed by 10 s of the old 0x32 (rumble only). Build as for `ds_loa_thu.c` plus `/I../../include ..\..\target\release\renhdrum.dll.lib`; `renhdrum.dll` next to the exe.
+Pair a DualSense over Bluetooth, then run 10 s of the combined report `0x36` (rumble + adaptive triggers + Opus speaker audio, which the core turns on automatically if `renhdrum_dualsense_dsp_set_speaker` was not called) followed by 10 s of the old `0x32` (rumble only). Build as for `ds_loa_thu.c` plus `/I../../include ..\..\target\release\renhdrum.dll.lib`; `renhdrum.dll` next to the exe.
 
 ```cmd
 ds_bt36_thu.exe

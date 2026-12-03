@@ -23,7 +23,7 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000701; // 0.7.1
+pub const RENHDRUM_VERSION: u32 = 0x000702; // 0.7.2
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
@@ -1335,6 +1335,21 @@ pub unsafe extern "C" fn renhdrum_trigger_preset_set(
     });
 }
 
+/// Global force multiplier in percent (clamped `1..=100`, `100` = unchanged). Scales the preset
+/// level only, never timing or zones. Applies to the next tick. Null-safe.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_preset_set_strength(
+    h: *mut RenHdcTriggerPreset,
+    percent: i32,
+) {
+    ffi_guard((), || {
+        if h.is_null() {
+            return;
+        }
+        lock_recover(&(*h).inner).set_strength_percent(percent);
+    });
+}
+
 /// Advances timers and writes 11 bytes to `out11` when the effect changes or an Off reminder is due.
 /// Returns `1` = send `out11`, `0` = unchanged, `< 0` = error (`RENHDRUM_ERR_NULL_PTR` on null).
 #[no_mangle]
@@ -1487,6 +1502,21 @@ pub unsafe extern "C" fn renhdrum_trigger_director_game_rumble(
         }
         let mut guard = lock_recover(&(*d).inner);
         guard.game_rumble(amp01, now_ms);
+    });
+}
+
+/// Global force multiplier in percent for both triggers (clamped `1..=100`, `100` = unchanged).
+/// Scales force only, never timing. Null-safe.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_set_strength(
+    d: *mut RenHdcTriggerDirector,
+    percent: i32,
+) {
+    ffi_guard((), || {
+        if d.is_null() {
+            return;
+        }
+        lock_recover(&(*d).inner).set_strength_percent(percent);
     });
 }
 
@@ -2235,7 +2265,7 @@ mod tests {
 
     #[test]
     fn ffi_version() {
-        assert_eq!(renhdrum_version(), 0x000701);
+        assert_eq!(renhdrum_version(), 0x000702);
     }
 
     #[test]

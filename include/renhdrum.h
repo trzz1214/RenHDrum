@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RENHDRUM_VERSION 0x000701
+#define RENHDRUM_VERSION 0x000702
 
 #define RENHDRUM_OK 0
 #define RENHDRUM_ERR_NULL_PTR -1
@@ -60,7 +60,7 @@ typedef struct RenHdcConfig {
     int32_t dualsense_haptics_volume;
     bool dualsense_crisp_notes;
     bool dualsense_bt_crisp_notes;
-    bool dualsense_hd_haptics_off; /* false = HD Haptics on (default): DualSense USB speaker + trigger kick */
+    bool dualsense_hd_haptics_off; /* false = HD Haptics+ on (default): DualSense speaker + triggers (USB and Bluetooth 0x36) */
 } RenHdcConfig;
 
 typedef struct RenHdSideSample {
@@ -311,7 +311,7 @@ int32_t renhdrum_dualsense_dsp_set_half_target(
     float ah,
     float fh
 );
-/* Speaker channel (channel 1, USB) level 0..100 percent; 0 = off (default). */
+/* Speaker channel (USB channel 1 and Bluetooth 0x36 Opus) level 0..100 percent; 0 = off (default). */
 #define RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT 60
 int32_t renhdrum_dualsense_dsp_set_speaker(RenHdcDualSenseDsp *dsp, int32_t percent);
 /* out_interleaved_4ch must hold frame_count * 4 floats. */
@@ -332,7 +332,7 @@ int32_t renhdrum_dualsense_dsp_build_bt_report(
     uint8_t *out_report142
 );
 /* DualSense over Bluetooth, combined report 0x36 (rumble + adaptive triggers + speaker), one per
-   RENHDRUM_DS5_BT_PERIOD_NS. The speaker is one Opus frame (200 bytes) per report, on while HD Haptics is on
+   RENHDRUM_DS5_BT_PERIOD_NS. The speaker is one Opus frame (200 bytes) per report, on while HD Haptics+ is on
    (the core turns it on by itself if the host never called renhdrum_dualsense_dsp_set_speaker; hosts should
    call it on Bluetooth too). Layout after Enhanced-PS5-DualSense-Haptics-Bridge (MIT, ragnarok179).
    state47_or_null: 47-byte block (byte 0 bits 0x04 R2 / 0x08 L2, R2 effect [10..21], L2 [21..32]);
@@ -508,6 +508,8 @@ typedef struct RenHdcTriggerPreset RenHdcTriggerPreset;
 RenHdcTriggerPreset *renhdrum_trigger_preset_create(void);
 void renhdrum_trigger_preset_destroy(RenHdcTriggerPreset *h);
 void renhdrum_trigger_preset_set(RenHdcTriggerPreset *h, uint8_t preset_id, float level, uint32_t now_ms);
+/* Global force multiplier, percent 1..100 (100 = unchanged). Scales force only, never timing. */
+void renhdrum_trigger_preset_set_strength(RenHdcTriggerPreset *h, int32_t percent);
 int32_t renhdrum_trigger_preset_tick(RenHdcTriggerPreset *h, uint32_t now_ms, uint8_t *out11);
 
 /* High-level adaptive trigger director (builds on Tier 2 presets, independent L2/R2 sides).
@@ -576,6 +578,8 @@ void renhdrum_trigger_director_game_rumble(
     float amp01,
     uint32_t now_ms
 );
+/* Global force multiplier for both triggers, percent 1..100 (100 = unchanged). Force only, never timing. */
+void renhdrum_trigger_director_set_strength(RenHdcTriggerDirector *d, int32_t percent);
 /* Returns 1 = preset bytes written to out11 (send out11; includes one-shot OFF [0x05,0..]),
    0 = nothing to send (if last sent was Off or never sent, host uses Tier 1 renhdrum_tri_trigger_update),
    < 0 = error. */
@@ -585,7 +589,7 @@ int32_t renhdrum_trigger_director_tick(
     uint32_t now_ms,
     uint8_t *out11
 );
-/* 47-byte DS5EffectsState_t USB blocks for HD Haptics (speaker open/release, single-trigger update/off).
+/* 47-byte DS5EffectsState_t blocks for HD Haptics+ (USB HID and Bluetooth 0x36 state47_or_null: speaker open/release, single-trigger update/off).
    Returns 0 on success, -1 (RENHDRUM_ERR_NULL_PTR) if out47 is NULL. */
 #define RENHDRUM_DS5_EFFECTS_SIZE 47
 int32_t renhdrum_hd_haptics_speaker_block(int32_t on, uint8_t *out47);

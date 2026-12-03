@@ -9,7 +9,7 @@ RenHDrum is an ultra-low-latency, zero-allocation haptics engine designed for re
 Before submitting any pull request or patch, ensure that your changes pass all tests and lint checks cleanly:
 
 ```bash
-# Run all unit tests, golden tests, and physical guardrail tests (240 tests expected)
+# Run all unit tests, golden tests, and physical guardrail tests (500+ unit and integration tests expected)
 cargo test --manifest-path Cargo.toml
 
 # Run clippy with all warnings treated as errors
@@ -21,8 +21,8 @@ cargo build --release --manifest-path Cargo.toml
 
 ## Architectural Guardrails & Constraints
 
-1. **Zero External Crate Dependencies**:
-   The RenHDrum core library depends strictly on Rust's standard library (`std`). Do not add external crate dependencies to `Cargo.toml`.
+1. **Zero Runtime Crate Dependencies**:
+   The RenHDrum runtime library (`[dependencies]`) depends strictly on Rust's standard library (`std`), plus the vendored C `libopus` (`vendor/opus/`) compiled via the single `[build-dependencies]` crate `cc`. Do not add external runtime crate dependencies to `[dependencies]` in `Cargo.toml`.
 
 2. **Zero Allocations in Inner Real-Time Loops**:
    Functions invoked on the hot path (`renhdrum_engine_push_sample`, `renhdrum_engine_push_half_sample`, `renhdrum_engine_tick`, and `renhdrum_dualsense_dsp_fill_f32`) must NEVER perform dynamic heap allocations (such as `Vec`, `Box`, `String`, or formatting allocations).

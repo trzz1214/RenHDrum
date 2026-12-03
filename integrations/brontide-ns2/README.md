@@ -20,7 +20,7 @@ The series applies to PokeDinner 2.5.0 + the Eglantine `nx2` fixes at commit **`
 Only `src/hid_core`, `src/core/hle/service/hid`, `src/input_common`, `.patch/sdl3` and `cpmfile.json` are included. Left out on purpose:
 
 - Branding, icon and dialog UI commits (the dialog source lives in [`../brontide/studio/`](../brontide/studio/) as reference code).
-- The `src/yuzu/CMakeLists.txt` block that copies `renhdrum.dll` next to the executable. Add an equivalent post-build copy step yourself, and make sure the build can find `include/renhdrum.h` and `renhdrum.dll.lib` (`RENHDRUM_DIR` in `input_common/CMakeLists.txt`).
+- The `src/yuzu/CMakeLists.txt` block that copies `renhdrum.dll` next to the executable. Add an equivalent post-build copy step yourself (using a prebuilt release from [GitHub Releases](https://github.com/trzz1214/RenHDrum/releases) or `cargo build --release`), and make sure the build can find `include/renhdrum.h` and `renhdrum.dll.lib` (`RENHDRUM_DIR` in `input_common/CMakeLists.txt`).
 
 ## Applying the patches
 
@@ -30,7 +30,7 @@ git checkout 216b5034c6
 git am /path/to/RenHDrum/integrations/brontide-ns2/*.patch
 ```
 
-Needs a build of `renhdrum.dll` from this repository (`cargo build --release`).
+Needs `renhdrum.dll` (Windows) or prebuilt `librenhdrum.so` / `librenhdrum.dylib` (Linux / macOS, Tier 2) from [GitHub Releases](https://github.com/trzz1214/RenHDrum/releases) (see [Linux & macOS guide](../../docs/integration/linux-macos.md)) or built from source (`cargo build --release`).
 
 ## Credits
 
