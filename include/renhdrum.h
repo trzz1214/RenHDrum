@@ -619,7 +619,8 @@ int32_t renhdrum_xbox_rumble_push_half_sample(
 int32_t renhdrum_xbox_rumble_tick(RenHdcXboxRumble *rumble, int64_t now_us, uint16_t *out_motors4);
 int32_t renhdrum_xbox_rumble_resend(RenHdcXboxRumble *rumble);
 
-/* Experimental: Switch 2 Pro Controller (USB only, 057E:2069) HD Rumble 2 report 0x02 builder.
+/* Experimental: Switch 2 Pro Controller (057E:2069) HD Rumble 2 report 0x02 builder. The core builds the 64-byte
+   report; the host sends it (SDL raw effect over USB, or its own Bluetooth link).
    build_report returns 1 when out_report64 must be sent, 0 when nothing to send, < 0 on error. */
 typedef struct RenHdcPro2 RenHdcPro2;
 #define RENHDRUM_PRO2_REPORT_SIZE 64

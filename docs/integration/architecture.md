@@ -64,6 +64,18 @@ graph TD
 | `src/ipc.rs` | 4096-byte memory-mapped shared memory structures (`RenHDrumSharedMemory`). |
 | `src/nx2.rs` | Switch 2 Mode 2 translation: DualSense noise floor (`<= 0.001 -> 0`, fixed L1 law in `dualsense::haptics`), Pro 1 `PRO_DEFAULT` (`T = 0.004`) with low-frequency boost, Xbox following `PRO_DEFAULT`, mode state. |
 | `src/test_pattern.rs` | Diagnostic test patterns and hearing test sequences. |
+| `src/options.rs` | Settings table and value store (`renhdrum_options`, `RenHdcStore`, `renhdrum_store_to_config`) that hosts draw their settings page from. |
+| `src/device.rs` | Controller identification table (VID/PID) and claim-status texts shared by all hosts. |
+| `src/demo.rs` | Stateless "Test" button vibration script. |
+| `src/test_meter.rs` | Thread-safe send-rate meter for controller checkup tests. |
+| `src/trace.rs` | Optional CSV trace of what the core sends (`hdrumble_trace.txt` flag file). |
+| `src/audio/bars.rs` | Nintendo BARS / AMTA / BWAV sound-name lookup and rule-based sound classes. |
+| `src/dualsense/bt_haptics.rs` | DualSense voice-coil haptics over Bluetooth (HID output report `0x32`). |
+| `src/dualsense/game_audio.rs`, `speaker.rs`, `opus_codec.rs` | Controller speaker game-audio mixer, speaker synthesis, and the embedded Opus encoder for Bluetooth speaker packets. |
+| `src/dualsense/motor.rs`, `tri_trigger.rs`, `trigger_preset.rs`, `trigger_director.rs` | Motor-style body shift, vibration-reactive adaptive trigger, trigger presets, and the intent-based trigger director. |
+| `src/nintendo2/pro2.rs` | Switch 2 Pro Controller HD Rumble 2 packer (experimental, USB). |
+| `src/valve/grip.rs` | Steam Controller (2026) grip haptics: HID report `0x88`, mu-law PCM (experimental). |
+| `src/xbox/` | Xbox One S mapping: band classifier, ERM rotor model, and Direct mode. |
 
 ---
 
@@ -71,7 +83,7 @@ graph TD
 
 RenHDrum enforces a comprehensive 3-tier testing regimen across all commits:
 
-1. **Unit Test Suite (235 tests)**:
+1. **Unit Test Suite (501 unit tests in `src/`, plus 15 integration tests in `tests/`)**:
    - Covers bit-level packing, frequency-to-code formulas, token-bucket timers, auto-slowdown state transitions, and edge cases (such as sub-5-bit silent floor handling).
 2. **DualSense Golden Waveform Test (`tests/golden_dualsense.rs`)**:
    - Compares the real-time synthesized 48 kHz PCM output against reference hardware recordings across varying chunk buffer sizes.

@@ -1,4 +1,4 @@
-/* renhdrum_recomp_bridge.c - Generic RenHDrum 0.6.0 bridge for static recompilations
+/* renhdrum_recomp_bridge.c - Generic RenHDrum 0.7.1 bridge for static recompilations
    Authentic HD Rumble for Nintendo Switch Pro Controller (USB & Bluetooth),
    Switch 2 Pro Controller (USB, experimental), DualSense / Edge (USB 4-ch 48 kHz +
    speaker + reactive triggers, Bluetooth 0x36 Opus + triggers / 0x32), Xbox One S

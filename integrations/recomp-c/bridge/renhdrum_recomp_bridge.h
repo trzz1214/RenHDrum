@@ -1,4 +1,4 @@
-/* renhdrum_recomp_bridge.h - Generic RenHDrum 0.6.0 bridge for static recompilations
+/* renhdrum_recomp_bridge.h - Generic RenHDrum 0.7.1 bridge for static recompilations
    Supports Pro Controller (USB & BT), Switch 2 Pro Controller (USB, experimental),
    DualSense / Edge (USB HD Haptics + BT 0x36 Opus), Xbox One S (4 motors + Direct mode),
    and Steam Controller 2026 grips (experimental).
@@ -27,7 +27,7 @@ void rh_set_switch_gen(int gen);
 const char *rh_status_line(void);
 int rh_ds_render_frames(float *out, int frames);
 
-/* Fallback trigger preset IDs when compiling against an older host/renhdrum.h (v0.5.0). */
+/* Fallback trigger preset IDs when compiling against an older host/renhdrum.h (before 0.6.0). */
 #ifndef RENHDRUM_TRIG_OFF
 #define RENHDRUM_TRIG_OFF          0  /* Forced release: smooth free trigger */
 #define RENHDRUM_TRIG_TENSION      1  /* Progressive pull: bow, slingshot, charge (caps after 10 s) */

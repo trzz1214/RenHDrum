@@ -1,9 +1,9 @@
 # Static Recompilation Games HD Rumble Integration Guide
 
-This guide explains how I integrate `renhdrum.dll` (`0.5.0`) into C and C++ static recompilation runtimes using SDL3 (or SDL2) to deliver authentic HD Rumble across all four controllers supported by the core. I have shipped it this way in Longshot, totk-pc-recomp, dkb-pc-recomp and mkw-recomp. It also documents standalone hardware reliability fixes for the Nintendo Switch Pro Controller.
+This guide explains how I integrate `renhdrum.dll` (`0.7.1`) into C and C++ static recompilation runtimes on Windows using SDL3 (or SDL2) to deliver HD Rumble across the five controller families supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
 
 > [!NOTE]
-> **Supported Controllers**: `✅ Nintendo Pro Controller` · `✅ DualSense` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)`.
+> **Supported Controllers**: `✅ Nintendo Pro Controller` · `✅ DualSense` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB, experimental)`.
 
 ---
 
@@ -11,7 +11,7 @@ This guide explains how I integrate `renhdrum.dll` (`0.5.0`) into C and C++ stat
 
 Eight checks I run before shipping any recomp integration. They come from real PR review lessons (`Goldoire/fefw-recomp#95`) and hardware testing across Hookshot, Longshot, `totk-pc-recomp`, `dkb-pc-recomp`, `mkw-recomp`, and `LASRecomp`:
 
-1. **Load `renhdrum.dll` by full path beside the executable.** Never pass a bare filename that searches CWD or `PATH`. Verify `(renhdrum_version() >> 8) == (RENHDRUM_VERSION >> 8)` (`0x0005xx` for `0.5.0`), and resolve optional functions as "use if present". When the core's `major.minor` changes, copy the new `renhdrum.h` into your tree and rebuild; otherwise the bridge refuses the DLL and the game keeps its normal rumble (safe on purpose).
+1. **Load `renhdrum.dll` by full path beside the executable.** Never pass a bare filename that searches CWD or `PATH`. Check `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` and resolve optional functions as "use if present". The check requires the same major version and a DLL **not older** than the header you built with, so ship the DLL, the header and the bridge from the same release.
 2. **Apply intensity in one place only.** `volume_percent` in `renhdrum_dualsense_dsp_create` is already the final output gain; never scale samples again before pushing them. To change volume at runtime, recreate the DSP handle while keeping the audio stream open.
 3. **Respect the host's rumble and HD Rumble switches everywhere.** Turning rumble off must stop both RenHDrum haptics and plain motor rumble; turning HD Rumble off must release all claimed pads cleanly back to the host's built-in rumble.
 4. **Always route Switch Pro Bluetooth through the core's limiter, and patch `SDL3.dll` when you build it.** **Compatible** (level 4) runs on unpatched SDL3 out of the box (newest value, 32 ms minimum spacing, 40 ms resend while rumbling). When the host builds its own `SDL3.dll` (or ships a custom one), apply [`integrations/sdl3/sdl3-patches/0001-hdrumble.patch`](../../integrations/sdl3/sdl3-patches/0001-hdrumble.patch) and [`0002-hdrumble-idle-write.patch`](../../integrations/sdl3/sdl3-patches/0002-hdrumble-idle-write.patch): the `recomp-c` bridge automatically resolves `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth`, and `SDL_HDRumbleSetBluetoothAfterInput` when present, unlocking **Detailed (5 ms)** envelope framing and write-after-input over Bluetooth (eliminating half-duplex Bluetooth input lag in continuous-vibration games) and no-queue 5 ms over USB. Never push raw unthrottled HID packets over Bluetooth.
@@ -22,12 +22,12 @@ Eight checks I run before shipping any recomp integration. They come from real P
 
 ---
 
-## 1. What You Need (`renhdrum.dll` 0.5.0 and Header)
+## 1. What You Need (`renhdrum.dll` 0.7.1 and Header)
 
 To integrate RenHDrum into a C/C++ recomp runtime:
 
-- **`renhdrum.dll` (`0.5.0`)** placed directly beside the compiled game executable (Windows x64).
-- **[`include/renhdrum.h`](../../include/renhdrum.h)** (with `RENHDRUM_VERSION` in branch `0x0005xx`).
+- **`renhdrum.dll` (`0.7.1`)** placed directly beside the compiled game executable (Windows x64).
+- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000701`).
 - Optional drop-in reference implementation:
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.c)
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.h`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.h)
@@ -35,7 +35,11 @@ To integrate RenHDrum into a C/C++ recomp runtime:
 
 You do **not** need to link against `renhdrum.dll.lib` or `SDL3.lib` at compile time. The reference bridge resolves `renhdrum.dll` with `LoadLibraryExW` and resolves SDL3/SDL2 functions at runtime with `GetModuleHandleA` + `GetProcAddress`.
 
+Your host does have to provide three small functions the bridge declares and calls: `void hos_log(const char *fmt, ...)`, `int64_t hos_now_ns(void)` (monotonic nanoseconds) and `int hos_sdl_init(uint32_t subsystems)`.
+
 With the bridge, call `rh_set_switch_gen(1)` for a Switch 1 title or `rh_set_switch_gen(2)` for a Switch 2 title **before** `rh_load()` (it sets `renhdrum_set_nx2_mode` to `0` or `2`). Switch 2 guest commands use audio-range amplitudes and frequencies; Switch 1 commands do not.
+
+**Coming from 0.5 or 0.6?** Replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.7.1` header refuses an older DLL. Replace any hand-written `major.minor` check with `RENHDRUM_ABI_COMPATIBLE`, and see "Upgrading from 0.5 to 0.6" in the [C ABI Reference](c-abi-reference.md#upgrading-from-05-to-06).
 
 ---
 
@@ -57,35 +61,22 @@ HMODULE dll = LoadLibraryExW(
 );
 ```
 
-**Search order.** I recommend this order, stopping at the first file that loads:
-
-1. The path in the environment variable `RENHDRUM_LIBRARY` (for testers and side-by-side builds).
-2. The directory of the executable.
-3. The system path (only if you accept the hijack risk above; load with `LOAD_LIBRARY_SEARCH_SYSTEM32`, not a bare name).
+**What the bridge does.** It loads only the `renhdrum.dll` beside the executable.
 
 After loading:
 
-0. **ABI check at load time.** Call `renhdrum_version()` and test it with the header macro `RENHDRUM_ABI_COMPATIBLE(v)`: it is true when the DLL has the same major.minor branch as the header you built against and is not older. If it is false, unload the DLL and fall back to the host's normal rumble (the `major.minor` snippet in step 2 below is the same idea written out by hand).
-1. **Resolve required core exports** (`renhdrum_version`, `renhdrum_engine_create`, `renhdrum_engine_destroy`, `renhdrum_settings_default`, `renhdrum_engine_apply_settings`, `renhdrum_engine_push_half_sample`, `renhdrum_engine_tick`, `renhdrum_set_nx2_mode`). If any required symbol is missing, call `FreeLibrary` and disable the bridge.
-2. **Verify the `major.minor` branch**:
+1. **Resolve the required core exports** (`renhdrum_version`, `renhdrum_engine_create`, `renhdrum_engine_destroy`, `renhdrum_settings_default`, `renhdrum_engine_apply_settings`, `renhdrum_engine_push_half_sample`, `renhdrum_engine_tick`, `renhdrum_set_nx2_mode`). If any is missing, call `FreeLibrary` and disable the bridge.
+2. **Check ABI compatibility** with the header macro:
    ```c
    uint32_t ver = rh.version();
-   if ((ver >> 8) != ((uint32_t)RENHDRUM_VERSION >> 8)) {
-       hos_log("renhdrum: off (incompatible renhdrum.dll version 0x%06x, expected branch 0x%04x)",
-               (unsigned)ver, (unsigned)((uint32_t)RENHDRUM_VERSION >> 8));
-       FreeLibrary(rh.dll);
-       /* zero rh struct, mark tried = 1, fall back to host rumble */
+   if (!RENHDRUM_ABI_COMPATIBLE(ver)) {
+       /* log it, FreeLibrary(rh.dll), claim no pads, keep the host's normal rumble */
        return 0;
    }
    ```
-   A DLL from another `major.minor` branch (for example `0.3.x`, `0x0003xx`) is rejected cleanly so structural or ABI mismatches never cause crashes.
-3. **Load optional device exports as "use if present"**:
-   - DualSense DSP: `renhdrum_dualsense_dsp_create`, `renhdrum_dualsense_dsp_destroy`, `renhdrum_dualsense_dsp_set_half_target`, `renhdrum_dualsense_dsp_fill_f32`, `renhdrum_dualsense_dsp_build_bt_report`.
-   - Xbox One S 4-motor converter: `renhdrum_xbox_rumble_create`, `renhdrum_xbox_rumble_destroy`, `renhdrum_xbox_rumble_push_half_sample`, `renhdrum_xbox_rumble_tick`, `renhdrum_xbox_rumble_resend`.
-   - Steam Controller 2026 grips: `renhdrum_valve_grip_dsp_create`, `renhdrum_valve_grip_build_report`.
-   - New in `0.5.0`: `renhdrum_options` and the `renhdrum_store_*` functions (settings), DualSense HD Haptics (speaker, adaptive triggers, combined Bluetooth report `0x36`), Xbox Direct mode, Steam `renhdrum_valve_grip_mode_tick` / `renhdrum_valve_grip_mode_off`.
-   If an optional symbol is missing, only that controller type stays unclaimed and uses the host's standard rumble.
-4. **Support an environment kill switch** (e.g., `HOOKSHOT_RENHDRUM=0`) so users or testers can compare native vs. RenHDrum rumble without deleting the DLL.
+   It is true when the DLL has the same major version as your header and is not older than it.
+3. **Load everything else as "use if present"**: settings store, DualSense DSP and HD Haptics, Xbox, Steam grips, Switch 2 Pro, trigger director and game audio. A missing optional symbol only drops that feature or controller back to the normal path.
+4. **Support an environment kill switch** so users or testers can compare native and RenHDrum rumble without deleting the DLL. The bridge reads `HOS_RENHDRUM=0` (and `HOOKSHOT_RENHDRUM=0`).
 
 ---
 
@@ -116,7 +107,7 @@ if (rh_vibration(dev, v[0], v[1], v[2], v[3])) {
 rumble_map(v, amp[dev]);
 ```
 
-`rh_vibration` feeds all active RenHDrum engines (`Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` **only** when `handled && rh_all_pads_claimed()`. If an unclaimed secondary pad is also connected, `rh_vibration` returns `0` so the host still computes fallback values for that pad.
+`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` **only** when `handled && rh_all_pads_claimed()`. If an unclaimed secondary pad is also connected, `rh_vibration` returns `0` so the host still computes fallback values for that pad.
 
 Also wire:
 - `PermitVibration(bool)` → `rh_permit((int)ARG(0))` (pushes neutral `(0.0f, 160.0f, 0.0f, 320.0f)` to both sides when `0`).
@@ -136,10 +127,10 @@ if (rumble_due(lo, hi, pads[i].rumble_lo, pads[i].rumble_hi, now, pads[i].rumble
 
 ### 3.3 1 ms Worker Thread, 250 ms Silence Watchdog & Lock Discipline
 
-Games frequently stop sending vibration commands when paused or loading without sending an explicit zero packet. The worker thread tracks timestamps (`rh_at[2]`, `rh_ds_at[2]`, `rh_xb_at[2]`, `rh_sv_at[2]`) per side and injects `(0.0f, 160.0f, 0.0f, 320.0f)` after `RH_STALE_US` (`250000` µs) of silence.
+Games frequently stop sending vibration commands when paused or loading without sending an explicit zero packet. The worker thread tracks timestamps (`rh_at[2]`, the DualSense slot's `at[2]`, `rh_xb_at[2]`, `rh_sv_at[2]`) per side and injects `(0.0f, 160.0f, 0.0f, 320.0f)` after `RH_STALE_US` (`250000` µs) of silence.
 
 Follow strict lock discipline:
-- Never acquire the host mutex while holding a bridge lock (`rh_lock`, `rh_ds_lock`, `rh_xb_lock`, `rh_sv_lock`).
+- Never acquire the host mutex while holding a bridge lock (`rh_lock`, each DualSense slot's `lock` / `dsp_lock` / `tri_lock`, `rh_xb_lock`, `rh_sv_lock`).
 - Release bridge locks **before** calling `SDL_SendJoystickEffect`, `SDL_RumbleJoystick`, or `SDL_RumbleJoystickTriggers`.
 - On detach, clear the engine pointers under the lock, release the lock, then stop devices and `WaitForSingleObject(thread, 2000)` outside the lock. If a worker thread fails to stop within 2000 ms, log and skip `hid_close` / `destroy` rather than risking a use-after-free or shutdown hang.
 
@@ -152,11 +143,11 @@ Follow strict lock discipline:
 
 ---
 
-## 4. The Four Supported Controllers and How Each Is Detected
+## 4. The Supported Controllers and How Each Is Detected
 
 ### 4.1 Nintendo Switch Pro Controller (`057E:2009`)
 - **Detection**: `vid == 0x057E && pid == 0x2009`.
-- **Engine**: `renhdrum_engine_create(bt != 0, true)` with `renhdrum_settings_default(&s)`.
+- **Engine**: `renhdrum_engine_create(bt != 0, true)`; settings come from the store through `renhdrum_settings_resolve_pure` and `renhdrum_engine_apply_settings`.
 - **SDL3 transport modes (`SDL_HDRumbleSet*`)**: At runtime the bridge looks up `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth`, and `SDL_HDRumbleSetBluetoothAfterInput` in `SDL3.dll`.
   - When those exports are present (patched `SDL3.dll`): over Bluetooth it enables `SDL_HDRumbleSetNoQueueBluetooth(joy, 1, 10)` for **Detailed (5 ms)** (`bt_fast && bt_after_input`) or `SDL_HDRumbleSetBluetoothAfterInput(joy, 1)` for **Compatible** (`!bt_fast && bt_after_input`), and over USB it enables `SDL_HDRumbleSetNoQueue(joy, 1, gap_ms, usb_pause_ms)` (with SDL handling the 50 ms USB / 150 ms Bluetooth keep-alive refresh).
   - When running against an unpatched stock `SDL3.dll`: it clears `usb_no_queue = bt_after_input = bt_fast = false` so the core paces Bluetooth at Level 4 (**Compatible** — 32 ms spacing, newest value, 40 ms resend) and the worker resends active USB packets every `40 ms` (`RH_RESEND_US = 40000`).
@@ -164,9 +155,9 @@ Follow strict lock discipline:
 
 ### 4.2 Sony DualSense / DualSense Edge (`054C:0CE6` / `0x0DF2`)
 - **Detection**: `vid == 0x054C && (pid == 0x0CE6 || pid == 0x0DF2)`.
-- **Wired USB**: Create `renhdrum_dualsense_dsp_create(100, true)`. Initialize SDL audio (`hos_sdl_init(0x10)`), **call `SDL_PumpEvents()` first** (Windows recomp builds with Vulkan windows often never pump SDL events, so SDL3 audio hotplug never registers a DualSense plugged in after startup without pumping), then enumerate playback devices matching `"DualSense"` or `"Wireless Controller"` with `channels >= 4`. Open a 4-channel `48000 Hz` `SDL_AUDIO_F32` stream (`0x8120`). Retry every 2 seconds if the audio endpoint appears late, and clear SDL's HID rumble (`SDL_RumbleGamepad(pad, 0, 0, 0)`) once opened.
-- **Bluetooth**: Create `renhdrum_dualsense_dsp_create(100, false)` (`crisp_notes = false` for cleaner Bluetooth notes). Open the controller's HID path via `SDL_GetGamepadPath` / `SDL_GetJoystickPath` (falling back to `SDL_hid_enumerate(vid, pid)`), stop SDL's motor rumble, and spawn a dedicated high-resolution timer thread sending `142`-byte report `0x32` every `RENHDRUM_DS5_BT_PERIOD_NS` (`10666666` ns) via `renhdrum_dualsense_dsp_build_bt_report(dsp, RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT, report)`. Gate transmission 2 seconds after the last active vibration so the Bluetooth radio stays idle when silent.
-  With HD Haptics on (the default) the bridge sends the combined report `0x36` instead, built by `renhdrum_dualsense_dsp_build_bt36_report`: rumble, triggers and the speaker in one report (see [dualsense.md](dualsense.md), section 6).
+- **Wired USB**: Create `renhdrum_dualsense_dsp_create(volume, crisp_notes)` from the `dualsense_volume` and `dualsense_crisp_notes` settings (defaults 100, on). Initialize SDL audio (`hos_sdl_init(0x10)`), **call `SDL_PumpEvents()` first** (Windows recomp builds with Vulkan windows often never pump SDL events, so SDL3 audio hotplug never registers a DualSense plugged in after startup without pumping), then enumerate playback devices matching `"DualSense"` or `"Wireless Controller"` with `channels >= 4`. Open a 4-channel `48000 Hz` `SDL_AUDIO_F32` stream (`0x8120`). Retry if the audio endpoint appears late, and clear SDL's HID rumble (`SDL_RumbleGamepad(pad, 0, 0, 0)`) once opened.
+- **Bluetooth**: There is no audio device, so the host sends HID reports itself. Create the DSP the same way, open the controller's HID path via `SDL_GetGamepadPath` / `SDL_GetJoystickPath` (falling back to `SDL_hid_enumerate(vid, pid)`), stop SDL's motor rumble, and spawn a dedicated high-resolution timer thread that sends one report every `RENHDRUM_DS5_BT_PERIOD_NS` (`10666666` ns).
+  With HD Haptics on (the default) that is the combined report `0x36` (`renhdrum_dualsense_dsp_build_bt36_report`: rumble, triggers and speaker, `RENHDRUM_DS5_BT36_REPORT_SIZE` bytes), sent while the call returns `1` (see [dualsense.md](dualsense.md), section 6). With HD Haptics off it is the 142-byte report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`), sent until 2 seconds after the last active vibration so the radio stays idle when silent.
 
 ### 4.3 Microsoft Xbox One S / Xbox Series (`XBOXONE` or VID `0x045E`)
 - **Detection**: `SDL_GetGamepadType(pad) == 3` (`SDL_GAMEPAD_TYPE_XBOXONE` in SDL3; `2` in SDL2) **or** `vid == 0x045E` (third-party XInput pads may report another SDL type).
@@ -185,11 +176,14 @@ Follow strict lock discipline:
   4. On stop, detach, or any exit path, call `renhdrum_valve_grip_mode_off(format, mode_reports)` and write both `0x86` off reports before closing the HID handle.
 - Always label Steam Controller 2026 support as **experimental** in UI text and docs.
 
+### 4.5 Switch 2 Pro Controller (`057E:2069`, USB, Experimental)
+It needs either a patched SDL3 or a host-managed virtual joystick, and Steam has to be closed. See item 5 of "The Five Supported Controllers" in the [bridge README](../../integrations/recomp-c/README.md#5-the-five-supported-controllers).
+
 ---
 
 ## 5. Toggling HD Rumble & Locking Intensity
 
-This section describes the first integration, Hookshot. A host with a settings page of its own should also read section 11, lesson 6.
+This section describes the first integration, Hookshot, which is no longer supported (use Longshot for Ocarina of Time); the pattern still applies. A host with a settings page of its own should also read section 11, lesson 6.
 
 In the reference Hookshot integration (`gpu/vk/vk_menu.cpp`, `gpu/vk/vk_replay.cpp`):
 
@@ -240,7 +234,7 @@ When building from source:
    dumpbin /dependents target\release\renhdrum.dll
    ```
    Confirm only OS DLLs (`KERNEL32.dll`, `ntdll.dll`, `api-ms-win-core-synch-*`, etc.) appear and `VCRUNTIME140.dll` is **not** listed.
-3. **Package `renhdrum.dll`** next to the compiled executable (`BESIDE` in `nx2/make_game.py` and `nx2/build.py`) and compare its SHA-256 against `SHA256SUMS.txt`.
+3. **Package `renhdrum.dll`** next to the compiled executable (`BESIDE` in `nx2/make_game.py` and `nx2/build.py`). If you use a release download instead of your own build, compare its SHA-256 against the release's `SHA256SUMS`.
 
 ---
 
@@ -249,15 +243,16 @@ When building from source:
 Before considering an integration complete, verify every case below (using mock DLL tests for automated CI plus hardware checks where available):
 
 - [ ] **Missing DLL**: Removing `renhdrum.dll` falls back to host rumble with zero crashes.
-- [ ] **Incompatible DLL version**: A DLL from another branch (for example `0.3.x`, `0x000302`) or a DLL missing `renhdrum_version` is rejected and unloaded (`FreeLibrary`).
-- [ ] **Missing optional exports**: A `0.5.0` DLL lacking `renhdrum_valve_grip_*` or `renhdrum_xbox_rumble_*` leaves only that controller unclaimed while Pro/DualSense still work.
+- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.6.1` under a `0.7.1` header) or one missing `renhdrum_version` is rejected and unloaded (`FreeLibrary`).
+- [ ] **Missing optional exports**: A mock DLL lacking `renhdrum_valve_grip_*` or `renhdrum_xbox_rumble_*` leaves only that controller unclaimed while Pro/DualSense still work.
 - [ ] **Controls menu & INI**: `"HD Rumble"` appears directly above `"Rumble strength"`, defaults to on, locks `"Rumble strength"` to `"-"`, preserves saved `rumble_strength` in INI, and updates `rh_status_line()`.
 - [ ] **Runtime toggle**: Turning HD Rumble off mid-session detaches engines and restores host rumble; turning it back on re-attaches connected pads.
 - [ ] **Multi-pad isolation**: With one claimed pad and one unclaimed pad, `rh_vibration` returns `0` and `rh_pad_claimed` skips only the claimed slot.
 - [ ] **Switch Pro Controller (USB & BT)**: Verified `0x10` packets, 40 ms wired resend on sustained rumble, Bluetooth Level 4 pacing, and clean `SDL_CloseGamepad` on exit so wired Pro leaves `0x30` mode.
-- [ ] **DualSense (USB & BT)**: Verified 4-ch 48 kHz audio stream opens even when plugged in after launch (`SDL_PumpEvents`), hotplug unplug/replug does not crash, and Bluetooth report `0x32` sends cleanly.
+- [ ] **DualSense (USB & BT)**: Verified 4-ch 48 kHz audio stream opens even when plugged in after launch (`SDL_PumpEvents`), hotplug unplug/replug does not crash, and Bluetooth sends report `0x36` (HD Haptics on) and `0x32` (off) cleanly.
 - [ ] **Xbox One S**: Verified 4-motor tick (`grips` + `triggers`), `xb_resend` retry on failure, and all 4 motors zeroed on detach.
 - [ ] **Steam Controller 2026 (experimental)**: Verified `0x86` mode on/off + 64-byte `0x88` reports, and verified Steam Input stand-in pad prevents double rumble in both attach orders.
+- [ ] **Switch 2 Pro (experimental, USB)**: Verified rumble starts and stops, and the pad falls back to normal rumble when it cannot be written.
 - [ ] **250 ms silence watchdog**: Pausing or entering a static menu stops rumble cleanly within ~250 ms.
 - [ ] **Exit**: Closing the game by every route (window close, in-game quit, guest exit) leaves no stuck button, no stuck rumble, no DualSense speaker or trigger left on, and a wired Pro back in its normal mode.
 - [ ] **Virtual pads**: With Steam Input on, the rumble does not double up.
@@ -308,7 +303,7 @@ I ported the `0.5.0` bridge to Longshot, to totk-pc-recomp (a Switch 1 game), to
 1. **Exit.** `ExitProcess` and `TerminateProcess` skip `atexit`, so call `rh_shutdown()` on every exit path while the game is playing. Without it a wired Pro Controller is left in its special mode and the player sees stuck buttons after quitting (the "stuck key after exit" bug). `rh_shutdown()` releases the DualSense speaker and triggers, sends the Steam grip "off" report and closes the HID handles; it is safe to call more than once. Do not call it from a crash handler (it can wait on a lock the crashed thread holds).
    - Closing the pads as well is only safe on the thread that owns them. In totk, dkb and mkw-recomp, `input_shutdown()` calls `rh_shutdown()` and then closes the gamepads ahead of every `plat_exit(0)` call (five in totk, six in mkw-recomp).
    - In Longshot the pad poll loop runs on another thread, so closing pads from the exit path would race with it. In `hos_close_finish()` (`host/hos_relaunch.c`) I first stop that thread (waiting at most 250 ms), then call `rh_shutdown()`, and close the pads only if the thread has really stopped.
-2. **The header travels with the DLL.** The bridge compares `RENHDRUM_VERSION >> 8` of the header you copied with the DLL's `renhdrum_version() >> 8`. When the DLL's `major.minor` moves, copy the new `renhdrum.h` and rebuild, or the bridge refuses the DLL and the player gets normal rumble. That is deliberate and safe. The `0.5.0` functions are loaded as "use if present": if one is missing, only that feature drops back to the normal path.
+2. **The header travels with the DLL.** The bridge checks the DLL with `RENHDRUM_ABI_COMPATIBLE`: a DLL older than the header it was built with is refused and the player gets normal rumble. That is deliberate and safe. A newer DLL with the same major version is accepted. Optional functions are loaded as "use if present": if one is missing, only that feature drops back to the normal path. (The ports below were made with `0.5.0`, whose bridge compared `major.minor` instead.)
 3. **When upstream has already added RenHDrum.** Longshot vendored RenHDrum on its own in `third_party/renhdrum/` (pinned tag plus a `tree-sha256`). I replaced its private RenHDrum path with the shared bridge and kept its own Motors and HD Rumble paths for pads RenHDrum does not claim. Bump `third_party/` only the way the project's `PROVENANCE.md` says, and put the new DLL beside the game without breaking the integrity check.
 4. **Virtual pads.** Do not claim a Steam Input stand-in (`SDL_GetGamepadSteamHandle(pad) != 0`, or `0x28DE:0x11FF`), nor a pad the host creates itself (Longshot's `pad_switch2.c`). Claiming both the real and the virtual pad rumbles twice.
 5. **Switch generation.** Call `rh_set_switch_gen(1)` for a Switch 1 game (totk) and `rh_set_switch_gen(2)` for a Switch 2 game, before `rh_load()`.
@@ -343,6 +338,8 @@ I ported the `0.5.0` bridge to Longshot, to totk-pc-recomp (a Switch 1 game), to
 
 ### Which controller is wired in where
 
+This table is about my own builds. The upstream dkb-pc-recomp and mkw-recomp ship their own integration on the older 0.5 bridge.
+
 | Controller | Brontide-NS2 / oot / Brontide | Longshot | totk-pc-recomp | dkb-pc-recomp | mkw-recomp |
 |---|:---:|:---:|:---:|:---:|:---:|
 | Switch Pro Controller | yes | yes | yes | yes | yes |
@@ -351,25 +348,13 @@ I ported the `0.5.0` bridge to Longshot, to totk-pc-recomp (a Switch 1 game), to
 | Xbox One S / Series | yes | yes | yes | yes | yes |
 | Steam Controller (2026) | yes | yes | yes | yes | yes |
 
-Every host here calls the same core functions, so a new core release reaches all of them by replacing `renhdrum.dll` (and the header for the recomp bridge).
+Every host here calls the same core functions. A newer `renhdrum.dll` with the same major version drops in for fixes; new features need the matching header and bridge.
 
 ---
 
 ## Appendix: Linux udev Rules (Community Example, Not Official)
 
-> [!NOTE]
-> This is an example I wrote myself, not an official or tested RenHDrum feature, and I do not ship it. It is a starting point for people who run a host on Linux and cannot open `hidraw` nodes as a normal user. Adjust it to your distribution and check it yourself.
-
-Save as `/etc/udev/rules.d/70-renhdrum-hidraw.rules`, then run `sudo udevadm control --reload-rules && sudo udevadm trigger`:
-
-```
-# Nintendo (057E), Sony (054C), Valve (28DE): let the logged-in user open hidraw
-KERNEL=="hidraw*", ATTRS{idVendor}=="057e", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="054c", TAG+="uaccess"
-KERNEL=="hidraw*", ATTRS{idVendor}=="28de", TAG+="uaccess"
-```
-
-These rules match USB-attached pads only; Bluetooth pads need their own rule on some systems, which I have not tried. The rules also cover `057E:2073`, so the host must still call `renhdrum_device_classify` and never write HD Rumble to that pad (see section 3.4).
+The recomp-c bridge on this page is Windows-only. The core itself is also released for Linux; see the [Linux & macOS guide](linux-macos.md) for the library and the `udev` rules. The `057E:2073` pad is not in those rules, but a host must still call `renhdrum_device_classify` and never write HD Rumble to that pad (see section 3.4).
 
 ---
 

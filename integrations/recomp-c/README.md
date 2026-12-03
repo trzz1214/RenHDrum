@@ -14,7 +14,7 @@ For deeper architecture notes, lock-ordering rules, standalone Pro Controller fi
 ```text
 integrations/recomp-c/
 ├── bridge/
-│   ├── renhdrum_recomp_bridge.c   # Worker threads, dynamic DLL/SDL loader, 4-controller bridge, INI store
+│   ├── renhdrum_recomp_bridge.c   # Worker threads, dynamic DLL/SDL loader, 5-controller bridge, INI store
 │   └── renhdrum_recomp_bridge.h   # Public C/C++ interface
 ├── reference/
 │   ├── recomp-c-reference.patch   # Legacy reference patch against Hookshot v2.2.0-rc.2 (GPL-3.0; Hookshot is no longer supported, use longshot-reference.patch for Ocarina of Time)
@@ -72,7 +72,7 @@ Never load `"renhdrum.dll"` by bare filename (Windows searches CWD and `PATH` fi
 ## 3. Public C Interface & Safe Exit (`rh_shutdown`)
 
 ### Legacy Lifecycle & Vibration Functions (Unchanged Signatures)
-- `int rh_load(void)` — Loads `renhdrum.dll`, checks version branch, initializes `RenHdcStore` and `renhdrum.ini`.
+- `int rh_load(void)` — Loads `renhdrum.dll`, checks ABI compatibility, initializes `RenHdcStore` and `renhdrum.ini`.
 - `void rh_attach(void *pad)` / `int rh_detach(void *pad)` — Hotplug hooks on controller open/close.
 - `int rh_vibration(int side, float al, float fl, float ah, float fh)` — Feeds raw unscaled guest amplitudes and frequencies.
 - `void rh_permit(int on)` — Pushes neutral `(0, 160, 0, 320)` to both sides when `on == 0`.
