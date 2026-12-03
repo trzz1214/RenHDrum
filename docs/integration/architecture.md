@@ -83,5 +83,5 @@ RenHDrum enforces a comprehensive 3-tier testing regimen across all commits:
 
 ## 4. Known Technical Limitations
 
-- **DualSense Wireless Limitation**: Windows and macOS generic Bluetooth stacks do not expose the 4-channel USB Audio Class endpoint for DualSense controllers; audio haptics are strictly supported over wired USB.
+- **DualSense over Bluetooth**: there is no 4-channel USB Audio Class endpoint over Bluetooth, so an audio stream only works over wired USB. Over Bluetooth the host builds HID reports with `renhdrum_dualsense_dsp_build_bt36_report` or `renhdrum_dualsense_dsp_build_bt_report` and sends them itself (see [recomp-games.md](recomp-games.md), section 4.2). This path has been tested on Windows only.
 - **Settings resolution**: `renhdrum_settings_resolve` queries local override files and shared memory (Brontide only); other hosts use `renhdrum_settings_resolve_pure`, which uses only the config passed in.
