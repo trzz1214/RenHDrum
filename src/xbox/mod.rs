@@ -4,6 +4,7 @@
 
 pub mod classify;
 pub mod direct;
+pub mod impulse;
 pub mod rotor;
 
 use std::path::Path;
@@ -20,6 +21,9 @@ const BT_INTERVAL_US: i64 = 20_000;
 /// Base kick duration at default pitch (`pitch = 0`).
 const BASE_KICK_US: f32 = 50_000.0;
 const MIN_KICK_US: i64 = 30_000;
+/// Two-motor pads (plan 190 14a): trigger level is multiplied by this and folded into the grip
+/// on the same side, held for `MIN_KICK_US`. Tune after hand test.
+const FOLD_GAIN: f32 = 3.0;
 const MAX_KICK_US: i64 = 70_000;
 /// Impact holds its peak force for 45 ms before decaying with the game signal.
 const IMPACT_HOLD_US: i64 = 45_000;
@@ -384,6 +388,9 @@ pub struct XboxRumbleMapper {
     last_eval_us: Option<i64>,
     next_send_us: i64,
     last_sent: Option<[u16; 4]>,
+    two_motor: bool,
+    fold_level: [u16; 2],
+    fold_until_us: [i64; 2],
     trace: Option<RumbleTrace>,
 }
 
@@ -422,7 +429,29 @@ impl XboxRumbleMapper {
             last_eval_us: None,
             next_send_us: 0,
             last_sent: None,
+            two_motor: false,
+            fold_level: [0; 2],
+            fold_until_us: [0; 2],
             trace: RumbleTrace::open_in("xbox", base_dir),
+        }
+    }
+
+    /// Pads without trigger motors: triggers are folded into the grips, `out[2..3]` stays 0.
+    pub fn set_two_motor(&mut self, on: bool) {
+        self.two_motor = on;
+    }
+
+    /// Trigger pulse of a side raises the grip on the same side (left = heavy, right = light).
+    fn fold_triggers(&mut self, out: &mut [u16; 4], now_us: i64) {
+        for s in 0..2 {
+            if out[2 + s] > 0 {
+                self.fold_level[s] = (out[2 + s] as f32 * FOLD_GAIN).min(u16::MAX as f32) as u16;
+                self.fold_until_us[s] = now_us + MIN_KICK_US;
+            }
+            if now_us < self.fold_until_us[s] {
+                out[s] = out[s].max(self.fold_level[s]);
+            }
+            out[2 + s] = 0;
         }
     }
 
@@ -453,9 +482,44 @@ impl XboxRumbleMapper {
         high: f32,
         high_freq: f32,
     ) {
+        self.push_inner(now_us, is_right, low, low_freq, high, high_freq, None);
+    }
+
+    /// Like `push_half_sample`, and the trace G line also gets the game amplitudes before the Xbox curve
+    /// (extra columns at the end, same as the Pro path).
+    pub fn push_half_sample_raw(
+        &mut self,
+        now_us: i64,
+        is_right: bool,
+        low: f32,
+        low_freq: f32,
+        high: f32,
+        high_freq: f32,
+        raw_low: f32,
+        raw_high: f32,
+    ) {
+        let raw = Some((raw_low, raw_high));
+        self.push_inner(now_us, is_right, low, low_freq, high, high_freq, raw);
+    }
+
+    fn push_inner(
+        &mut self,
+        now_us: i64,
+        is_right: bool,
+        low: f32,
+        low_freq: f32,
+        high: f32,
+        high_freq: f32,
+        raw: Option<(f32, f32)>,
+    ) {
         self.advance_state(now_us);
         if let Some(trace) = &mut self.trace {
-            trace.log_sample(now_us, is_right, low, low_freq, high, high_freq);
+            match raw {
+                Some((rl, rh)) => {
+                    trace.log_sample_raw(now_us, is_right, low, low_freq, high, high_freq, rl, rh)
+                }
+                None => trace.log_sample(now_us, is_right, low, low_freq, high, high_freq),
+            }
         }
         self.last_sample_us = Some(now_us);
         let i = usize::from(is_right);
@@ -652,6 +716,9 @@ impl XboxRumbleMapper {
             self.trig_gate.until_us = now_us + 1;
         }
         let mut out = self.output(now_us);
+        if self.two_motor {
+            self.fold_triggers(&mut out, now_us);
+        }
         if out != [0, 0, 0, 0] {
             self.zero_since_us = None;
             if self.flush_step > 0 {
@@ -711,6 +778,11 @@ impl XboxRumbleMapper {
                         [0, 0, 0, 0]
                     }
                 };
+                let mut flush_out = flush_out;
+                if self.two_motor {
+                    flush_out[2] = 0;
+                    flush_out[3] = 0;
+                }
                 self.last_sent = Some(flush_out);
                 self.next_send_us = now_us + self.interval_us;
                 let [kl, kh] = self.current_kind_strs(now_us);
@@ -1550,6 +1622,35 @@ mod tests {
             m.push_half_sample(at + 5_000, false, 0.0, 160.0, amp, 320.0);
             assert_eq!(m.output(at + 5_000)[2..], [0, 0]);
         }
+    }
+
+    #[test]
+    fn two_motor_never_outputs_triggers_and_folds_into_grip() {
+        let mut m = mapper();
+        m.set_two_motor(true);
+        m.push_half_sample(0, false, 0.6, 160.0, 0.0, 320.0);
+        for t in (0..200_000).step_by(10_000) {
+            if let Some(o) = m.tick(t) {
+                assert_eq!((o[2], o[3]), (0, 0));
+            }
+        }
+        // Trigger pulse alone: grip on the same side holds FOLD_GAIN x level for MIN_KICK_US.
+        let mut m = mapper();
+        m.set_two_motor(true);
+        let mut o = [0, 0, 1000, 0];
+        m.fold_triggers(&mut o, 0);
+        assert_eq!(o, [3000, 0, 0, 0]);
+        for now in [10_000, 29_999] {
+            let mut o = [0; 4];
+            m.fold_triggers(&mut o, now);
+            assert_eq!(o, [3000, 0, 0, 0]);
+        }
+        let mut o = [0; 4];
+        m.fold_triggers(&mut o, 30_000);
+        assert_eq!(o, [0; 4]);
+        let mut o = [500, 0, 0, 2000];
+        m.fold_triggers(&mut o, 100_000);
+        assert_eq!(o, [500, 6000, 0, 0]);
     }
 
     #[test]

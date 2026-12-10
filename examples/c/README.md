@@ -79,3 +79,7 @@ pro_quet_tan.exe
 ```
 
 
+
+## FX Tour (`ds_fx_tour.c`)
+
+Hand-test tool for plan 186: plays `RENHDRUM_DEMO_FX_TOUR` (all 24 synthesized effects, ~35 s, pan left / centre / right in turn) on a DualSense, printing the slot number and name as it goes. `ds_fx_tour.exe` = wired USB, `ds_fx_tour.exe bt` = Bluetooth (report 0x36). Build as for `ds_loa_thu.c` plus `/I../../include ..\..\target\release\renhdrum.dll.lib`.

@@ -295,7 +295,7 @@ mod tests {
         let mut d2 = XboxDirectState::default();
         let (m2, mask2) = d2.push(st, 0, false, 0.005, 0.005, false);
 
-        // Curve runs before gain: with gain = 50, raw 0.005 -> curve 0.0275 -> gain 0.01375 -> 901
+        // Curve runs before gain: with gain = 50, raw 0.005 -> curve 0.0322 -> gain 0.0161 -> 1054
         // (if gain ran before curve, 0.0025 <= 0.004 threshold would yield 0).
         set(s, "gain", 50);
         let mut dg = XboxDirectState::default();
@@ -310,14 +310,14 @@ mod tests {
         assert_eq!(mask0, 1);
         assert_eq!((m0[0], m0[1]), (327, 327));
         assert_eq!(mask2, 1);
-        assert_eq!((m2[0], m2[1]), (1802, 1802));
+        assert_eq!((m2[0], m2[1]), (2109, 2109));
         assert!(
             m2[0] > m0[0] * 5,
             "mode 2 ({}) >> mode 0 ({})",
             m2[0],
             m0[0]
         );
-        assert_eq!(mg[0], 901);
+        assert_eq!(mg[0], 1054);
         assert_eq!((mn, maskn), ([0; 4], 0));
     }
 

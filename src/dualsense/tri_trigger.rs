@@ -87,7 +87,7 @@ const TRI_AL_HIST_LEN: usize = 32;
 const TRI_START_ZONE: i32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PulseKind {
+pub(crate) enum PulseKind {
     Sharp,
     Heavy,
     Boom,
@@ -156,6 +156,11 @@ impl TriTrigger {
             action_start_ms: None,
             action_last_ms: None,
         }
+    }
+
+    /// Current pulse kind and the `now_ms` it started at (cleared when the trigger is released).
+    pub(crate) fn active_pulse(&self) -> Option<(PulseKind, u32)> {
+        self.active_pulse
     }
 
     #[cfg(test)]

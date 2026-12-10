@@ -23,7 +23,7 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000702; // 0.7.2
+pub const RENHDRUM_VERSION: u32 = 0x000800; // 0.8.0
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
@@ -1220,6 +1220,8 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_speaker(
 /// Vibration-reactive trigger state machine (plan 118). One handle per trigger.
 pub struct RenHdcTriTrigger {
     inner: std::sync::Mutex<crate::dualsense::TriTrigger>,
+    /// Last Xbox level returned by `renhdrum_tri_trigger_update_xbox` (same lock as `inner`).
+    xbox_last: std::sync::atomic::AtomicU16,
 }
 
 #[no_mangle]
@@ -1227,6 +1229,7 @@ pub extern "C" fn renhdrum_tri_trigger_create() -> *mut RenHdcTriTrigger {
     ffi_guard(std::ptr::null_mut(), || {
         Box::into_raw(Box::new(RenHdcTriTrigger {
             inner: std::sync::Mutex::new(crate::dualsense::TriTrigger::new()),
+            xbox_last: std::sync::atomic::AtomicU16::new(0),
         }))
     })
 }
@@ -1273,6 +1276,47 @@ pub unsafe extern "C" fn renhdrum_tri_trigger_update(
         } else {
             0
         }
+    })
+}
+
+/// Xbox trigger rumble from the same state machine: writes the level (0..65535, multiples of 655)
+/// to `out_level` every call. Returns 1 when it differs from the previous call, 0 when equal, <0 on error.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_tri_trigger_update_xbox(
+    h: *mut RenHdcTriTrigger,
+    now_ms: u32,
+    depth: u8,
+    amp_low: f32,
+    freq_low: f32,
+    amp_high: f32,
+    freq_high: f32,
+    fresh: bool,
+    out_level: *mut u16,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if h.is_null() || out_level.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let mut guard = lock_recover(&(*h).inner);
+        let mut buf = [0u8; 11];
+        guard.update(
+            now_ms,
+            depth,
+            (amp_low, freq_low, amp_high, freq_high),
+            fresh,
+            &mut buf,
+        );
+        let level = match guard.active_pulse() {
+            Some((kind, start)) => {
+                crate::xbox::impulse::xbox_impulse_level(Some(kind), now_ms.wrapping_sub(start))
+            }
+            None => 0,
+        };
+        *out_level = level;
+        let prev = (*h)
+            .xbox_last
+            .swap(level, std::sync::atomic::Ordering::Relaxed);
+        (prev != level) as i32
     })
 }
 
@@ -1603,6 +1647,21 @@ pub extern "C" fn renhdrum_xbox_rumble_create(is_bluetooth: bool) -> *mut RenHdc
     })
 }
 
+/// `motors` 2 = pad without trigger motors (triggers folded into grips), anything else = 4.
+#[no_mangle]
+pub extern "C" fn renhdrum_xbox_rumble_create_motors(
+    is_bluetooth: bool,
+    motors: i32,
+) -> *mut RenHdcXboxRumble {
+    ffi_guard(std::ptr::null_mut(), || {
+        let mut mapper = XboxRumbleMapper::new(is_bluetooth, XboxRumbleTuning::load_in(None));
+        mapper.set_two_motor(motors == 2);
+        Box::into_raw(Box::new(RenHdcXboxRumble {
+            inner: std::sync::Mutex::new(mapper),
+        }))
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_xbox_rumble_destroy(rumble: *mut RenHdcXboxRumble) {
     ffi_guard((), || {
@@ -1638,10 +1697,13 @@ pub unsafe extern "C" fn renhdrum_xbox_rumble_push_half_sample(
         } else {
             320.0
         };
+        let (raw_low, raw_high) = (low_amp, high_amp);
         let (low_amp, high_amp) = crate::nx2::apply_xbox_nx2(low_amp, high_amp);
         {
             let mut guard = lock_recover(&(*rumble).inner);
-            guard.push_half_sample(now_us, is_right, low_amp, low_freq, high_amp, high_freq);
+            guard.push_half_sample_raw(
+                now_us, is_right, low_amp, low_freq, high_amp, high_freq, raw_low, raw_high,
+            );
             RENHDRUM_OK
         }
     })
@@ -2259,13 +2321,321 @@ pub unsafe extern "C" fn renhdrum_dualsense_evaluate_triggers(
     })
 }
 
+/// Synthesized effects (Plan 186). Wraps `crate::fx::Fx` behind a mutex like the other handles.
+pub struct RenHdcFx {
+    inner: std::sync::Mutex<crate::fx::Fx>,
+    trace: Option<std::sync::Mutex<crate::trace::RumbleTrace>>,
+}
+
+impl RenHdcFx {
+    fn new_in(family: i32, base_dir: Option<&std::path::Path>) -> Self {
+        Self {
+            inner: std::sync::Mutex::new(crate::fx::Fx::new(family)),
+            trace: crate::trace::RumbleTrace::open_in("fx", base_dir).map(std::sync::Mutex::new),
+        }
+    }
+
+    /// One `FX,` line when the trace flag is on; t_us is the host's now_ms in microseconds.
+    fn log(&self, now_ms: u32, ev: std::fmt::Arguments) {
+        if let Some(t) = &self.trace {
+            lock_recover(t).log_fx(i64::from(now_ms) * 1000, ev);
+        }
+    }
+
+    /// Broken `renhdrum_fx_tuning.json`: one trace line, the old values stay.
+    fn log_tuning_error(&self, now_ms: u32) {
+        if self.trace.is_some() && lock_recover(&self.inner).take_tuning_error() {
+            self.log(now_ms, format_args!("tuning_error"));
+        }
+    }
+}
+
+pub const RENHDRUM_FX_DROPPED: i32 = 0x7FFF_0000;
+
+fn fx_err(e: crate::fx::FxErr) -> i32 {
+    match e {
+        crate::fx::FxErr::Dropped => RENHDRUM_FX_DROPPED,
+        crate::fx::FxErr::Invalid => RENHDRUM_ERR_INVALID_ARG,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn renhdrum_fx_create(family: i32) -> *mut RenHdcFx {
+    ffi_guard(std::ptr::null_mut(), || {
+        Box::into_raw(Box::new(RenHdcFx::new_in(family, None)))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_destroy(fx: *mut RenHdcFx) {
+    ffi_guard((), || {
+        if !fx.is_null() {
+            drop(Box::from_raw(fx));
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_play(
+    fx: *mut RenHdcFx,
+    kind: u32,
+    strength: f32,
+    pan: f32,
+    front: f32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*fx).log(now_ms, format_args!("play,{kind},{strength},{pan},{front}"));
+        let r = lock_recover(&(*fx).inner).play(kind, strength, pan, front, now_ms);
+        (*fx).log_tuning_error(now_ms);
+        match r {
+            Ok(id) => id.min(i32::MAX as u32 - 1) as i32,
+            Err(e) => fx_err(e),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_loop(
+    fx: *mut RenHdcFx,
+    loop_kind: u32,
+    level: f32,
+    pan: f32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*fx).log(now_ms, format_args!("loop,{loop_kind},{level},{pan}"));
+        let r = lock_recover(&(*fx).inner).loop_set(loop_kind, level, pan, now_ms);
+        (*fx).log_tuning_error(now_ms);
+        match r {
+            Ok(()) => RENHDRUM_OK,
+            Err(e) => fx_err(e),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_state(fx: *mut RenHdcFx, flags: u32, now_ms: u32) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*fx).log(now_ms, format_args!("state,{flags}"));
+        lock_recover(&(*fx).inner).state(flags, now_ms);
+        (*fx).log_tuning_error(now_ms);
+        RENHDRUM_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_mix(
+    fx: *mut RenHdcFx,
+    now_ms: u32,
+    game_l: *const RenHdSideSample,
+    game_r: *const RenHdSideSample,
+    out_l: *mut RenHdSideSample,
+    out_r: *mut RenHdSideSample,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() || out_l.is_null() || out_r.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let gl = if game_l.is_null() {
+            None
+        } else {
+            Some(*game_l)
+        };
+        let gr = if game_r.is_null() {
+            None
+        } else {
+            Some(*game_r)
+        };
+        let (l, r) = lock_recover(&(*fx).inner).mix(now_ms, gl, gr);
+        *out_l = l;
+        *out_r = r;
+        RENHDRUM_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_take_trigger_pulse(
+    fx: *mut RenHdcFx,
+    side: u8,
+    now_ms: u32,
+    out_level: *mut f32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() || out_level.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if side > 1 {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        match lock_recover(&(*fx).inner).take_trigger_pulse(side as usize, now_ms) {
+            Some(l) => {
+                (*fx).log(now_ms, format_args!("pulse,{side},{l}"));
+                *out_level = l;
+                1
+            }
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_grab(
+    fx: *mut RenHdcFx,
+    on: i32,
+    level: f32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*fx).log(now_ms, format_args!("grab,{},{level}", i32::from(on != 0)));
+        lock_recover(&(*fx).inner).grab(on != 0, level, now_ms) as i32
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_take_trigger_hold(
+    fx: *mut RenHdcFx,
+    side: u8,
+    now_ms: u32,
+    out_level: *mut f32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() || out_level.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if side > 1 {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        match lock_recover(&(*fx).inner).take_trigger_hold(now_ms) {
+            Some(l) => {
+                *out_level = l;
+                1
+            }
+            None => 0,
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_gate(
+    fx: *mut RenHdcFx,
+    key: u32,
+    cooldown_ms: u32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*fx).inner).gate(key, cooldown_ms, now_ms) as i32
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_settle(
+    fx: *mut RenHdcFx,
+    key: u32,
+    value: i32,
+    hold_ms: u32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*fx).inner).settle(key, value, hold_ms, now_ms)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_tone(
+    fx: *mut RenHdcFx,
+    lo_amp: f32,
+    lo_hz: f32,
+    hi_amp: f32,
+    hi_hz: f32,
+    pan: f32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*fx).inner).tone(lo_amp, lo_hz, hi_amp, hi_hz, pan, now_ms);
+        RENHDRUM_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_play_curated(
+    fx: *mut RenHdcFx,
+    kind: u32,
+    strength: f32,
+    pan: f32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*fx).log(now_ms, format_args!("play_curated,{kind},{strength},{pan}"));
+        let r = lock_recover(&(*fx).inner).play_curated(kind, strength, pan, now_ms);
+        (*fx).log_tuning_error(now_ms);
+        match r {
+            Ok(id) => id.min(i32::MAX as u32 - 1) as i32,
+            Err(e) => fx_err(e),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_fx_loop_curated(
+    fx: *mut RenHdcFx,
+    loop_kind: u32,
+    level: f32,
+    pan: f32,
+    now_ms: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+        if fx.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*fx).log(
+            now_ms,
+            format_args!("loop_curated,{loop_kind},{level},{pan}"),
+        );
+        let r = lock_recover(&(*fx).inner).loop_set_curated(loop_kind, level, pan, now_ms);
+        (*fx).log_tuning_error(now_ms);
+        match r {
+            Ok(()) => RENHDRUM_OK,
+            Err(e) => fx_err(e),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn ffi_version() {
-        assert_eq!(renhdrum_version(), 0x000702);
+        let p: Vec<u32> = env!("CARGO_PKG_VERSION")
+            .split('.')
+            .map(|s| s.parse().unwrap())
+            .collect();
+        assert_eq!(renhdrum_version(), (p[0] << 16) | (p[1] << 8) | p[2]);
     }
 
     #[test]
@@ -2836,6 +3206,65 @@ mod tests {
     }
 
     #[test]
+    fn fx_trace_roundtrip_replays_same_samples() {
+        use crate::fx::replay;
+        let dir = std::env::temp_dir().join(format!("fx-trace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::trace::TRACE_FLAG_FILE), "1").unwrap();
+        let wrapped = RenHdcFx::new_in(0, Some(&dir));
+        let mut want = Vec::new();
+        unsafe {
+            let p = &wrapped as *const RenHdcFx as *mut RenHdcFx;
+            for t in (0..=600u32).step_by(5) {
+                match t {
+                    0 => {
+                        renhdrum_fx_play(p, 0, 0.8, -0.5, 0.6, t);
+                        renhdrum_fx_loop(p, 0, 0.5, 0.0, t);
+                    }
+                    100 => {
+                        renhdrum_fx_play(p, 4, 1.0, 0.7, -1.0, t);
+                    }
+                    300 => {
+                        renhdrum_fx_state(p, 4, t);
+                    }
+                    _ => {}
+                }
+                let z = RenHdSideSample {
+                    amp_low: 0.0,
+                    freq_low: 0.0,
+                    amp_high: 0.0,
+                    freq_high: 0.0,
+                };
+                let (mut l, mut r) = (z, z);
+                renhdrum_fx_mix(p, t, std::ptr::null(), std::ptr::null(), &mut l, &mut r);
+                want.push((t, l, r));
+            }
+        }
+        drop(wrapped);
+        let csvs = trace_csvs(&dir);
+        assert_eq!(csvs.len(), 1);
+        let csv = std::fs::read_to_string(&csvs[0]).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            csv.starts_with(
+                "K,fx
+FX,0,play,0,0.8,-0.5,0.6
+"
+            ),
+            "{csv}"
+        );
+        let events = replay::parse_fx_lines(&csv);
+        assert_eq!(events.len(), 4);
+        let got = replay::replay(0, &events, 300);
+        assert!(want.iter().any(|w| w.1.amp_low > 0.0));
+        for (t, l, r) in want {
+            let g = got.iter().find(|g| g.0 == t).unwrap();
+            assert_eq!((g.1, g.2), (l, r), "t={t}");
+        }
+    }
+
+    #[test]
     fn pro_engine_trace_writes_k_and_g_lines() {
         let _nx2_guard = crate::nx2::NX2_TEST_LOCK
             .lock()
@@ -3360,5 +3789,62 @@ mod tests {
             renhdrum_xbox_rumble_destroy(r);
         }
         crate::nx2::set_nx2_mode(0);
+    }
+
+    #[test]
+    fn fx_ffi_basic_and_errors() {
+        unsafe {
+            assert_eq!(
+                renhdrum_fx_play(std::ptr::null_mut(), 0, 1.0, 0.0, 0.0, 0),
+                RENHDRUM_ERR_NULL_PTR
+            );
+            let fx = renhdrum_fx_create(3);
+            assert!(!fx.is_null());
+            assert_eq!(
+                renhdrum_fx_play(fx, 99, 1.0, 0.0, 0.0, 0),
+                RENHDRUM_ERR_INVALID_ARG
+            );
+            assert!(renhdrum_fx_play(fx, 0, 1.0, 0.5, 0.8, 0) >= 0);
+            let z = RenHdSideSample {
+                amp_low: 0.0,
+                freq_low: 0.0,
+                amp_high: 0.0,
+                freq_high: 0.0,
+            };
+            let (mut l, mut r) = (z, z);
+            assert_eq!(
+                renhdrum_fx_mix(fx, 5, std::ptr::null(), std::ptr::null(), &mut l, &mut r),
+                RENHDRUM_OK
+            );
+            assert!(l.amp_low > 0.0);
+            assert_eq!(
+                renhdrum_fx_mix(
+                    fx,
+                    10,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    &mut r
+                ),
+                RENHDRUM_ERR_NULL_PTR
+            );
+            assert_eq!(renhdrum_fx_state(fx, 1, 10), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_fx_play(fx, 0, 1.0, 0.0, 0.0, 11),
+                RENHDRUM_FX_DROPPED
+            );
+            let mut lv = 0.0f32;
+            assert_eq!(
+                renhdrum_fx_take_trigger_pulse(fx, 2, 11, &mut lv),
+                RENHDRUM_ERR_INVALID_ARG
+            );
+            assert!(renhdrum_fx_play_curated(fx, 20, 0.3, 0.0, 12) >= 0);
+            assert_eq!(renhdrum_fx_loop_curated(fx, 1, 0.5, 0.0, 12), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_fx_tone(fx, 0.1, 220.0, 0.2, 440.0, 0.0, 12),
+                RENHDRUM_OK
+            );
+            renhdrum_fx_destroy(fx);
+        }
     }
 }

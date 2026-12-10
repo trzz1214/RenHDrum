@@ -78,6 +78,7 @@ const CHOICE: i32 = 2;
 const SW: u32 = 1;
 const DS: u32 = 2;
 const XB: u32 = 4;
+const DS4: u32 = 16;
 const ALL: u32 = 15;
 
 /// `usb_interval_ms` is a CHOICE: value = index into this list.
@@ -115,12 +116,15 @@ const I_DS_SND_DRIFT: usize = 36;
 /// Appended last so older row indexes stay put. CHOICE 0..=3 = 25 / 50 / 75 / 100 %.
 #[cfg(test)]
 const I_DS_TRIGGER_STRENGTH: usize = 37;
+/// DualShock 4 rows, appended after the trigger strength (plan 190).
+#[cfg(test)]
+const I_DS4_ENABLED: usize = 38;
 
 const GAME_SOUND_PRESET_MINIMAL: [i32; 10] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const GAME_SOUND_PRESET_STANDARD: [i32; 10] = [1, 2, 2, 2, 2, 1, 0, 2, 2, 2];
 const GAME_SOUND_PRESET_EXTENDED: [i32; 10] = [1, 2, 2, 2, 2, 1, 2, 2, 2, 2];
 
-static OPTIONS: [RenHdcOption; 38] = [
+static OPTIONS: [RenHdcOption; 40] = [
     opt!("enable_hd_rumble", "HD Rumble", "Plays the game's HD Rumble in full detail. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, ALL, 0, 0, -1, 0),
     opt!("switch_bt_mode", "Bluetooth mode", "Detailed (5 ms): every detail, like wired. Compatible: works on every Bluetooth adapter; used automatically when Detailed cannot run.", "Detailed (5 ms)|Compatible", CHOICE, 0, 1, 1, 0, SW, 0, 2, -1, 0),
     opt!("dualsense_haptics", "Haptics", "Rumble through the two haptic voice coils. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, -1, 0),
@@ -159,6 +163,8 @@ static OPTIONS: [RenHdcOption; 38] = [
     opt!("dualsense_snd_race", "Speaker: race countdown / lap", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_drift", "Speaker: drift / rail / wall", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_trigger_strength", "Trigger strength", "How hard the L2/R2 trigger effects push back. Lower it if they feel too stiff. Timing and positions do not change.", "25%|50%|75%|100%", CHOICE, 0, 3, 1, 3, DS, 0, 0, 4, RENHDRUM_OPT_NEEDS_GAME_LAYER),
+    opt!("ds4_enabled", "HD Rumble on DualShock 4", "The game's HD Rumble translated for the two DualShock 4 motors. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, DS4, 0, 0, -1, 0),
+    opt!("ds4_strength", "Motor strength", "100% = as the game sends it. Raise it if the rumble feels weak.", "", INT, 0, 200, 10, 100, DS4, 1, 0, 38, 0),
 ];
 
 pub struct RenHdcStore {
@@ -454,6 +460,8 @@ mod tests {
         let opt_key = |i: usize| unsafe { CStr::from_ptr(OPTIONS[i].key) }.to_str().unwrap();
         assert_eq!(opt_key(19), "xbox_mode");
         assert_eq!(OPTIONS[19].max, 1);
+        assert_eq!(opt_key(I_DS4_ENABLED), "ds4_enabled");
+        assert_eq!(opt_key(I_DS4_ENABLED + 1), "ds4_strength");
         assert_eq!(opt_key(I_GAIN), "gain");
         assert_eq!(opt_key(I_LOW_BOOST), "low_boost");
         assert_eq!(opt_key(I_XBOX_STRENGTH), "xbox_strength");
@@ -481,6 +489,8 @@ mod tests {
         for (i, o) in OPTIONS.iter().enumerate() {
             if i == I_DS_TRIGGERS || i == I_DS_TRIGGER_STRENGTH {
                 assert_ne!(o.flags & RENHDRUM_OPT_NEEDS_GAME_LAYER, 0);
+            } else if i >= I_DS4_ENABLED {
+                assert_eq!(o.flags, 0);
             } else if i >= I_DS_GAME_SOUNDS {
                 assert_ne!(o.flags & RENHDRUM_OPT_NEEDS_GAME_AUDIO, 0);
             } else {
@@ -509,6 +519,7 @@ mod tests {
             ("dualsense_snd_race", "dualsense_game_sounds"),
             ("dualsense_snd_drift", "dualsense_game_sounds"),
             ("dualsense_trigger_strength", "dualsense_hd_triggers"),
+            ("ds4_strength", "ds4_enabled"),
         ];
         let mut actual_requires = Vec::new();
         for (i, o) in OPTIONS.iter().enumerate() {
@@ -718,6 +729,19 @@ mod tests {
         let s = renhdrum_store_create();
         assert_eq!(unsafe { renhdrum_store_shape_amplitude(s, 0.37) }, 0.37);
         unsafe { renhdrum_store_destroy(s) };
+    }
+
+    #[test]
+    fn old_erm_xbox_mode_value_clamps_to_direct() {
+        let s = renhdrum_store_create();
+        let key = std::ffi::CString::new("xbox_mode").unwrap();
+        let mut out = -1;
+        unsafe {
+            assert_eq!(renhdrum_store_set(s, key.as_ptr(), 2), RENHDRUM_OK);
+            assert_eq!(renhdrum_store_get(s, key.as_ptr(), &mut out), RENHDRUM_OK);
+            assert!(out <= 1);
+            renhdrum_store_destroy(s);
+        }
     }
 
     #[test]

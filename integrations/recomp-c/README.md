@@ -1,6 +1,6 @@
 # Generic Recomp C Bridge for RenHDrum
 
-A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.7.x`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across all five supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
+A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.8.x`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across all five supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
 
 For deeper architecture notes, lock-ordering rules, standalone Pro Controller fixes, and [real-world lessons from the Longshot, totk-pc-recomp, dkb-pc-recomp and mkw-recomp ports](../../docs/integration/recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports), see [`docs/integration/recomp-games.md`](../../docs/integration/recomp-games.md).
 
@@ -20,6 +20,7 @@ integrations/recomp-c/
 │   ├── recomp-c-reference.patch   # Legacy reference patch against Hookshot v2.2.0-rc.2 (GPL-3.0; Hookshot is no longer supported, use longshot-reference.patch for Ocarina of Time)
 │   ├── longshot-reference.patch   # Reference patch against Longshot nightly-895 (22d0d200, branch renhdrum-162, GPL-3.0-or-later, RenHDrum 0.7.0)
 │   ├── totk-reference.patch       # Reference patch against totk-pc-recomp v0.5.1 (MIT, RenHDrum 0.7.0, HD Haptics+)
+│   ├── totk-0.5.2-reference.patch # Reference patch against totk-pc-recomp v0.5.2 (MIT, RenHDrum 0.8.0, effects)
 │   └── dkb-reference.patch        # Reference patch against dkb-pc-recomp v0.5.1 (GPL-3.0-or-later)
 └── README.md
 ```
@@ -28,14 +29,17 @@ Note: [mkw-recomp](https://github.com/adriadam10/mkw-recomp) (currently `v0.1.21
 
 For feature-by-feature change notes for upstream maintainers:
 - **Longshot (`rh3-on-nightly-895`, HD Haptics+):** [`docs/integration/longshot-hd-haptics-plus-changes.md`](../../docs/integration/longshot-hd-haptics-plus-changes.md) (and earlier `v3.2.0-rh2` notes: [`longshot-0.6.0-changes.md`](../../docs/integration/longshot-0.6.0-changes.md))
+- **Longshot 4.1.0 - RenHDrum 0.8.0 (HD Haptics+ effects for Ocarina of Time, Xbox trigger kicks, two-motor pads):** [`docs/integration/longshot-4.1.0-changes.md`](../../docs/integration/longshot-4.1.0-changes.md)
+- **Brontide-NS2 1.7.0 (one Rumble strength bar, Lichii rumble locked off):** [`docs/integration/brontide-ns2-1.7.0-changes.md`](../../docs/integration/brontide-ns2-1.7.0-changes.md)
+- **totk-pc-recomp (`0.5.2+renhdrum.1`, RenHDrum 0.8.0 effects):** [`docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md`](../../docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md)
 - **totk-pc-recomp (`0.5.1-rh070`, HD Haptics+):** [`docs/integration/totk-hd-haptics-plus-changes.md`](../../docs/integration/totk-hd-haptics-plus-changes.md)
 
 ---
 
 ## 1. What You Need
 
-- **`renhdrum.dll` (`0.7.2`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
-- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000702` for `0.7.2`) on your compiler include path (and alongside the bridge header).
+- **`renhdrum.dll` (`0.8.0`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
+- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000800` for `0.8.0`) on your compiler include path (and alongside the bridge header).
 - **`bridge/renhdrum_recomp_bridge.c`** and **`bridge/renhdrum_recomp_bridge.h`** copied into your host runtime (e.g., `host/rh_bridge.c/.h` or `runtime/renhdrum_recomp_bridge.c/.h`).
 
 The bridge resolves both `renhdrum.dll` and SDL3/SDL2 exports dynamically (`LoadLibraryExW` + `GetModuleHandleA` + `GetProcAddress`), so no `.lib` import library is required at link time.
@@ -101,7 +105,7 @@ Never load `"renhdrum.dll"` by bare filename (Windows searches CWD and `PATH` fi
 - Reference implementation: see the **Longshot fork** (`nightly-895`, branch `renhdrum-162`: `host/renhdrum_recomp_bridge.c`, `game/oot_trigger.c`, and `gpu/vk/menu/hd_rumble.cpp`).
 
 ### HD Haptics+ (adaptive triggers + game sounds)
-When compiled against the `0.7.2` header, `rh_load()` enforces `RENHDRUM_ABI_COMPATIBLE` (same major version `v >> 16` and `DLL >= 0x000702`), so a `0.7.2` host requires `renhdrum.dll` `0.7.2` or newer. When the bridge is compiled against an older header (such as `0.6.x`), optional symbol loading lets `rh_trigger_director_ok()` return `0` and `rh_game_audio_route()` return `RENHDRUM_ROUTE_MAIN` gracefully when paired with an older DLL.
+When compiled against the `0.8.0` header, `rh_load()` enforces `RENHDRUM_ABI_COMPATIBLE` (same major version `v >> 16` and `DLL >= 0x000800`), so a `0.8.0` host requires `renhdrum.dll` `0.8.0` or newer. When the bridge is compiled against an older header (such as `0.6.x`), optional symbol loading lets `rh_trigger_director_ok()` return `0` and `rh_game_audio_route()` return `RENHDRUM_ROUTE_MAIN` gracefully when paired with an older DLL.
 
 **Adaptive Trigger Director (replaces per-game preset timers):**
 - `int rh_trigger_director_ok(void)` — Returns `1` when the loaded `renhdrum.dll` exports the trigger director, `0` otherwise.
@@ -123,6 +127,20 @@ When compiled against the `0.7.2` header, `rh_load()` enforces `RENHDRUM_ABI_COM
 - *Filtering the player's own sounds.* Names shared with NPCs are filtered by pose (bow) and by proximity (`in.volume` x the mix factor), so only Link's own sound reaches the controller speaker.
 
 For a step-by-step checklist when adding HD Haptics+ to a new game, see [`docs/integration/hd-haptics-plus.md`](../../docs/integration/hd-haptics-plus.md#6-adding-hd-haptics-to-a-new-game-checklist).
+
+### New `0.8.0` Features (Effects, Xbox Triggers, Two-Motor Pads)
+The bridge in this folder carries all three. The core must be `0.8.0` for them; with an older core every one of them is skipped and the pad behaves as before (the functions are loaded as "use if present").
+
+**Synthesized effects (off by default).** `rh_fx_enable(1)` turns them on. While on, the game's rumble is no longer pushed straight to the controller: every 5 ms the bridge mixes it with the effects you start (`renhdrum_fx_*`, the mixed sample goes to the same Pro / Xbox / DualSense sink as before). With it off, `rh_vibration` is unchanged.
+- `int rh_fx_play(uint32_t kind, float strength, float pan)` and `int rh_fx_loop(uint32_t loop_kind, float level, float pan)` start a one-shot (`RENHDRUM_FX_*`) or a continuous layer (`RENHDRUM_FX_LOOP_*`) on every connected pad that takes effects (front = 0); the return value is how many pads accepted it.
+- `void rh_fx_state(uint32_t flags)` reports `RENHDRUM_FX_STATE_*` (menu, loading, underwater, ...); call it every frame.
+- `int rh_fx_gate(uint32_t key, uint32_t cooldown_ms)` is a host-side cooldown (`1` = allowed).
+- `int rh_fx_active_for_current(void)` is `1` when effects are on and a connected pad receives them (not the Steam Controller grips, not Xbox Direct mode, not DualSense Standard rumble); use it to label a menu row.
+- All of them may be called from any thread.
+
+**Two-motor pads.** Xbox 360, Xbox pads without trigger motors and DualShock 4 are created with `renhdrum_xbox_rumble_create_motors(.., 2)`: only the grips are sent, and trigger pulses are folded into the grip on the same side. Direct mode does not apply to them.
+
+**Xbox trigger kicks by situation.** A four-motor Xbox pad gets two `renhdrum_tri_trigger_*` handles (LT, RT). Every 5 ms the worker reads how far each trigger is pulled and whether another button is held, calls `renhdrum_tri_trigger_update_xbox`, and a level above `0` replaces the trigger-motor value. They follow the Effects switch (`rh_fx_enable`, off by default) and are silent while the host reports `SUSPEND` or `HARD_MUTE`. Not used in Direct mode or on two-motor pads. Details: [`xbox.md`](../../docs/integration/xbox.md#10-trigger-kicks-by-situation-four-motor-pads).
 
 ### Settings File (`renhdrum.ini`)
 The bridge maintains a single `RenHdcStore` and reads/writes `renhdrum.ini` next to the game executable (`key=value` format under `[RenHDrum]`, using the keys from `renhdrum_options()`). When `renhdrum.ini` does not exist, all options start at the core's recommended defaults. Hosts should render their HD Rumble settings UI dynamically from `rh_option_*` (following `docs/integration/ui-guidelines.md`) rather than hardcoding separate rumble keys. If the menu cannot link the bridge directly (Longshot's menu is a separate DLL), expose the same calls through the host's function table, as described in lesson 6 of the integration guide.

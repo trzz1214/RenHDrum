@@ -49,14 +49,14 @@ Built and played on Fritchii v5.8.4; applies to NovaS v0.2.1 with one hand-fixed
 | `0042` | Makes **Song Rung Art** the default theme and Grid View the default game list mode for new installs; an empty theme value is treated as Art (`uisettings.h`, `game_list_p.h`). Existing choices are untouched. |
 
 ## Files to ship next to the exe
-- `renhdrum.dll` `0.7.2` (Windows; prebuilt `librenhdrum.so` on Linux `x86_64` and `librenhdrum.dylib` on macOS `arm64`, Tier 2; patch `0036` Switch 2 Pro needs `>= 0.6.0`, and `0.7.2` is a drop-in replacement for `0.6.x` / `0.7.x` hosts).
+- `renhdrum.dll` `0.8.0` (Windows; prebuilt `librenhdrum.so` on Linux `x86_64` and `librenhdrum.dylib` on macOS `arm64`, Tier 2; patch `0036` Switch 2 Pro needs `>= 0.6.0`, and `0.8.0` is a drop-in replacement for `0.6.x` / `0.7.x` hosts).
 - Microsoft Visual C++ Redistributable x64 (`vc_redist.x64.exe`): the emulator needs `MSVCP140` / `VCRUNTIME140`.
 - `recipes\*.nx2recipe` (Fritchii only): data for pre-building shaders, not in the repo. Without it the game runs but stutters on new scenes.
 - Copy them all with `tools\sw2-kit.ps1 -Dest <exe folder> -Repo <core source>` in the RenHDrum workshop.
 
 ## Build
 Add `-DENABLE_RENHDRUM=ON` (and leave `-DRENHDRUM_DOWNLOAD=OFF`). `RENHDRUM_SDL_PATCHES` is ON by default, so SDL3 is built from the `sdl3-hdrumble` package.
-Put **RenHDrum `0.7.2`** `renhdrum.dll` (or `librenhdrum.so` / `librenhdrum.dylib` from GitHub Releases) next to the executable. The `RENHDRUM_DOWNLOAD` option still fetches `0.2.1`, which has no Mode 2 support.
+Put **RenHDrum `0.8.0`** `renhdrum.dll` (or `librenhdrum.so` / `librenhdrum.dylib` from GitHub Releases) next to the executable. The `RENHDRUM_DOWNLOAD` option still fetches `0.2.1`, which has no Mode 2 support.
 With patch `0022` applied and HD Rumble enabled, short (< 15 ms) vibration pulses are kept automatically even with "Enable Accurate Vibration" off (enable it only if applying earlier patches without `0022`). Without the DLL every pad keeps the standard rumble.
 With two wired DualSense controllers the speakers are matched in listing order; plug them in one after the other if the rumble lands on the wrong pad.
 

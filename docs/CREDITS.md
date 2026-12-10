@@ -60,7 +60,7 @@ RenHDrum stands on the shoulders of open-source reverse-engineering and emulatio
 
 14. **MagicBeanDev ([`Longshot`](https://git.magicbean.dev/MagicBeanDev))**
     - **Foundation**: Former Hookshot collaborators who created the Longshot static recompiler.
-    - **RenHDrum Refinement**: Second real fork used to test the Generic Recomp C Kit; its lessons are in [recomp-games.md section 11](integration/recomp-games.md#11-lessons-from-two-real-forks-hookshot-v220-rc2-longshot-v300-rc3).
+    - **RenHDrum Refinement**: Second real fork used to test the Generic Recomp C Kit; its lessons are in [recomp-games.md section 11](integration/recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports).
 
 15. **ragnarok179 ([`Enhanced-PS5-DualSense-Haptics-Bridge`](https://github.com/ragnarok179/Enhanced-PS5-DualSense-Haptics-Bridge))**
     - **Foundation**: DualSense Bluetooth combined report `0x36` layout (`0x11` / `0x10` / `0x12` / `0x13`), Sony CRC32 seed `0xA2`, SetState speaker routing flags, and 10 ms / 480-sample Opus CBR 160 kb/s speaker framing (MIT License).

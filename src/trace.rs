@@ -132,6 +132,14 @@ impl RumbleTrace {
         ));
     }
 
+    /// Synthesized-effects event (plan 186): `FX,<t_us>,<event>,<args...>`, replayed by `fx::replay`.
+    pub fn log_fx(&mut self, t_us: i64, ev: std::fmt::Arguments) {
+        self.line(format_args!(
+            "FX,{t_us},{ev}
+"
+        ));
+    }
+
     /// SDL refused the last send. Shows a stop command that never reached the pad.
     pub fn log_refused(&mut self, motors: Option<[u16; 4]>) {
         let [lg, rg, lt, rt] = motors.unwrap_or_default().map(pct);

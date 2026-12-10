@@ -14,6 +14,8 @@ struct SampleRow {
     low_freq: f32,
     high_amp: f32,
     high_freq: f32,
+    /// Game amplitudes before the Xbox / Pro curve (extra trace columns); absent in older Xbox traces.
+    raw: Option<(f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +45,10 @@ fn load_samples(path: &Path) -> Vec<SampleRow> {
         let low_freq: f32 = parts.next().unwrap().parse().unwrap();
         let high_amp: f32 = parts.next().unwrap().parse().unwrap();
         let high_freq: f32 = parts.next().unwrap().parse().unwrap();
+        let raw = match (parts.next(), parts.next()) {
+            (Some(a), Some(b)) => a.parse().ok().zip(b.parse().ok()),
+            _ => None,
+        };
         out.push(SampleRow {
             t_us,
             is_right,
@@ -50,10 +56,16 @@ fn load_samples(path: &Path) -> Vec<SampleRow> {
             low_freq,
             high_amp,
             high_freq,
+            raw,
         });
     }
     assert!(!out.is_empty(), "no G rows in {}", path.display());
     out
+}
+
+fn is_switch2_trace(p: &Path) -> bool {
+    let n = p.file_name().unwrap().to_string_lossy();
+    n.starts_with("mkw") || n.starts_with("oot") || n.starts_with("ref-")
 }
 
 fn replay_trace(samples: &[SampleRow]) -> Vec<TickFrame> {
@@ -179,6 +191,8 @@ fn replay_all_traces_and_verify_invariants() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "csv"))
+        // Switch 2 recordings (plan 190) are for the replay report, not for the old mapper's invariants
+        .filter(|p| !is_switch2_trace(p))
         .collect();
     csv_paths.sort();
     assert!(
@@ -480,6 +494,7 @@ fn load_nx2_change_trace(path: &Path, refill_us: i64) -> Vec<SampleRow> {
             low_freq: p[6].parse().unwrap(),
             high_amp: p[7].parse().unwrap(),
             high_freq: p[8].parse().unwrap(),
+            raw: None,
         });
     }
     let mut out = Vec::new();
@@ -623,5 +638,266 @@ fn nx2_xbox_report() {
     }
     for l in &lines {
         println!("{l}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plan 190 step 8: report only (no hard asserts): old mapper vs Direct on every recording.
+// Run: cargo test --release --test xbox_replay replay_report -- --nocapture
+// ---------------------------------------------------------------------------------------------
+
+use renhdrum::xbox::direct::{
+    renhdrum_xbox_direct_create, renhdrum_xbox_direct_destroy, renhdrum_xbox_direct_push,
+    renhdrum_xbox_direct_tick,
+};
+use renhdrum::{renhdrum_store_create, renhdrum_store_destroy};
+
+const TICK_US: i64 = 5_000;
+
+/// Amplitudes the game sent: raw column when the trace has it, else the logged column.
+fn game_amps(s: &SampleRow) -> (f32, f32) {
+    s.raw.unwrap_or((s.low_amp, s.high_amp))
+}
+
+fn timeline(samples: &[SampleRow]) -> (i64, i64) {
+    (samples[0].t_us, samples.last().unwrap().t_us + 3_000_000)
+}
+
+fn to_f(m: [u16; 4]) -> [f32; 4] {
+    m.map(|v| f32::from(v) / 65535.0)
+}
+
+fn replay_old_levels(samples: &[SampleRow]) -> Vec<[f32; 4]> {
+    let mut mapper = XboxRumbleMapper::new(false, XboxRumbleTuning::default());
+    let (start, end) = timeline(samples);
+    let (mut idx, mut held, mut out) = (0, [0u16; 4], Vec::new());
+    let mut t = start;
+    while t <= end {
+        while idx < samples.len() && samples[idx].t_us <= t {
+            let s = samples[idx];
+            // Production path: raw -> Xbox curve -> mapper (traces without raw are already after it)
+            let (lo, hi) = match s.raw {
+                Some((rl, rh)) => renhdrum::nx2::apply_xbox_nx2(rl, rh),
+                None => (s.low_amp, s.high_amp),
+            };
+            mapper.push_half_sample(s.t_us, s.is_right, lo, s.low_freq, hi, s.high_freq);
+            idx += 1;
+        }
+        if let Some(m) = mapper.tick(t) {
+            held = m;
+        }
+        out.push(to_f(held));
+        t += TICK_US;
+    }
+    out
+}
+
+fn replay_direct_levels(samples: &[SampleRow]) -> Vec<[f32; 4]> {
+    let store = renhdrum_store_create();
+    let d = renhdrum_xbox_direct_create();
+    let (start, end) = timeline(samples);
+    let (mut idx, mut held, mut out) = (0, [0u16; 4], Vec::new());
+    let mut buf = [0u16; 4];
+    let apply = |mask: i32, buf: &[u16; 4], held: &mut [u16; 4]| {
+        if mask > 0 {
+            if mask & 1 != 0 {
+                held[..2].copy_from_slice(&buf[..2]);
+            }
+            if mask & 2 != 0 {
+                held[2..].copy_from_slice(&buf[2..]);
+            }
+        }
+    };
+    let mut t = start;
+    while t <= end {
+        while idx < samples.len() && samples[idx].t_us <= t {
+            let s = samples[idx];
+            let (lo, hi) = game_amps(&s);
+            let m = unsafe {
+                renhdrum_xbox_direct_push(
+                    d,
+                    store,
+                    s.t_us,
+                    s.is_right,
+                    lo,
+                    hi,
+                    true,
+                    buf.as_mut_ptr(),
+                )
+            };
+            apply(m, &buf, &mut held);
+            idx += 1;
+        }
+        let m = unsafe { renhdrum_xbox_direct_tick(d, t, true, buf.as_mut_ptr()) };
+        apply(m, &buf, &mut held);
+        out.push(to_f(held));
+        t += TICK_US;
+    }
+    unsafe {
+        renhdrum_xbox_direct_destroy(d);
+        renhdrum_store_destroy(store);
+    }
+    out
+}
+
+/// Game envelope per tick: louder side / band, held until the next sample (1 s at most).
+fn game_envelope(samples: &[SampleRow]) -> Vec<f32> {
+    let (start, end) = timeline(samples);
+    let (mut idx, mut side, mut last_us) = (0, [0.0f32; 2], [i64::MIN; 2]);
+    let mut env = Vec::new();
+    let mut t = start;
+    while t <= end {
+        while idx < samples.len() && samples[idx].t_us <= t {
+            let s = samples[idx];
+            let (lo, hi) = game_amps(&s);
+            side[usize::from(s.is_right)] = lo.max(hi);
+            last_us[usize::from(s.is_right)] = s.t_us;
+            idx += 1;
+        }
+        let v = (0..2)
+            .filter(|&i| t.saturating_sub(last_us[i]) <= 1_000_000)
+            .map(|i| side[i])
+            .fold(0.0, f32::max);
+        env.push(v);
+        t += TICK_US;
+    }
+    env
+}
+
+/// Hits of the game: fast rise over the slow average (180 ms), at least 60 ms apart.
+fn game_hits(env: &[f32]) -> Vec<usize> {
+    let (mut slow, mut was, mut last) = (0.0f32, false, None::<usize>);
+    let mut hits = Vec::new();
+    for (i, &e) in env.iter().enumerate() {
+        let over = e > slow * 2.5 + 0.02;
+        if over && !was && last.is_none_or(|l| i - l >= 12) {
+            hits.push(i);
+            last = Some(i);
+        }
+        was = over;
+        slow += (e - slow) * 0.0274;
+    }
+    hits
+}
+
+fn grip(m: &[f32; 4]) -> f32 {
+    m[0].max(m[1])
+}
+
+fn pearson(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len() as f32;
+    let (ma, mb) = (a.iter().sum::<f32>() / n, b.iter().sum::<f32>() / n);
+    let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        sab += (x - ma) * (y - mb);
+        saa += (x - ma) * (x - ma);
+        sbb += (y - mb) * (y - mb);
+    }
+    if saa <= 0.0 || sbb <= 0.0 {
+        0.0
+    } else {
+        sab / (saa.sqrt() * sbb.sqrt())
+    }
+}
+
+struct Metrics {
+    corr: f32,
+    caught_pct: f32,
+    delay_ms: f32,
+    pulses: usize,
+    run500_pct: f32,
+    trig_pct: f32,
+}
+
+fn metrics(env: &[f32], hits: &[usize], levels: &[[f32; 4]]) -> Metrics {
+    let g: Vec<f32> = levels.iter().map(grip).collect();
+    let n = env.len().min(g.len());
+    let corr = pearson(&env[..n], &g[..n]);
+    let (mut caught, mut delays) = (0usize, Vec::new());
+    for &h in hits {
+        if let Some(j) = (h.saturating_sub(1)..(h + 20).min(n)).find(|&j| g[j] >= 0.05) {
+            caught += 1;
+            delays.push((j as f32 - h as f32) * 5.0);
+        }
+    }
+    delays.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let delay_ms = delays.get(delays.len() / 2).copied().unwrap_or(f32::NAN);
+    let mut pulses = 0;
+    let mut last_edge: Option<usize> = None;
+    for i in 1..n {
+        if (g[i] > 0.0 && g[i - 1] == 0.0 || g[i] - g[i - 1] >= 0.15)
+            && last_edge.is_none_or(|l| i - l >= 6)
+        {
+            pulses += 1;
+            last_edge = Some(i);
+        }
+    }
+    let (mut run, mut long) = (0usize, 0usize);
+    for &v in &g[..n] {
+        if v > 0.0 {
+            run += 1;
+        } else {
+            if run > 100 {
+                long += run;
+            }
+            run = 0;
+        }
+    }
+    if run > 100 {
+        long += run;
+    }
+    let trig = levels.iter().filter(|m| m[2] > 0.0 || m[3] > 0.0).count();
+    Metrics {
+        corr,
+        caught_pct: if hits.is_empty() {
+            f32::NAN
+        } else {
+            caught as f32 * 100.0 / hits.len() as f32
+        },
+        delay_ms,
+        pulses,
+        run500_pct: long as f32 * 100.0 / n as f32,
+        trig_pct: trig as f32 * 100.0 / n as f32,
+    }
+}
+
+#[test]
+fn replay_report_old_direct() {
+    let traces_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/xbox_traces");
+    let mut paths: Vec<_> = fs::read_dir(&traces_dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "csv"))
+        .collect();
+    paths.sort();
+    println!(
+        "trace | set | game hits | corr | caught% | delay ms | pulses | grip>500ms % | trigger % "
+    );
+    for path in &paths {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let samples = load_samples(path);
+        let env = game_envelope(&samples);
+        let hits = game_hits(&env);
+        let sets: [(&str, Vec<[f32; 4]>); 2] = [
+            ("old", replay_old_levels(&samples)),
+            ("direct", replay_direct_levels(&samples)),
+        ];
+        for (label, levels) in &sets {
+            let m = metrics(&env, &hits, levels);
+            assert!(levels
+                .iter()
+                .flatten()
+                .all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+            println!(
+                "{name} | {label} | {} | {:.2} | {:.0} | {:.0} | {} | {:.1} | {:.1}",
+                hits.len(),
+                m.corr,
+                m.caught_pct,
+                m.delay_ms,
+                m.pulses,
+                m.run500_pct,
+                m.trig_pct
+            );
+        }
     }
 }

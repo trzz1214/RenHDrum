@@ -16,7 +16,7 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000702` | Encoded as `0xMMNNPP` (Major 0, Minor 7, Patch 2). |
+| `RENHDRUM_VERSION` | `0x000800` | Encoded as `0xMMNNPP` (Major 0, Minor 8, Patch 0). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
@@ -26,9 +26,9 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Host / game build | Compatible `renhdrum.dll` | Behavior |
 |---|---|---|
-| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x` and `0.7.x`. |
-| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x` or `0.7.2` (drop-in) | `0.7.2` keeps every `0.6.x` export unchanged; drop it in without rebuilding. |
-| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.7.2`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x`, `0.7.x` and `0.8.x`. |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`, `0.7.x` or `0.8.0` (drop-in) | `0.8.0` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
+| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.7.2` or `0.8.0`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
 
 Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
@@ -109,7 +109,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000702` (for `0.7.2`).
+Returns the integer library version `0x000800` (for `0.8.0`).
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -473,6 +473,146 @@ int32_t renhdrum_sound_table_name_of(const RenHdcSoundTable *t, uint32_t crc, ch
 
 ---
 
+## 5g. Synthesized Effects (`RenHdcFx`, v0.8.0)
+
+A block that makes short, curated rumble moments the game never sent (rain, a landing, a heal) and mixes them into the game's HD Rumble. It has no output of its own: `renhdrum_fx_mix` makes `RenHdSideSample` every 5 ms, and you feed the result into the sink you already use. Full guide, kinds table and host duties: [hd-haptics-plus.md](hd-haptics-plus.md#7-synthesized-effects-renhdrum_fx_).
+
+```c
+RenHdcFx *renhdrum_fx_create(int32_t family);   /* RENHDRUM_FAMILY_*; Xbox keeps only the low band */
+void      renhdrum_fx_destroy(RenHdcFx *fx);    /* NULL is a no-op */
+int32_t renhdrum_fx_play(RenHdcFx *fx, uint32_t kind, float strength, float pan, float front, uint32_t now_ms);
+int32_t renhdrum_fx_loop(RenHdcFx *fx, uint32_t loop_kind, float level, float pan, uint32_t now_ms);
+int32_t renhdrum_fx_state(RenHdcFx *fx, uint32_t flags, uint32_t now_ms);
+int32_t renhdrum_fx_mix(RenHdcFx *fx, uint32_t now_ms, const RenHdSideSample *game_l, const RenHdSideSample *game_r,
+                        RenHdSideSample *out_l, RenHdSideSample *out_r);
+```
+
+- `renhdrum_fx_create`: `NULL` on failure.
+- `renhdrum_fx_play`: one-shot, `kind` is `RENHDRUM_FX_*` (`0..24`, `RENHDRUM_FX_KIND_COUNT` = `25`). `strength` `0..1`, `pan` `-1..+1`, `front` `-1` (behind) to `+1` (ahead). Returns a voice id `>= 0`, `RENHDRUM_FX_DROPPED` (swallowed by a cooldown, suspend or busy hands; not an error), or `< 0` on error (unknown kind is `RENHDRUM_ERR_INVALID_ARG`).
+- `renhdrum_fx_loop`: continuous layer, `loop_kind` is `RENHDRUM_FX_LOOP_*` (`0..5`, `RENHDRUM_FX_LOOP_COUNT` = `6`). `level` `0` fades out; call again to change level or pan.
+- `renhdrum_fx_state`: report `RENHDRUM_FX_STATE_*` flags (`SUSPEND`, `HANDS_BUSY`, `UNDERWATER`, `HARD_MUTE`) every frame.
+- `renhdrum_fx_mix`: call once per 5 ms on the output thread. `game_l` / `game_r` may be `NULL` (silence).
+
+```c
+int32_t renhdrum_fx_take_trigger_pulse(RenHdcFx *fx, uint8_t side, uint32_t now_ms, float *out_level);
+int32_t renhdrum_fx_grab(RenHdcFx *fx, int32_t on, float level, uint32_t now_ms);
+int32_t renhdrum_fx_take_trigger_hold(RenHdcFx *fx, uint8_t side, uint32_t now_ms, float *out_level);
+```
+
+- `renhdrum_fx_take_trigger_pulse`: returns `1` and `*out_level` when a short kick is due for `side` (`0` = L2, `1` = R2); the host then sends `RENHDRUM_INTENT_IMPACT` to the trigger director.
+- `renhdrum_fx_grab`: `on = 1` starts a hold (releases itself after 1500 ms), `on = 0` releases now. `renhdrum_fx_take_trigger_hold` returns `1` and a level while a hold is active (the host sends `RENHDRUM_INTENT_CHARGE`).
+
+```c
+int32_t renhdrum_fx_gate(RenHdcFx *fx, uint32_t key, uint32_t cooldown_ms, uint32_t now_ms);
+int32_t renhdrum_fx_settle(RenHdcFx *fx, uint32_t key, int32_t value, uint32_t hold_ms, uint32_t now_ms);
+int32_t renhdrum_fx_tone(RenHdcFx *fx, float lo_amp, float lo_hz, float hi_amp, float hi_hz, float pan, uint32_t now_ms);
+int32_t renhdrum_fx_play_curated(RenHdcFx *fx, uint32_t kind, float strength, float pan, uint32_t now_ms);
+int32_t renhdrum_fx_loop_curated(RenHdcFx *fx, uint32_t loop_kind, float level, float pan, uint32_t now_ms);
+```
+
+- `renhdrum_fx_gate`: host-side cooldown; `1` = allowed (the cooldown starts), `0` = still cooling down. Up to 64 keys.
+- `renhdrum_fx_settle`: returns the settled value; a flickering game flag must stay unchanged for `hold_ms` to be accepted. Up to 64 keys.
+- `renhdrum_fx_tone`: clean musical tone channel (for example five Ocarina notes). Attack about 18 ms, release about 50 ms, off by itself after 1.8 s. Silent on `RENHDRUM_FAMILY_XBOX` and under `RENHDRUM_FX_STATE_HARD_MUTE`; never triggers pulses.
+- `renhdrum_fx_play_curated` / `renhdrum_fx_loop_curated`: same as `play` / `loop`, but they bypass `RENHDRUM_FX_STATE_SUSPEND` (still stopped by `HARD_MUTE`) and never trigger pulses.
+
+Demo preset `RENHDRUM_DEMO_FX_TOUR` (`3`) of `renhdrum_demo_sample` plays every kind once, for a host "Test" button.
+
+---
+
+## 5h. Xbox Two-Motor Mode and Situation Triggers (v0.8.0)
+
+Details and host wiring: [xbox.md](xbox.md#9-two-motor-pads-xbox-360-dualshock-4).
+
+```c
+RenHdcXboxRumble *renhdrum_xbox_rumble_create_motors(bool is_bluetooth, int32_t motors);
+```
+`motors = 4` is the same as `renhdrum_xbox_rumble_create`. `motors = 2` is for a pad without trigger motors (Xbox 360, DualShock 4, XInput pads): the converter folds the trigger pulses into the grip motor on the same side, so `out_motors4[2]` and `out_motors4[3]` stay `0` (a pulse becomes 3 times its level on that grip, held at least 30 ms). Any value other than `2` gives the four-motor converter. Send only the two grip values.
+
+```c
+RenHdcTriTrigger *renhdrum_tri_trigger_create(void);
+void renhdrum_tri_trigger_destroy(RenHdcTriTrigger *h);
+void renhdrum_tri_trigger_note_action(RenHdcTriTrigger *h, uint32_t now_ms);
+int32_t renhdrum_tri_trigger_update_xbox(RenHdcTriTrigger *h, uint32_t now_ms, uint8_t depth,
+    float amp_low, float freq_low, float amp_high, float freq_high, bool fresh, uint16_t *out_level);
+```
+One `RenHdcTriTrigger` per trigger (the vibration-reactive trigger state machine from DualSense, since `0.6`). `renhdrum_tri_trigger_update_xbox` is the Xbox variant, called instead of `renhdrum_tri_trigger_update`: pass how far the trigger is pulled (`depth` `0..255`) and the game's rumble for that side. It always writes the trigger-motor level (`0..65535`, steps of 655) to `out_level` and returns `1` when the level changed, `0` when it did not, `< 0` on error. `renhdrum_tri_trigger_note_action` tells the state machine the player is pressing another button (call it every tick while held, before `update`, on the same clock): a press that started after the trigger was held mutes new pulses while held and for 500 ms after.
+
+Only use it with four-motor pads; a two-motor pad has no trigger motor to drive.
+
+---
+
+## 5i. Settings Store, Presets and Xbox Direct
+
+The settings table itself is in section 2c. These are the calls around it.
+
+```c
+RenHdcStore *renhdrum_store_create(void);
+void    renhdrum_store_destroy(RenHdcStore *s);
+int32_t renhdrum_store_reset(RenHdcStore *s);
+float   renhdrum_store_shape_amplitude(const RenHdcStore *s, float amplitude);
+```
+- `renhdrum_store_create`: a store with the recommended defaults. Host-owned, not thread-safe. `renhdrum_store_destroy` frees it; `renhdrum_store_reset` sets every value back to its default.
+- `renhdrum_store_shape_amplitude`: the store's intensity (`gain`) and weak-rumble lift (`low_boost`) applied to one amplitude `0..1`. Apply it to the amplitudes you push into `renhdrum_xbox_rumble_*`.
+
+```c
+int32_t renhdrum_preset_apply(int32_t kind, RenHdcConfig *config);
+int32_t renhdrum_preset_detect(const RenHdcConfig *config, int32_t *out_kind);
+```
+Preset kinds: `0` Standard, `1` Crisp, `2` Custom. `apply` writes the preset's values into `config`; `detect` reports which preset a config matches (`Custom` when none).
+
+```c
+RenHdcXboxDirect *renhdrum_xbox_direct_create(void);
+void renhdrum_xbox_direct_destroy(RenHdcXboxDirect *d);
+int32_t renhdrum_xbox_direct_push(RenHdcXboxDirect *d, const RenHdcStore *s, int64_t now_us, bool is_right,
+    float low_amp, float high_amp, bool triggers, uint16_t *out_motors4);
+int32_t renhdrum_xbox_direct_tick(RenHdcXboxDirect *d, int64_t now_us, bool triggers, uint16_t *out_motors4);
+```
+Xbox Direct mode (store key `xbox_mode` = `1`), one handle per pad. Both calls return a mask: bit 0 = send the grips (`out_motors4[0..2]`, `SDL_RumbleJoystick`, 2000 ms), bit 1 = send the triggers (`out_motors4[2..4]`, `SDL_RumbleJoystickTriggers`, 2000 ms), `0` = nothing to send, `< 0` = error. `triggers` says the pad has trigger motors the host drives. See [xbox.md](xbox.md#8-direct-mode-store-key-xbox_mode--1).
+
+---
+
+## 5j. DualSense Reports and Effect Blocks
+
+```c
+int32_t renhdrum_dualsense_dsp_set_speaker(RenHdcDualSenseDsp *dsp, int32_t percent);
+int32_t renhdrum_dualsense_dsp_build_bt_report(RenHdcDualSenseDsp *dsp, uint8_t buffer_length, uint8_t *out_report142);
+int32_t renhdrum_dualsense_dsp_build_bt36_report(RenHdcDualSenseDsp *dsp, const uint8_t *state47_or_null, uint8_t seq, uint8_t *out_report398);
+```
+- `renhdrum_dualsense_dsp_set_speaker`: controller speaker level `0..100` percent (USB channel 1 and Bluetooth `0x36` Opus); `0` = off. `RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT` (`60`) is the HD Haptics+ level. Call it on Bluetooth too.
+- `renhdrum_dualsense_dsp_build_bt_report`: Bluetooth output report `0x32` (`RENHDRUM_DS5_BT_REPORT_SIZE` = `142` bytes), one per `RENHDRUM_DS5_BT_PERIOD_NS`. Used with HD Haptics+ off.
+- `renhdrum_dualsense_dsp_build_bt36_report`: combined Bluetooth report `0x36` (`RENHDRUM_DS5_BT36_REPORT_SIZE` = `398` bytes: rumble, adaptive triggers and one Opus speaker frame). `state47_or_null` is a 47-byte effect block (`NULL` leaves the triggers untouched). Returns `1` = send `out_report398`, `0` = nothing to send (rumble and triggers idle for 2 s), `< 0` on error.
+
+```c
+int32_t renhdrum_hd_haptics_speaker_block(int32_t on, uint8_t *out47);
+int32_t renhdrum_hd_haptics_trigger_block(int32_t is_right, const uint8_t *effect11_or_null, uint8_t *out47);
+int32_t renhdrum_dualsense_evaluate_triggers(uint64_t title_id, bool zl_held, bool zr_held, bool rumble_on,
+    int64_t rumble_on_ms, int64_t pulse_age_ms, uint8_t *out_ds5_effects47);
+```
+- `renhdrum_hd_haptics_speaker_block` / `renhdrum_hd_haptics_trigger_block`: fill a 47-byte `DS5EffectsState` block (`RENHDRUM_DS5_EFFECTS_SIZE`) for USB HID or for the Bluetooth `state47_or_null` argument: speaker open or release, and a single-trigger update or off (`effect11_or_null`, `is_right` selects R2). Return `0` on success, `RENHDRUM_ERR_NULL_PTR` if `out47` is `NULL`.
+- `renhdrum_dualsense_evaluate_triggers`: title-profile trigger effects from the held ZL / ZR state and the rumble timing, written as a 47-byte block to `out_ds5_effects47`.
+
+---
+
+## 5k. Switch Click Packets
+
+Helpers for the click-style encoding of the 10-byte Switch HD Rumble packet. The engine builds packets itself; call these only if you encode or inspect packets on your own.
+
+```c
+int32_t renhdrum_click_amp4(float amplitude);
+int32_t renhdrum_click_amp7(float amplitude);
+int32_t renhdrum_click_build_packet(float amp_l, float amp_r, uint8_t *out_packet10);
+int32_t renhdrum_click_encode_side(const RenHdClickSide *side, uint8_t *out_bytes4);
+int32_t renhdrum_click_decode_side(const uint8_t *in_bytes4, RenHdClickSide *out_side);
+int32_t renhdrum_click_is_dual_wave_side(const uint8_t *in_bytes4);
+int32_t renhdrum_click_is_click_packet(const uint8_t *in_bytes10);
+```
+- `renhdrum_click_amp4` / `renhdrum_click_amp7`: quantize an amplitude `0..1` to the 4-bit or 7-bit field.
+- `renhdrum_click_build_packet`: writes a 10-byte packet for the two sides to `out_packet10`; returns `1` when any side is non-silent, `0` when both are silent.
+- `renhdrum_click_encode_side` / `renhdrum_click_decode_side`: pack or unpack one side (4 bytes) from or to a `RenHdClickSide`; decode failure is `RENHDRUM_ERR_DECODE_FAILED`.
+- `renhdrum_click_is_dual_wave_side` / `renhdrum_click_is_click_packet`: `1` if the 4-byte side or the 10-byte packet has that shape, else `0`.
+
+---
+
 ## 6. Real-Time Memory Guarantees
 
 The following functions are strictly guaranteed to perform **zero heap allocations**:
@@ -513,3 +653,14 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 3. **Global trigger force & speaker calibration (`0.7.2`)**:
    - `renhdrum_trigger_director_set_strength` and `renhdrum_trigger_preset_set_strength`, plus store key `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`, default `100 %`; force only, never timing).
    - Controller speaker game-sounds `100 %` level halved relative to pre-0.7.2 (range `0–200 %` unchanged; DualSense BT `crisp_notes` off by default).
+
+### New in 0.8.0
+
+API only grew: every `0.6.x` and `0.7.x` export keeps its signature, so a host built for `0.6` or newer takes the `0.8.0` library as a drop-in.
+
+1. **Synthesized effects**: `renhdrum_fx_*` (section 5g), `RENHDRUM_FX_*` kinds and layers, `RENHDRUM_DEMO_FX_TOUR`.
+2. **Xbox situation triggers**: `renhdrum_tri_trigger_update_xbox` (section 5h).
+3. **Two-motor pads**: `renhdrum_xbox_rumble_create_motors(is_bluetooth, 2)` for DualShock 4, Xbox 360 and pads without trigger motors (section 5h); options `ds4_enabled` / `ds4_strength`.
+4. **Switch 2 curve for Pro Controller (Mode 2)**: `0.030 / 0.240 / 0.570 / 0.975`; small rumble is clear again, strong hits stay at the `0.7.1` level. Xbox (the four-motor translation) follows the same curve.
+5. **Linux ARM64**: `librenhdrum.so` for `arm64`.
+6. `RENHDRUM_VERSION` is `0x000800`.

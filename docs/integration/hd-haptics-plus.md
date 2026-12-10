@@ -173,3 +173,88 @@ void example_tick(
 4. **Filter the player's own sounds**: when a sound name is shared between the player and NPCs, filter by player pose/state (such as aiming a bow) and by proximity (`volume * mix >= threshold`, for example `0.35` in TotK) so distant NPC sounds stay on the main speakers.
 5. **Handle games without a BWAV header at playback time**: if the audio mixer does not keep a pointer back to the `"BWAV"` header (as in TotK), classify every entry once when the game unpacks a `BARS` archive and look up the class at decode/mix time via the ADPCM coefficient table or buffer address range.
 6. **Run the manual test list**: test over both **USB** and **Bluetooth**, plug a **headset into the controller** (confirm `Controller only` sounds automatically fall back to main/headset audio), and toggle **Game-aware triggers** (`dualsense_hd_triggers`) **off** mid-game (confirm both triggers immediately drop back to Tier 1 without staying stiff).
+
+---
+
+## 7. Synthesized effects (`renhdrum_fx_*`)
+
+(Numbered 7, not 4, so existing section numbers and anchors stay stable.) Idea of layering short synthesized effects on top of game rumble: thanks to the [Pulse of Time](https://github.com/Balemuni/pulse-of-time) project. The effect set here is my own design.
+
+`RenHdcFx` has **no output of its own**. It makes `RenHdSideSample` every 5 ms and mixes it with the game's HD Rumble sample; you feed the mixed result into the sink you already use, so every controller gets it (USB, Bluetooth, Pro, Xbox, Steam).
+
+```
+game state --> renhdrum_fx_state / _play / _loop / _grab
+                        |
+every 5 ms:  renhdrum_fx_mix(fx, now, game_l, game_r, &out_l, &out_r)
+                        |--> renhdrum_dualsense_dsp_set_target / renhdrum_engine_push_sample /
+                        |    renhdrum_xbox_rumble_push_half_sample / renhdrum_pro2_push_half_sample
+                        |
+             renhdrum_fx_take_trigger_pulse(fx, side, now, &lvl) == 1
+                        `--> renhdrum_trigger_director_intent(d, side, RENHDRUM_INTENT_IMPACT, lvl, now)
+             renhdrum_fx_take_trigger_hold(fx, side, now, &lvl) == 1   (only while a grab is held)
+                        `--> renhdrum_trigger_director_intent(d, side, RENHDRUM_INTENT_CHARGE, lvl, now)
+```
+
+Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(family)`, `renhdrum_fx_destroy`, `renhdrum_fx_play(fx, kind, strength, pan, front, now_ms)`, `renhdrum_fx_loop(fx, loop_kind, level, pan, now_ms)`, `renhdrum_fx_state(fx, flags, now_ms)`, `renhdrum_fx_mix`, `renhdrum_fx_take_trigger_pulse`, `renhdrum_fx_grab(fx, on, level, now_ms)`, `renhdrum_fx_take_trigger_hold`, `renhdrum_fx_gate(fx, key, cooldown_ms, now_ms)`, `renhdrum_fx_settle(fx, key, value, hold_ms, now_ms)`, plus (`0.8.0`) `renhdrum_fx_tone`, `renhdrum_fx_play_curated` and `renhdrum_fx_loop_curated` (see below). Signatures and return codes: [C ABI Reference, section 5g](c-abi-reference.md#5g-synthesized-effects-renhdcfx-v080). `strength` is `0..1`, `pan` is `-1` (left) to `+1` (right), `front` is `-1` (behind) to `+1` (ahead). `play`/`loop` return `RENHDRUM_FX_DROPPED` (not an error) when swallowed by a cooldown, `SUSPEND` or `HANDS_BUSY`. `RENHDRUM_FAMILY_XBOX` keeps only the low band. Preset `RENHDRUM_DEMO_FX_TOUR` (`3`) of `renhdrum_demo_sample` plays every kind once, for a host "Test" button.
+
+### One-shot kinds (`RENHDRUM_FX_*`, ids fixed, new ones only appended)
+
+| Id | Constant | Meant for |
+|---:|---|---|
+| 0 | `THUD` | generic heavy impact |
+| 1 | `TAP` | light touch, confirm |
+| 2 | `DOUBLE_TAP` | target lock, select |
+| 3 | `HIT_TAKEN` | player is hit (strength = amount) |
+| 4 | `HIT_DEALT` | player hits something |
+| 5 | `SWEEP` | swing / sweep (pan travels with its sign) |
+| 6 | `SLAM` | ground slam |
+| 7 | `LAND` | landing (strength = height) |
+| 8 | `STEP_LIGHT` | light footstep |
+| 9 | `STEP_HEAVY` | heavy / armored footstep |
+| 10 | `GRIT` | sand, gravel, grit |
+| 11 | `CHAIN_PULL` | chain, hook, fishing line |
+| 12 | `SNAP` | release / shot / string snap |
+| 13 | `DRY` | out of ammo, jam |
+| 14 | `PICKUP` | small item pickup |
+| 15 | `FANFARE` | major item |
+| 16 | `HEAL` | heal / recover |
+| 17 | `HEARTBEAT` | one double heartbeat |
+| 18 | `SPLASH` | entering water |
+| 19 | `RUMBLE_DEEP` | rolling rock, stone door, cave-in |
+| 20 | `SHIMMER` | magic / light |
+| 21 | `CRACK` | break / snap apart |
+| 22 | `COLLAPSE` | fall / death (strength = amount) |
+| 23 | `BUZZ` | electric / numb |
+| 24 | `LAND_SOFT` | soft landing, small drop |
+
+`RENHDRUM_FX_KIND_COUNT` is `25`.
+
+Built-in cooldowns: `HEAL` 600 ms, `PICKUP` 60 ms, `DRY` 200 ms. Repeating the same kind within 2 s softens it (floor 65 %), except `HIT_TAKEN`, `HIT_DEALT`, `SWEEP`, `PICKUP`. At most 12 voices; the oldest is dropped first.
+
+### Continuous layers (`RENHDRUM_FX_LOOP_*`)
+
+`WIND` (0), `RAIN` (1), `WATER_PRESSURE` (2), `ENGINE` (3, pace follows level), `HEARTBEAT` (4, level = pace), `TENSION` (5, strain / pulling a rope). `level = 0` fades out. They fade in over about 60 ms, out over about 250 ms, and duck to about half while a one-shot plays.
+
+### Trigger rules
+
+Triggers only ever get short kicks. With `front > 0.2`, the kinds `THUD, HIT_TAKEN, HIT_DEALT, SLAM, LAND, CRACK, SNAP` also produce one kick per trigger (at least 80 ms apart); poll `renhdrum_fx_take_trigger_pulse` for L2 (`0`) and R2 (`1`). Continuous layers never reach the triggers. The only longer trigger effect is `renhdrum_fx_grab` (for example being grabbed): it holds at most 1500 ms and then releases itself; call it with `on = 0` as soon as the game releases the player.
+
+### Tone channel and curated effects
+
+- `renhdrum_fx_tone(fx, lo_amp, lo_hz, hi_amp, hi_hz, pan, now_ms)` is a clean musical channel (for example five Ocarina notes): attack about 18 ms, release about 50 ms, off by itself after 1.8 s. It is silent on `RENHDRUM_FAMILY_XBOX` and under `RENHDRUM_FX_STATE_HARD_MUTE`, and never triggers pulses.
+- `renhdrum_fx_play_curated` / `renhdrum_fx_loop_curated` are the same as `play` / `loop` but bypass `RENHDRUM_FX_STATE_SUSPEND` (still stopped by `HARD_MUTE`) and never trigger pulses. Use them for effects that should still be heard while a scene is suspended.
+
+### Host duties
+
+- Report `RENHDRUM_FX_STATE_SUSPEND` every frame in menus, instruments (Ocarina), dialogue, cutscenes, loading and focus loss. It clears all voices and layers within 30 ms and drops new `play`/`loop`; layers do **not** restart on their own when it ends, call `renhdrum_fx_loop` again. Also send `RENHDRUM_INTENT_MENU` / `RENHDRUM_INTENT_QUIET` to the trigger director as you do today.
+- `RENHDRUM_FX_STATE_HANDS_BUSY` (climbing, swimming, carrying) swallows `SWEEP`. `RENHDRUM_FX_STATE_UNDERWATER` mutes the high band and boosts the low band. `RENHDRUM_FX_STATE_HARD_MUTE` (menu, focus lost, Effects off) silences curated effects and the tone channel too.
+- Gate everything behind one host switch (the reference hosts call it Effects or HD Haptics+). Off must mean the game's own rumble only, unchanged.
+- Use `renhdrum_fx_gate` for host-side cooldowns and `renhdrum_fx_settle` for flickering game flags (up to 64 keys each).
+
+### Effects on other pads (`0.8.0`)
+
+The mixed sample goes to whatever sink the pad uses. On Xbox One / Series the same switch also lets the trigger motors kick briefly while the player holds LT / RT and the game hits hard ([xbox.md, section 10](xbox.md#10-trigger-kicks-by-situation-four-motor-pads)); two-motor pads (Xbox 360, DualShock 4) get the effects through the grips only ([xbox.md, section 9](xbox.md#9-two-motor-pads-xbox-360-dualshock-4)). The shared [`recomp-c` bridge](../../integrations/recomp-c/README.md) has the whole path built in (`rh_fx_enable`, `rh_fx_play`, `rh_fx_loop`, `rh_fx_state`, `rh_fx_gate`); reference hosts that attach effects to a game: [Longshot 4.1.0](longshot-4.1.0-changes.md#2-hd-haptics-situation-effects-for-ocarina-of-time).
+
+### Internal tuning file (unsupported)
+
+`renhdrum_fx_tuning.json`, next to the DLL, is an internal tuning file for development: per kind or layer `gain` (`0..2`) and `ms_scale` (`0.5..2`). Unsupported, not for players, not a settings surface.

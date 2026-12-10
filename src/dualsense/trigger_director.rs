@@ -65,13 +65,15 @@ pub const RUMBLE_FLOOR_SHARE: f32 = 0.30;
 pub const HEAVY_HIT_RUMBLE: f32 = 0.06;
 
 /// Default sustained level for `ITEM_AIM_TOOL` (`oot_trigger.h:30` `OOT_TRIG_HOOK_DEFAULT`).
-pub const AIM_TOOL_LEVEL: f32 = 0.60;
+pub const AIM_TOOL_LEVEL: f32 = 1.0;
 /// Default sustained level for `ITEM_SPELL` (`oot_trigger.h:31` `OOT_TRIG_DIN_DEFAULT`).
 pub const SPELL_LEVEL: f32 = 0.60;
 /// Default sustained level for `ITEM_HEAVY` wind-up (`oot_trigger.h:32` `OOT_TRIG_HAMMER_DEFAULT`).
-pub const HEAVY_LOAD_LEVEL: f32 = 0.70;
+pub const HEAVY_LOAD_LEVEL: f32 = 0.40;
 /// Default sustained level for `ITEM_HEAVY` post-strike quake (`oot_trigger.h:45` `OOT_TRIG_QUAKE_DEFAULT`).
 pub const HEAVY_QUAKE_LEVEL: f32 = 0.70;
+/// Minimum duration (ms) to sustain post-strike quake after `ITEM_HEAVY` hits even if game rumble drops early.
+pub const HEAVY_QUAKE_MIN_MS: u32 = 450;
 /// Default level for `FIRE` / `IMPACT` / `EMPTY` events (`oot_trigger.h:33,44`).
 pub const PULSE_DEFAULT_LEVEL: f32 = 1.0;
 
@@ -117,6 +119,7 @@ struct TriggerSide {
     deep_latched: bool,
     bow_shot_latched: bool,
     heavy_struck: bool,
+    heavy_struck_at: u32,
     spell_rumbled: bool,
     gun_empty_fired: bool,
 }
@@ -141,6 +144,7 @@ impl Default for TriggerSide {
             deep_latched: false,
             bow_shot_latched: false,
             heavy_struck: false,
+            heavy_struck_at: 0,
             spell_rumbled: false,
             gun_empty_fired: false,
         }
@@ -380,6 +384,7 @@ impl TriggerDirector {
                         side.deep_latched = false;
                         side.bow_shot_latched = false;
                         side.heavy_struck = false;
+                        side.heavy_struck_at = 0;
                         side.spell_rumbled = false;
                         side.gun_empty_fired = false;
                         if !side.direct_override && side.active_item == ITEM_NONE {
@@ -418,10 +423,13 @@ impl TriggerDirector {
                 ITEM_HEAVY => {
                     if !side.heavy_struck && self.rumble_amp >= HEAVY_HIT_RUMBLE {
                         side.heavy_struck = true;
+                        side.heavy_struck_at = now_ms;
                         side.start_event(PRESET_IMPACT_PULSE, PULSE_DEFAULT_LEVEL, now_ms);
                         side.set_sustained_immediate(INTENT_ENGINE, HEAVY_QUAKE_LEVEL, now_ms);
                     } else if side.heavy_struck {
-                        if self.rumble_active {
+                        if self.rumble_active
+                            || now_ms.wrapping_sub(side.heavy_struck_at) < HEAVY_QUAKE_MIN_MS
+                        {
                             side.set_sustained_immediate(INTENT_ENGINE, HEAVY_QUAKE_LEVEL, now_ms);
                         } else {
                             side.release_to_off();
@@ -610,6 +618,7 @@ impl TriggerDirector {
             s.deep_latched = false;
             s.bow_shot_latched = false;
             s.heavy_struck = false;
+            s.heavy_struck_at = 0;
             s.spell_rumbled = false;
             s.gun_empty_fired = false;
         }
@@ -666,11 +675,14 @@ impl TriggerDirector {
                     s.release_to_off();
                 } else if !s.heavy_struck && self.rumble_amp >= HEAVY_HIT_RUMBLE {
                     s.heavy_struck = true;
+                    s.heavy_struck_at = now_ms;
                     s.start_event(PRESET_IMPACT_PULSE, PULSE_DEFAULT_LEVEL, now_ms);
                     s.set_sustained_immediate(INTENT_ENGINE, HEAVY_QUAKE_LEVEL, now_ms);
                 } else if !s.heavy_struck {
                     s.report_sustained(INTENT_CHARGE, HEAVY_LOAD_LEVEL, now_ms);
-                } else if self.rumble_active {
+                } else if self.rumble_active
+                    || now_ms.wrapping_sub(s.heavy_struck_at) < HEAVY_QUAKE_MIN_MS
+                {
                     s.set_sustained_immediate(INTENT_ENGINE, HEAVY_QUAKE_LEVEL, now_ms);
                 } else {
                     s.release_to_off();
@@ -1033,7 +1045,7 @@ mod tests {
             ))
         );
 
-        // Rumble drops under 0.015 -> holds 30% floor for 100 ms, then one-shot OFF.
+        // Rumble drops under 0.015 -> holds 30% floor for 100 ms, then keeps quake until HEAVY_QUAKE_MIN_MS (550 ms), then one-shot OFF.
         d.game_rumble(0.0, 270);
         assert_eq!(
             tick_opt(&mut d, SIDE_RIGHT, 270),
@@ -1043,8 +1055,47 @@ mod tests {
             ))
         );
         d.pull(SIDE_RIGHT, 0.8, 370);
-        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 370), Some(OFF_BYTES));
-        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 390), None);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 370),
+            Some(expected_preset(PRESET_ENGINE_ROUGH, HEAVY_QUAKE_LEVEL))
+        );
+        d.pull(SIDE_RIGHT, 0.8, 550);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 550), Some(OFF_BYTES));
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 570), None);
+    }
+
+    #[test]
+    fn oot_hammer_quake_sustains_450ms_even_when_game_rumble_drops_immediately() {
+        let mut d = TriggerDirector::new();
+        d.set_item_rules(OOT_RULES);
+        d.item_by_code(SIDE_RIGHT, 0x07);
+        d.pull(SIDE_RIGHT, 0.8, 0);
+        d.pull(SIDE_RIGHT, 0.8, 80);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 80),
+            Some(expected_preset(PRESET_HEAVY_LOAD, 0.40))
+        );
+
+        // Strike at 100 ms, then game rumble drops immediately at 110 ms.
+        d.game_rumble(0.8, 100);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 100),
+            Some(expected_preset(PRESET_IMPACT_PULSE, 1.0))
+        );
+        d.game_rumble(0.0, 110);
+        d.pull(SIDE_RIGHT, 0.8, 250);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 250),
+            Some(expected_preset(PRESET_ENGINE_ROUGH, HEAVY_QUAKE_LEVEL))
+        );
+        // Keep pulling every <=150 ms (below TRIGGER_TTL_MS); still within 450 ms window at 400 and 540 ms.
+        d.pull(SIDE_RIGHT, 0.8, 400);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 400), None);
+        d.pull(SIDE_RIGHT, 0.8, 540);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 540), None);
+        // Past 450 ms window (100 + 450 = 550) -> releases to OFF.
+        d.pull(SIDE_RIGHT, 0.8, 550);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 550), Some(OFF_BYTES));
     }
 
     #[test]

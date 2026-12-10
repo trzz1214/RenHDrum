@@ -195,7 +195,7 @@ mod tests {
                 renhdrum_test_meter_record(m, i * 15_000, true);
             }
 
-            let mut buf = [0i8; 64];
+            let mut buf = [0 as c_char; 64];
             assert_eq!(
                 renhdrum_test_meter_format(std::ptr::null(), buf.as_mut_ptr(), buf.len()),
                 RENHDRUM_ERR_NULL_PTR

@@ -39,6 +39,7 @@ Rules:
 | `dualsense_game_sounds_volume` | DualSense *(under HD Haptics+)* | Controller speaker volume | Âm lượng loa tay cầm | 0–200 % | 100 % | Volume of game sounds on the controller speaker (100 % is half the earlier full level). |
 | `dualsense_game_sounds_preset` | DualSense *(under HD Haptics+)* | Controller speaker preset | Bộ chỉnh loa tay cầm | Minimal / Standard / Extended | Standard | Minimal: device and alerts only. Standard: balanced mix. Extended: includes environment. |
 | `xbox_enabled` | Xbox and Xbox-style | HD Rumble on Xbox | HD Rumble cho Xbox | on / off | on | The game's HD Rumble translated for the Xbox motors. Off: the standard rumble. |
+| `ds4_enabled` | DualShock 4 | HD Rumble on DualShock 4 | HD Rumble cho DualShock 4 | on / off | on | The game's HD Rumble translated for the two DualShock 4 motors. Off: the standard rumble. |
 | (host setting) | official Xbox with trigger motors | Trigger rumble | Rung cò | on / off | off | Lets the two trigger motors join in. Show only when the controller has them; if the host needs its own setting turned on first (Eden: XInput 8 player support), show a one-click **Turn it on** next to it. Not in the core table. |
 | (status only) | Steam Controller (2026) | Grips · Experimental | Báng cầm · Thử nghiệm | — | — | Follows the master switch. If rumble stops, close Steam or reconnect the controller. |
 
@@ -75,8 +76,9 @@ When reading the saved values back: if `dualsense_haptics == 0`, show **Standard
 | `bt_crisp_notes` | Switch, Bluetooth | Accent each note | on / off | on |
 | `dualsense_crisp_notes` | DualSense *(USB; Bluetooth off by default)* | Accent each note | on / off | on |
 | `xbox_mode` | Xbox | Mode | RenHDrum / Direct | RenHDrum |
-| `xbox_strength` | Xbox (both modes) | Motor strength | 0–1000 % | 100 % |
+| `xbox_strength` | Xbox (all modes) | Motor strength | 0–1000 % | 100 % |
 | `xbox_detail`, `xbox_accents`, `xbox_trigger_mix` | Xbox (Direct mode only) | Detail on main motor, Hit accents, Trigger rumble | 0–100 % | 50 / 50 / 20 % |
+| `ds4_strength` | DualShock 4 | Motor strength | 0–200 % | 100 % |
 | `dualsense_snd_device` | DualSense | Speaker: device / radio | Off / Controller only / Both | Controller only |
 | `dualsense_snd_weapon` | DualSense | Speaker: weapon mechanics | Off / Controller only / Both | Both |
 | `dualsense_snd_hit` | DualSense | Speaker: block / parry / hit | Off / Controller only / Both | Both |

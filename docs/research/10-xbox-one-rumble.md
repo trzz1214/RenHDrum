@@ -185,6 +185,12 @@ Triggers fire on `Impact` onsets (`mod.rs:576-586`; strength from 1.5 % — `PUL
 ### 3.9 Pacing and resend
 `tick(now_us)` returns new motor values only when they differ from the last sent and no sooner than the interval since the last send: **10 ms wired** (`USB_INTERVAL_US`, `mod.rs:17`) or **20 ms Bluetooth** (`BT_INTERVAL_US`, `mod.rs:19`), chosen when the mapper is created. If the host's rumble call is refused, `resend()` clears the remembered value so the next tick sends again (`mod.rs:720-725`). SDL itself is asked to hold each value for 2 s on the grips and 200 ms on the triggers, so a lost stop command cannot leave a trigger motor running (`sdl_driver.cpp:488-512`).
 
+### 3.10 Two-motor pads (`0.8.0`)
+Since `0.8.0` the mapper has a two-motor mode (`renhdrum_xbox_rumble_create_motors(is_bluetooth, 2)`) for pads that have a left and a right grip motor but no trigger motors: Xbox 360, XInput pads without trigger motors, DualShock 4. It is the same classifier and rotor model as the four-motor path. Only the last step differs: the output stage never writes the two trigger values (they stay `0`); a trigger pulse is added to the grip on the same side instead, at 3 times its level and held for at least 30 ms (`FOLD_GAIN`, `MIN_KICK_US`). The flush-to-zero sequence of section 3.8 keeps the trigger slots at `0` too. Test: `two_motor_never_outputs_triggers_and_folds_into_grip`.
+
+### 3.11 Trigger kicks by situation (`0.8.0`)
+For four-motor pads the trigger motors used to follow only the fixed gate of section 3.6. From `0.8.0` a host can also drive them with `renhdrum_tri_trigger_update_xbox`, the vibration-reactive trigger state machine the DualSense already uses: while the player holds LT or RT and the game hits hard, the matching trigger motor gives a short kick. It is a host-side switch (Effects / HD Haptics+, off by default in the shared bridge) and does not change the mapper's own output when off. Wiring: [xbox.md, section 10](../integration/xbox.md#10-trigger-kicks-by-situation-four-motor-pads).
+
 ---
 
 ## 4. Results
@@ -225,7 +231,8 @@ Wired or wireless is read from SDL's connection state; only if SDL cannot tell d
 | Xbox One S (1708) | **Yes, tested** | Wired and Bluetooth |
 | Other Microsoft pads of the family: first-generation Xbox One, Elite 1/2, Series X\|S, Adaptive | **Should work, untested** | Same four-motor layout; motor strength may differ from the 1708, so rumble may feel stronger or weaker |
 | Other brands in Xbox style (PowerA, 8BitDo…) | **No** (ordinary rumble) | Different vendor ID is not enabled (`vid == 0x045E` check, `sdl_driver.cpp:622`); many have no trigger motors |
-| Xbox 360 pads | **No** (ordinary rumble) | No trigger motors; SDL reports a different gamepad type |
+| Xbox 360 pads, XInput pads without trigger motors | **Yes, two-motor mode** (`0.8.0`) | Both grips only; trigger pulses are folded into the grip on the same side (section 3.10) |
+| Sony DualShock 4 | **Yes, two-motor mode** (`0.8.0`) | Same two-motor path; the host recognises the pad, the core does not (section 3.10) |
 
 The gate is a vendor ID check (Microsoft, `045E`) **and** SDL's gamepad type `SDL_GAMEPAD_TYPE_XBOXONE` (`sdl_driver.cpp:622-623`). That is a difference from Pro Controller support, where third-party pads that impersonate a Pro Controller speak the Switch protocol and receive HD Rumble unchanged.
 
@@ -236,6 +243,7 @@ The gate is a vendor ID check (Microsoft, `045E`) **and** SDL's gamepad type `SD
 ## 6. Limits
 
 - Raw Input is off by default (section 5) and needs one button press before the first rumble.
+- Two-motor mode (section 3.10) has no trigger motors to feel: the trigger pulses only make the grips stronger on that side.
 - Hand-tested in four titles only: musical 2D platformer, open-world adventure, sci-fi action title, 3D platformer.
 - Motor inertia constants are estimates (section 3.4).
 - Strength percentages are tuned by feel; there is no blind-test comparison against ordinary rumble.

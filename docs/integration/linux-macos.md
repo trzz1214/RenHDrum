@@ -3,7 +3,7 @@
 ## Support tiers
 
 - **Windows (`x86_64`) — Tier 1:** Built, tested, and verified by me on physical controllers.
-- **Linux (`x86_64`, Ubuntu 22.04 / glibc 2.35+) & macOS (Apple Silicon `arm64`) — Tier 2:** Built and unit-tested in CI; I do not test these platforms on physical hardware. Community bug reports and PRs are welcome.
+- **Linux (`x86_64`, Ubuntu 22.04 / glibc 2.35+; from `0.8.0` also `arm64`, `librenhdrum.so`, CI artifact `renhdrum-Linux-arm64`) & macOS (Apple Silicon `arm64`) — Tier 2:** Built and unit-tested in CI; I do not test these platforms on physical hardware. Community bug reports and PRs are welcome.
 
 ## Download or build
 
@@ -18,12 +18,12 @@ To build from source, run `cargo build --release` (outputs under `target/release
 
 ## Use the prebuilt release in CI
 
-You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS`. Pin an exact release tag (here `v0.7.2`), never `latest`, so a new release cannot change your build by surprise.
+You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS`. Pin an exact release tag (here `v0.8.0`), never `latest`, so a new release cannot change your build by surprise.
 
 ```yaml
 - name: Fetch RenHDrum (prebuilt, pinned)
   run: |
-    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.7.2
+    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.8.0
     curl -fsSLO "$base/librenhdrum.so"      # macOS: librenhdrum.dylib; Windows: renhdrum.dll
     curl -fsSLO "$base/SHA256SUMS"
     sha256sum -c SHA256SUMS --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing

@@ -63,8 +63,8 @@ pub const TENSION_FATIGUE_CAP: i32 = 4;
 
 // 2: Two-stage (half-pull aim / mode, break through to fire)
 pub const TWO_STAGE_START_ZONE: i32 = 3;
-pub const TWO_STAGE_END_ZONE: i32 = 5;
-pub const TWO_STAGE_STR: i32 = 6;
+pub const TWO_STAGE_END_ZONE: i32 = 7;
+pub const TWO_STAGE_STR: i32 = 8;
 
 // 3: Crisp shot (semi-auto firearm)
 pub const CRISP_SHOT_START_ZONE: i32 = 2;
@@ -121,7 +121,7 @@ pub const HEAVY_LOAD_FATIGUE_CAP: i32 = 3;
 
 // 12: Impact pulse (one-shot gear shift, collision, parry overlay)
 pub const IMPACT_START_ZONE: i32 = 0;
-pub const IMPACT_AMP: i32 = 8;
+pub const IMPACT_AMP: i32 = 5;
 pub const IMPACT_FREQ_HZ: i32 = 30;
 pub const IMPACT_DURATION_MS: u32 = 150;
 pub const IMPACT_COOLDOWN_MS: u32 = 80;
@@ -697,7 +697,7 @@ mod tests {
             ),
             (
                 PRESET_TWO_STAGE,
-                DualSenseTriggerEffect::weapon("t", 3, 5, 6).data,
+                DualSenseTriggerEffect::weapon("t", 3, 7, 8).data,
             ),
             (
                 PRESET_CRISP_SHOT,
@@ -737,7 +737,7 @@ mod tests {
             ),
             (
                 PRESET_IMPACT_PULSE,
-                DualSenseTriggerEffect::vibration("t", 0, 8, 30).data,
+                DualSenseTriggerEffect::vibration("t", 0, 5, 30).data,
             ),
             (
                 PRESET_ENGINE_ROUGH,
@@ -814,12 +814,12 @@ mod tests {
 
     #[test]
     fn c_level_scaling_and_rounding() {
-        // Two-stage: str 6 * 0.5 = 3
+        // Two-stage: str 8 * 0.5 = 4
         let mut p = TriggerPreset::new();
         p.set(PRESET_TWO_STAGE, 0.5, 0);
         assert_eq!(
             tick_opt(&mut p, 0),
-            Some(DualSenseTriggerEffect::weapon("t", 3, 5, 3).data)
+            Some(DualSenseTriggerEffect::weapon("t", 3, 7, 4).data)
         );
 
         // Crisp shot: str 5 * 0.5 = 2.5 -> rounds to 3
@@ -964,7 +964,7 @@ mod tests {
         let mut p = TriggerPreset::new();
         let throttle =
             DualSenseTriggerEffect::zone_feedback("t", &[0, 1, 1, 2, 2, 3, 3, 3, 4, 4]).data;
-        let pulse = DualSenseTriggerEffect::vibration("t", 0, 8, 30).data;
+        let pulse = DualSenseTriggerEffect::vibration("t", 0, 5, 30).data;
 
         p.set(PRESET_THROTTLE, 1.0, 0);
         assert_eq!(tick_opt(&mut p, 0), Some(throttle));

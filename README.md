@@ -17,8 +17,10 @@
 |---|:---:|:---:|---|
 | Sony DualSense | ✅ | ✅ | **HD Haptics+**: motors, speaker, reactive & game-aware triggers ([details](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers)) |
 | Nintendo Switch Pro Controller | ✅ | ✅ | Full HD Rumble ([Bluetooth pacing](docs/research/03-bluetooth-congestion-and-pacing.md)) |
-| Xbox One / Series | ✅ | ✅ | HD Rumble [translated to four motors](docs/research/10-xbox-one-rumble.md) |
+| Xbox One / Series | ✅ | ✅ | HD Rumble [translated to four motors](docs/research/10-xbox-one-rumble.md); trigger motors kick when you hold LT/RT and the game hits hard |
 | Steam Controller (2026) | ✅ | ✅ | Grips only, experimental |
+| Sony DualShock 4 | ✅ | ✅ | HD Rumble [translated to two motors](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4); trigger kicks folded into the grip |
+| Xbox 360 / XInput pads without trigger motors | ✅ (wired or receiver) | — | HD Rumble [translated to two motors](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4); trigger kicks folded into the grip |
 | 🧪 Switch 2 Pro Controller | 🧪 | 🧪 | Experimental, see [website](https://ryuhdr.threedola.workers.dev/pro2-controller.html); have one? [help test it](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) |
 
 **HD Haptics+ on the DualSense** splits Switch HD Rumble across studio-tuned motors, speaker taps and routed game sounds (via built-in Opus over Bluetooth), and reactive / game-aware L2/R2 triggers — see [DualSense integration](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers).
@@ -30,7 +32,7 @@
 RenHDrum is written in Rust (with the Opus encoder built in) and exposes a small C ABI (`renhdrum.dll` on Windows; prebuilt `librenhdrum.so` on Linux x86_64 and `librenhdrum.dylib` on macOS Apple Silicon as Tier 2 + [`include/renhdrum.h`](include/renhdrum.h)) so any C, C++, or C# host can load it.
 
 - Start here: [Integrating RenHDrum](docs/integration/README.md) (overview by integration level), then [C++ / SDL3 host guide](docs/integration/sdl3-host.md) or [C# host guide](docs/integration/csharp-host.md)
-- Other hosts: [recompiled PC ports](docs/integration/recomp-games.md) · [Switch 2 games](docs/integration/switch2-games.md) · [C ABI reference](docs/integration/c-abi-reference.md) · [eleven research write-ups](docs/research/README.md)
+- Other hosts: [recompiled PC ports](docs/integration/recomp-games.md) · [upgrading to 0.8.0](docs/integration/README.md#upgrading-an-existing-host-to-080) · [mkw-recomp bridge upgrade](docs/integration/mkw-recomp-bridge-0.7-upgrade.md) · [Switch 2 games](docs/integration/switch2-games.md) · [reference builds: Brontide-NS2 1.7.0](docs/integration/brontide-ns2-1.7.0-changes.md), [Longshot 4.1.0](docs/integration/longshot-4.1.0-changes.md) · [C ABI reference](docs/integration/c-abi-reference.md) · [eleven research write-ups](docs/research/README.md)
 - Platforms: Windows (Tier 1); Linux x86_64 and macOS Apple Silicon (Tier 2, CI-built) — see [Linux & macOS guide](docs/integration/linux-macos.md)
 
 ```bash

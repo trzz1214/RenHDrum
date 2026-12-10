@@ -5,7 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.0] - 2026-12-09
+
+### Compatibility
+
+| Host / game build | Compatible library (`0.8.0`) | Notes |
+|---|---|---|
+| Built with RenHDrum `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.8.0`** (drop-in) | Replaces `0.6.x` directly without rebuilding the host (`RENHDRUM_ABI_COMPATIBLE`: same major, `DLL >= header`). |
+| Built with RenHDrum `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.8.0`** (drop-in, `>=` header) | A `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | `0.6+`, `0.7.x` and `0.8.0` are rejected by the `0.5` bridge. |
+
+Use the latest `renhdrum.dll` (`librenhdrum.so` on Linux `x86_64` and `arm64`, `librenhdrum.dylib` on macOS `arm64`, Tier 2): it works with any build made for RenHDrum `0.6` or newer. Older `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
+
+### Added
+
+- I added the synthesized effects block `renhdrum_fx_*` (25 one-shot kinds, 6 continuous layers, mixed into HD Rumble before any output, short trigger kicks only), with `renhdrum_fx_play_curated` / `renhdrum_fx_loop_curated` for the curated sets, the tone channel `renhdrum_fx_tone`, and the demo preset `RENHDRUM_DEMO_FX_TOUR`.
+- `renhdrum_tri_trigger_update_xbox`: Xbox trigger motors pulse briefly while the trigger is held and the game hits hard (reuses the DualSense trigger state machine).
+- `renhdrum_xbox_rumble_create_motors(is_bluetooth, motors)`: 2-motor mode folds trigger pulses into the same-side grip (DualShock 4, Xbox 360, pads without trigger motors).
+- Linux ARM64 build of `librenhdrum.so` (CI artifact `renhdrum-Linux-arm64`).
+- Options `ds4_enabled` / `ds4_strength`; Xbox trace G lines gain the raw amplitude columns.
+
+### Changed
+
+- Switch Pro Controller in Switch 2 games (Mode 2): new curve `0.030 / 0.240 / 0.570 / 0.975` (was `0.026 / 0.170 / 0.570 / 0.975` in 0.7.1). Small rumble (Mario Kart World stairs, spider webs) is clear again, strong hits stay at the 0.7.1 level. Xbox (old translation) follows the same curve.
+- `RENHDRUM_VERSION` is now `0x000800` (ABI additive: drop-in for `0.6.x` / `0.7.x` hosts).
 
 ## [0.7.2] - 2026-12-03
 

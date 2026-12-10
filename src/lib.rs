@@ -9,6 +9,7 @@ pub mod device;
 pub mod dualsense;
 pub mod encoding;
 pub mod ffi;
+pub mod fx;
 pub mod ipc;
 pub mod nintendo2;
 pub mod nx2;
