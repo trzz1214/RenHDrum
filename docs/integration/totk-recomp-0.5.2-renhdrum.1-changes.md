@@ -1,6 +1,6 @@
 # `totk-pc-recomp` `0.5.2+renhdrum.1` Changes for RenHDrum 0.8.0
 
-This page lists the changes in my `totk-pc-recomp + RenHDrum` build `0.5.2+renhdrum.1` (fork commit `78c09c0`) on top of upstream `totk-pc-recomp` `v0.5.2`: 27 commits, 49 files. Everything is broken down by feature so the `totk-pc-recomp` developers, or anyone integrating RenHDrum into a recompiled port, can take what fits and skip the rest. I am not opening a pull request for these, and I am happy to answer any questions. I do not publish a built `totk.exe`; this page and the patch are the reference.
+This page lists the changes in my `totk-pc-recomp + RenHDrum` build `0.5.2+renhdrum.1` (fork commit `78c09c0`) on top of upstream `totk-pc-recomp` `v0.5.2`: 27 commits, 49 files. Everything is broken down by feature so the `totk-pc-recomp` developers, or anyone integrating RenHDrum into a recompiled port, can take what fits and skip the rest. I am not opening a pull request for these, and I am happy to answer any questions. I do not publish a built game. There is a `TotK-Setup` installer that contains no game data and builds the game from the player's own game files; it is on the download page at https://ryuhdr.threedola.workers.dev/download.html#dl-totk (no direct zip link). This page and the patch are the reference for developers.
 
 | | |
 |---|---|
