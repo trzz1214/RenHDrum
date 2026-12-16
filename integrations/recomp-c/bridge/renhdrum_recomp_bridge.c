@@ -25,6 +25,8 @@
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmdeviceapi.h>
+#include <propsys.h>
 
 #define RH_STALE_US 250000LL
 #define RH_RESEND_US 40000LL
@@ -230,11 +232,11 @@ static struct {
     void *(*hid_open_path)(const char *);
     int (*hid_write)(void *, const void *, size_t);
     int (*hid_close)(void *);
-    void *(*hid_enumerate)(unsigned short, unsigned short);
-    void (*hid_free_enumeration)(void *);
 
-    /* SDL3 audio */
-    void (*pump_events)(void);
+    /* SDL3 properties & audio */
+    uint32_t (*get_gamepad_props)(void *);
+    uint32_t (*get_audio_dev_props)(uint32_t);
+    const char *(*get_string_prop)(uint32_t, const char *, const char *);
     uint32_t *(*get_playback_devs)(int *);
     const char *(*get_dev_name)(uint32_t);
     int (*get_dev_format)(uint32_t, void *, int *);
@@ -289,10 +291,10 @@ static void init_sdl(void) {
         rh_load_proc(&sdl.hid_open_path, m, "SDL_hid_open_path");
         rh_load_proc(&sdl.hid_write, m, "SDL_hid_write");
         rh_load_proc(&sdl.hid_close, m, "SDL_hid_close");
-        rh_load_proc(&sdl.hid_enumerate, m, "SDL_hid_enumerate");
-        rh_load_proc(&sdl.hid_free_enumeration, m, "SDL_hid_free_enumeration");
 
-        rh_load_proc(&sdl.pump_events, m, "SDL_PumpEvents");
+        rh_load_proc(&sdl.get_gamepad_props, m, "SDL_GetGamepadProperties");
+        rh_load_proc(&sdl.get_audio_dev_props, m, "SDL_GetAudioDeviceProperties");
+        rh_load_proc(&sdl.get_string_prop, m, "SDL_GetStringProperty");
         rh_load_proc(&sdl.get_playback_devs, m, "SDL_GetAudioPlaybackDevices");
         rh_load_proc(&sdl.get_dev_name, m, "SDL_GetAudioDeviceName");
         rh_load_proc(&sdl.get_dev_format, m, "SDL_GetAudioDeviceFormat");
@@ -324,8 +326,6 @@ static void init_sdl(void) {
         rh_load_proc(&sdl.hid_open_path, m, "SDL_hid_open_path");
         rh_load_proc(&sdl.hid_write, m, "SDL_hid_write");
         rh_load_proc(&sdl.hid_close, m, "SDL_hid_close");
-        rh_load_proc(&sdl.hid_enumerate, m, "SDL_hid_enumerate");
-        rh_load_proc(&sdl.hid_free_enumeration, m, "SDL_hid_free_enumeration");
 
         rh_load_proc(&sdl.get_num_audio_devs, m, "SDL_GetNumAudioDevices");
         rh_load_proc(&sdl.get_audio_dev_name, m, "SDL_GetAudioDeviceName");
@@ -652,17 +652,18 @@ int rh_pad_claimed(int i) {
     return claimed;
 }
 
-static int rh_all_pads_claimed(void) {
+int rh_pad_is_claimed(void *pad) {
+    if (!pad) return 0;
+    int claimed = 0;
     AcquireSRWLockShared(&rh_pads_lock);
-    int total = 0, claimed = 0;
     for (int i = 0; i < RH_MAX_PADS; i++) {
-        if (rh_conn_pads[i]) {
-            total++;
-            if (rh_slot_claimed[i]) claimed++;
+        if (rh_conn_pads[i] == pad) {
+            claimed = (rh_slot_claimed[i] != 0) ? 1 : 0;
+            break;
         }
     }
     ReleaseSRWLockShared(&rh_pads_lock);
-    return total > 0 && claimed == total;
+    return claimed;
 }
 
 /* ---- Pro Controller state ---- */
@@ -738,12 +739,14 @@ typedef struct RhDsSlot {
     uint16_t pid;
     int is_bt;
     char hid_path[512];
+    char sdl_container_id[128];
     RenHdcDualSenseDsp *dsp;
     int dsp_vol;
     int dsp_crisp;
     void *audio_stream;
     uint32_t audio_device;
     uint32_t dev2;
+    char audio_name[256];
     int audio_attempts;
     int64_t next_audio_retry_us;
     int64_t next_audio_check_us;
@@ -778,6 +781,7 @@ typedef struct RhDsSlot {
 static RhDsSlot rh_ds_slots[RH_MAX_PADS];
 static SRWLOCK rh_ds_audio_claim_lock = SRWLOCK_INIT;
 static uint32_t rh_claimed_audio_devs[RH_MAX_PADS];
+static char rh_claimed_audio_names[RH_MAX_PADS][256];
 static volatile LONG rh_presets_ready = 0;
 static volatile LONG rh_preset_packed[2];
 static volatile LONG rh_preset_gen[2];
@@ -833,40 +837,55 @@ static const char *rh_pad_hid_path(void *pad) {
     return path;
 }
 
-static void *rh_open_hid_by_path_or_enum(const char *path, uint16_t vid, uint16_t pid) {
-    void *hid_dev = NULL;
-    if (path && *path && sdl.hid_open_path) {
-        hid_dev = sdl.hid_open_path(path);
-    }
-    if (!hid_dev && sdl.hid_enumerate && sdl.hid_open_path) {
-        struct {
-            char *path;
-            unsigned short vendor_id;
-            unsigned short product_id;
-            wchar_t *serial_number;
-            unsigned short release_number;
-            wchar_t *manufacturer_string;
-            wchar_t *product_string;
-            unsigned short usage_page;
-            unsigned short usage;
-            int interface_number;
-            int interface_class;
-            int interface_subclass;
-            int interface_protocol;
-            int bus_type;
-            void *next;
-        } *devs = (void *)sdl.hid_enumerate(vid, pid);
-        if (devs) {
-            if (devs->path) {
-                hid_dev = sdl.hid_open_path(devs->path);
-            }
-            if (sdl.hid_free_enumeration) sdl.hid_free_enumeration(devs);
+static int rh_ds_hid_path_in_use(const char *path, int ignore_slot) {
+    if (!path || !*path) return 0;
+    int in_use = 0;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        if (i == ignore_slot) continue;
+        AcquireSRWLockShared(&rh_ds_slots[i].lock);
+        if (rh_ds_slots[i].active && rh_ds_slots[i].hid_path[0] != '\0' &&
+            _stricmp(rh_ds_slots[i].hid_path, path) == 0) {
+            in_use = 1;
         }
+        ReleaseSRWLockShared(&rh_ds_slots[i].lock);
+        if (in_use) break;
     }
+    return in_use;
+}
+
+static void *rh_open_bt_hid_strict(const char *path, int ignore_slot, int *out_reason) {
+    if (out_reason) *out_reason = 0;
+    if (!path || !*path) {
+        if (out_reason) *out_reason = 1;
+        return NULL;
+    }
+    if (rh_ds_hid_path_in_use(path, ignore_slot)) {
+        if (out_reason) *out_reason = 2;
+        return NULL;
+    }
+    if (!sdl.hid_open_path) {
+        if (out_reason) *out_reason = 3;
+        return NULL;
+    }
+    void *hid_dev = sdl.hid_open_path(path);
+    if (!hid_dev && out_reason) *out_reason = 3;
     return hid_dev;
 }
 
-/* ---- DualSense audio claim & rendering ---- */
+static int rh_ds_is_audio_dev_claimed(uint32_t dev_id) {
+    if (dev_id == 0) return 0;
+    int claimed = 0;
+    AcquireSRWLockShared(&rh_ds_audio_claim_lock);
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        if (rh_claimed_audio_devs[i] == dev_id) {
+            claimed = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&rh_ds_audio_claim_lock);
+    return claimed;
+}
+
 static int rh_ds_claim_audio_dev(uint32_t dev_id) {
     if (dev_id == 0) return 0;
     AcquireSRWLockExclusive(&rh_ds_audio_claim_lock);
@@ -896,6 +915,388 @@ static void rh_ds_release_audio_dev(uint32_t dev_id) {
         }
     }
     ReleaseSRWLockExclusive(&rh_ds_audio_claim_lock);
+}
+
+static int rh_ds_is_audio_name_claimed(const char *name) {
+    if (!name || !*name) return 0;
+    int claimed = 0;
+    AcquireSRWLockShared(&rh_ds_audio_claim_lock);
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        if (rh_claimed_audio_names[i][0] != '\0' && _stricmp(rh_claimed_audio_names[i], name) == 0) {
+            claimed = 1;
+            break;
+        }
+    }
+    ReleaseSRWLockShared(&rh_ds_audio_claim_lock);
+    return claimed;
+}
+
+static int rh_ds_claim_audio_name(const char *name) {
+    if (!name || !*name) return 0;
+    AcquireSRWLockExclusive(&rh_ds_audio_claim_lock);
+    int free_i = -1;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        if (rh_claimed_audio_names[i][0] != '\0' && _stricmp(rh_claimed_audio_names[i], name) == 0) {
+            ReleaseSRWLockExclusive(&rh_ds_audio_claim_lock);
+            return 0;
+        }
+        if (rh_claimed_audio_names[i][0] == '\0' && free_i < 0) free_i = i;
+    }
+    if (free_i < 0) {
+        ReleaseSRWLockExclusive(&rh_ds_audio_claim_lock);
+        return 0;
+    }
+    snprintf(rh_claimed_audio_names[free_i], sizeof(rh_claimed_audio_names[free_i]), "%s", name);
+    ReleaseSRWLockExclusive(&rh_ds_audio_claim_lock);
+    return 1;
+}
+
+static void rh_ds_release_audio_name(const char *name) {
+    if (!name || !*name) return;
+    AcquireSRWLockExclusive(&rh_ds_audio_claim_lock);
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        if (rh_claimed_audio_names[i][0] != '\0' && _stricmp(rh_claimed_audio_names[i], name) == 0) {
+            rh_claimed_audio_names[i][0] = '\0';
+        }
+    }
+    ReleaseSRWLockExclusive(&rh_ds_audio_claim_lock);
+}
+
+/* ---- 3-tier DualSense USB audio matching (SDL 3.6+ -> Windows Container ID -> claimed fallback) ---- */
+typedef struct RhDevPropKey {
+    GUID fmtid;
+    ULONG pid;
+} RhDevPropKey;
+
+static const RhDevPropKey RH_DEVPKEY_CONTAINER_ID = {
+    {0x8c7ed206u, 0x3f8au, 0x4827u, {0xb3u, 0xabu, 0xaeu, 0x9eu, 0x1fu, 0xaeu, 0xfcu, 0x6cu}}, 2u
+};
+static const RhDevPropKey RH_DEVPKEY_INSTANCE_ID = {
+    {0x78c34fc8u, 0x104au, 0x4acau, {0x9eu, 0xa4u, 0x52u, 0x4du, 0x52u, 0x99u, 0x6eu, 0x57u}}, 256u
+};
+static const PROPERTYKEY RH_PKEY_CONTAINER_ID = {
+    {0x8c7ed206u, 0x3f8au, 0x4827u, {0xb3u, 0xabu, 0xaeu, 0x9eu, 0x1fu, 0xaeu, 0xfcu, 0x6cu}}, 2u
+};
+static const PROPERTYKEY RH_PKEY_FRIENDLY_NAME = {
+    {0xa45c254eu, 0xdf1cu, 0x4efdu, {0x80u, 0x20u, 0x67u, 0xd1u, 0x46u, 0xa8u, 0x50u, 0xe0u}}, 14u
+};
+static const GUID RH_CLSID_MMDEV_ENUM = {
+    0xbcde0395u, 0xe52fu, 0x467cu, {0x8eu, 0x3du, 0xc4u, 0x57u, 0x92u, 0x91u, 0x69u, 0x2eu}
+};
+static const GUID RH_IID_IMMDEV_ENUM = {
+    0xa95664d2u, 0x9614u, 0x4f35u, {0xa7u, 0x46u, 0xdeu, 0x8du, 0xb6u, 0x36u, 0x17u, 0xe6u}
+};
+
+static SRWLOCK rh_win_cid_lock = SRWLOCK_INIT;
+static struct {
+    int tried;
+    HMODULE cfgmgr32;
+    HMODULE ole32;
+    DWORD (WINAPI *cm_get_iface_prop)(const WCHAR *, const RhDevPropKey *, ULONG *, PBYTE, PULONG, ULONG);
+    DWORD (WINAPI *cm_locate_devnode)(DWORD *, const WCHAR *, ULONG);
+    DWORD (WINAPI *cm_get_devnode_prop)(DWORD, const RhDevPropKey *, ULONG *, PBYTE, PULONG, ULONG);
+    HRESULT (WINAPI *co_init_ex)(LPVOID, DWORD);
+    HRESULT (WINAPI *co_create_inst)(const GUID *, LPUNKNOWN, DWORD, const GUID *, LPVOID *);
+    void (WINAPI *co_uninit)(void);
+    HRESULT (WINAPI *propvar_clear)(PROPVARIANT *);
+} win_cid_api;
+
+static void rh_win_audio_api_init(void) {
+    AcquireSRWLockExclusive(&rh_win_cid_lock);
+    if (!win_cid_api.tried) {
+        win_cid_api.tried = 1;
+        win_cid_api.cfgmgr32 = LoadLibraryExW(L"cfgmgr32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (win_cid_api.cfgmgr32) {
+            rh_load_proc(&win_cid_api.cm_get_iface_prop, win_cid_api.cfgmgr32, "CM_Get_Device_Interface_PropertyW");
+            rh_load_proc(&win_cid_api.cm_locate_devnode, win_cid_api.cfgmgr32, "CM_Locate_DevNodeW");
+            rh_load_proc(&win_cid_api.cm_get_devnode_prop, win_cid_api.cfgmgr32, "CM_Get_DevNode_PropertyW");
+        }
+        win_cid_api.ole32 = LoadLibraryExW(L"ole32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (win_cid_api.ole32) {
+            rh_load_proc(&win_cid_api.co_init_ex, win_cid_api.ole32, "CoInitializeEx");
+            rh_load_proc(&win_cid_api.co_create_inst, win_cid_api.ole32, "CoCreateInstance");
+            rh_load_proc(&win_cid_api.co_uninit, win_cid_api.ole32, "CoUninitialize");
+            rh_load_proc(&win_cid_api.propvar_clear, win_cid_api.ole32, "PropVariantClear");
+        }
+    }
+    ReleaseSRWLockExclusive(&rh_win_cid_lock);
+}
+
+static int rh_guid_is_null(const GUID *g) {
+    static const GUID zero = {0};
+    return !g || memcmp(g, &zero, sizeof(GUID)) == 0;
+}
+
+static int rh_hex_val(int ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+static int rh_parse_hex_u32(const char *s, int n, uint32_t *out) {
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++) {
+        int d = rh_hex_val((unsigned char)s[i]);
+        if (d < 0) return 0;
+        v = (v << 4) | (uint32_t)d;
+    }
+    *out = v;
+    return 1;
+}
+
+static int rh_parse_guid_utf8(const char *s, GUID *out) {
+    if (!s || !out) return 0;
+    size_t len = strlen(s);
+    if (len == 38 && s[0] == '{' && s[37] == '}') {
+        s++;
+        len = 36;
+    }
+    if (len != 36) return 0;
+    if (s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-') return 0;
+    uint32_t d1 = 0, d2 = 0, d3 = 0, b01 = 0, b27 = 0, b45 = 0;
+    if (!rh_parse_hex_u32(s, 8, &d1) ||
+        !rh_parse_hex_u32(s + 9, 4, &d2) ||
+        !rh_parse_hex_u32(s + 14, 4, &d3) ||
+        !rh_parse_hex_u32(s + 19, 4, &b01) ||
+        !rh_parse_hex_u32(s + 24, 6, &b27) ||
+        !rh_parse_hex_u32(s + 30, 6, &b45)) {
+        return 0;
+    }
+    GUID g;
+    g.Data1 = (unsigned long)d1;
+    g.Data2 = (unsigned short)d2;
+    g.Data3 = (unsigned short)d3;
+    g.Data4[0] = (unsigned char)((b01 >> 8) & 0xFFu);
+    g.Data4[1] = (unsigned char)(b01 & 0xFFu);
+    g.Data4[2] = (unsigned char)((b27 >> 16) & 0xFFu);
+    g.Data4[3] = (unsigned char)((b27 >> 8) & 0xFFu);
+    g.Data4[4] = (unsigned char)(b27 & 0xFFu);
+    g.Data4[5] = (unsigned char)((b45 >> 16) & 0xFFu);
+    g.Data4[6] = (unsigned char)((b45 >> 8) & 0xFFu);
+    g.Data4[7] = (unsigned char)(b45 & 0xFFu);
+    if (rh_guid_is_null(&g)) return 0;
+    *out = g;
+    return 1;
+}
+
+static int rh_parse_guid_wstr(const wchar_t *s, GUID *out) {
+    if (!s || !out) return 0;
+    char buf[64];
+    int i = 0;
+    while (s[i] != L'\0') {
+        if (i >= (int)sizeof(buf) - 1 || s[i] < 0 || s[i] > 127) return 0;
+        buf[i] = (char)s[i];
+        i++;
+    }
+    buf[i] = '\0';
+    return rh_parse_guid_utf8(buf, out);
+}
+
+static int rh_is_null_guid_str(const char *s) {
+    if (!s || !*s) return 1;
+    return _stricmp(s, "00000000-0000-0000-0000-000000000000") == 0 ||
+           _stricmp(s, "{00000000-0000-0000-0000-000000000000}") == 0;
+}
+
+static int rh_container_id_equal(const char *a, const char *b) {
+    if (rh_is_null_guid_str(a) || rh_is_null_guid_str(b)) return 0;
+    GUID ga, gb;
+    int pa = rh_parse_guid_utf8(a, &ga);
+    int pb = rh_parse_guid_utf8(b, &gb);
+    if (pa && pb) return memcmp(&ga, &gb, sizeof(GUID)) == 0;
+    if (pa != pb) return 0;
+    return strcmp(a, b) == 0;
+}
+
+typedef struct RhAudioCandidate {
+    uint32_t dev_id;
+    const char *name;
+    int channels;
+    const char *sdl_container_id;
+    int already_claimed;
+} RhAudioCandidate;
+
+static int rh_ds_pick_audio_candidate(const RhAudioCandidate *cands, int count,
+                                      const char *pad_sdl_container_id,
+                                      const char win_names[][256], const int *win_unique, int win_count,
+                                      int *out_tier) {
+    if (out_tier) *out_tier = 0;
+    if (!cands || count <= 0) return -1;
+
+    /* Tier 1: SDL 3.6+ runtime container ID properties (cross-platform). */
+    if (!rh_is_null_guid_str(pad_sdl_container_id)) {
+        for (int i = 0; i < count; i++) {
+            if (cands[i].already_claimed || cands[i].channels < 4) continue;
+            if (cands[i].sdl_container_id &&
+                rh_container_id_equal(pad_sdl_container_id, cands[i].sdl_container_id)) {
+                if (out_tier) *out_tier = 1;
+                return i;
+            }
+        }
+    }
+
+    /* Tier 2: Windows runtime Container ID (matched via unique FriendlyName). */
+    if (win_names && win_unique && win_count > 0) {
+        for (int k = 0; k < win_count; k++) {
+            if (!win_unique[k] || win_names[k][0] == '\0') continue;
+            for (int i = 0; i < count; i++) {
+                if (cands[i].already_claimed || cands[i].channels < 4 || !cands[i].name) continue;
+                if (strcmp(cands[i].name, win_names[k]) == 0) {
+                    if (out_tier) *out_tier = 2;
+                    return i;
+                }
+            }
+        }
+    }
+
+    /* Tier 3: fallback by DualSense device name + claimed list order. */
+    for (int i = 0; i < count; i++) {
+        if (cands[i].already_claimed || cands[i].channels < 4 || !cands[i].name) continue;
+        if (strstr(cands[i].name, "DualSense") || strstr(cands[i].name, "Wireless Controller")) {
+            if (out_tier) *out_tier = 3;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int rh_ds_need_win_lookup(int first_tier, const char *hid_path) {
+    return (first_tier != 1 && hid_path && hid_path[0]) ? 1 : 0;
+}
+
+static int rh_win_hid_container_id(const char *hid_path_utf8, GUID *out_guid) {
+    if (!hid_path_utf8 || !*hid_path_utf8 || !out_guid) return 0;
+    rh_win_audio_api_init();
+    if (!win_cid_api.cm_get_iface_prop) return 0;
+
+    WCHAR wpath[512];
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, hid_path_utf8, -1, wpath, (int)(sizeof(wpath) / sizeof(wpath[0])));
+    if (wlen <= 0) return 0;
+
+    GUID g = {0};
+    ULONG ptype = 0;
+    ULONG cb = (ULONG)sizeof(g);
+    if (win_cid_api.cm_get_iface_prop(wpath, &RH_DEVPKEY_CONTAINER_ID, &ptype, (PBYTE)&g, &cb, 0) == 0 &&
+        ptype == 0x0000000Du /* DEVPROP_TYPE_GUID */ && cb == sizeof(GUID) && !rh_guid_is_null(&g)) {
+        *out_guid = g;
+        return 1;
+    }
+
+    if (win_cid_api.cm_locate_devnode && win_cid_api.cm_get_devnode_prop) {
+        WCHAR inst_id[256];
+        ULONG itype = 0;
+        ULONG icb = (ULONG)sizeof(inst_id);
+        if (win_cid_api.cm_get_iface_prop(wpath, &RH_DEVPKEY_INSTANCE_ID, &itype, (PBYTE)inst_id, &icb, 0) == 0 &&
+            itype == 0x00000012u /* DEVPROP_TYPE_STRING */ && icb >= sizeof(WCHAR)) {
+            inst_id[sizeof(inst_id) / sizeof(inst_id[0]) - 1] = L'\0';
+            DWORD devinst = 0;
+            if (win_cid_api.cm_locate_devnode(&devinst, inst_id, 0) == 0) {
+                memset(&g, 0, sizeof(g));
+                ptype = 0;
+                cb = (ULONG)sizeof(g);
+                if (win_cid_api.cm_get_devnode_prop(devinst, &RH_DEVPKEY_CONTAINER_ID, &ptype, (PBYTE)&g, &cb, 0) == 0 &&
+                    ptype == 0x0000000Du && cb == sizeof(GUID) && !rh_guid_is_null(&g)) {
+                    *out_guid = g;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int rh_win_read_prop_container_id(IPropertyStore *ps, GUID *out_guid) {
+    if (!ps || !out_guid) return 0;
+    PROPVARIANT pv;
+    memset(&pv, 0, sizeof(pv));
+    if (FAILED(ps->lpVtbl->GetValue(ps, &RH_PKEY_CONTAINER_ID, &pv))) return 0;
+    int ok = 0;
+    if (pv.vt == VT_LPWSTR && pv.pwszVal) {
+        ok = rh_parse_guid_wstr(pv.pwszVal, out_guid);
+    } else if (pv.vt == VT_CLSID && pv.puuid && !rh_guid_is_null(pv.puuid)) {
+        *out_guid = *pv.puuid;
+        ok = 1;
+    }
+    if (win_cid_api.propvar_clear) win_cid_api.propvar_clear(&pv);
+    return ok;
+}
+
+static int rh_win_read_prop_friendly_name(IPropertyStore *ps, char *out_utf8, int cap) {
+    if (!ps || !out_utf8 || cap <= 0) return 0;
+    out_utf8[0] = '\0';
+    PROPVARIANT pv;
+    memset(&pv, 0, sizeof(pv));
+    if (FAILED(ps->lpVtbl->GetValue(ps, &RH_PKEY_FRIENDLY_NAME, &pv))) return 0;
+    int ok = 0;
+    if (pv.vt == VT_LPWSTR && pv.pwszVal && pv.pwszVal[0] != L'\0') {
+        int n = WideCharToMultiByte(CP_UTF8, 0, pv.pwszVal, -1, out_utf8, cap, NULL, NULL);
+        if (n > 0) ok = 1;
+    }
+    if (win_cid_api.propvar_clear) win_cid_api.propvar_clear(&pv);
+    return ok;
+}
+
+static int rh_win_find_audio_names_by_container_id(const GUID *target_cid,
+                                                   char out_names[][256], int out_unique[], int max_names) {
+    if (!target_cid || rh_guid_is_null(target_cid) || !out_names || !out_unique || max_names <= 0) return 0;
+    rh_win_audio_api_init();
+    if (!win_cid_api.co_init_ex || !win_cid_api.co_create_inst || !win_cid_api.co_uninit) return 0;
+
+    HRESULT co_hr = win_cid_api.co_init_ex(NULL, COINIT_MULTITHREADED);
+    int need_uninit = SUCCEEDED(co_hr) ? 1 : 0;
+    if (FAILED(co_hr) && co_hr != RPC_E_CHANGED_MODE) return 0;
+
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDeviceCollection *collection = NULL;
+    int found = 0;
+    if (SUCCEEDED(win_cid_api.co_create_inst(&RH_CLSID_MMDEV_ENUM, NULL, CLSCTX_ALL,
+                                             &RH_IID_IMMDEV_ENUM, (void **)&enumerator)) && enumerator &&
+        SUCCEEDED(enumerator->lpVtbl->EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE, &collection)) &&
+        collection) {
+        UINT ep_count = 0;
+        collection->lpVtbl->GetCount(collection, &ep_count);
+        for (UINT i = 0; i < ep_count && found < max_names; i++) {
+            IMMDevice *dev = NULL;
+            if (FAILED(collection->lpVtbl->Item(collection, i, &dev)) || !dev) continue;
+            IPropertyStore *ps = NULL;
+            if (SUCCEEDED(dev->lpVtbl->OpenPropertyStore(dev, STGM_READ, &ps)) && ps) {
+                GUID cid = {0};
+                if (rh_win_read_prop_container_id(ps, &cid) && memcmp(&cid, target_cid, sizeof(GUID)) == 0) {
+                    if (rh_win_read_prop_friendly_name(ps, out_names[found], 256)) {
+                        out_unique[found] = 1;
+                        found++;
+                    }
+                }
+                ps->lpVtbl->Release(ps);
+            }
+            dev->lpVtbl->Release(dev);
+        }
+        if (found > 0) {
+            for (int k = 0; k < found; k++) {
+                int label_matches = 0;
+                for (UINT i = 0; i < ep_count; i++) {
+                    IMMDevice *dev = NULL;
+                    if (FAILED(collection->lpVtbl->Item(collection, i, &dev)) || !dev) continue;
+                    IPropertyStore *ps = NULL;
+                    if (SUCCEEDED(dev->lpVtbl->OpenPropertyStore(dev, STGM_READ, &ps)) && ps) {
+                        char label[256];
+                        if (rh_win_read_prop_friendly_name(ps, label, sizeof(label)) &&
+                            strcmp(label, out_names[k]) == 0) {
+                            label_matches++;
+                        }
+                        ps->lpVtbl->Release(ps);
+                    }
+                    dev->lpVtbl->Release(dev);
+                }
+                if (label_matches != 1) out_unique[k] = 0;
+            }
+        }
+    }
+    if (collection) collection->lpVtbl->Release(collection);
+    if (enumerator) enumerator->lpVtbl->Release(enumerator);
+    if (need_uninit) win_cid_api.co_uninit();
+    return found;
 }
 
 static int rh_ds_render_slot_frames(int slot_idx, float *out, int frames) {
@@ -1159,6 +1560,8 @@ static void rh_ds_try_open_audio(int slot_idx) {
     RhDsSlot *slot = &rh_ds_slots[slot_idx];
     void *pad = NULL;
     int attempts = 0;
+    char hid_path[512];
+    char sdl_cid[128];
 
     AcquireSRWLockExclusive(&slot->lock);
     if (!slot->active || !slot->dsp || slot->is_bt || slot->audio_stream || slot->dev2) {
@@ -1168,32 +1571,77 @@ static void rh_ds_try_open_audio(int slot_idx) {
     slot->audio_attempts++;
     attempts = slot->audio_attempts;
     pad = slot->pad;
+    memcpy(hid_path, slot->hid_path, sizeof(hid_path));
+    memcpy(sdl_cid, slot->sdl_container_id, sizeof(sdl_cid));
     ReleaseSRWLockExclusive(&slot->lock);
 
     hos_sdl_init(0x10 /* HOS_SDL_AUDIO */);
 
     if (sdl.is_sdl3) {
         if (!sdl.get_playback_devs || !sdl.get_dev_name || !sdl.get_dev_format || !sdl.open_audio_stream) return;
-        if (sdl.pump_events) sdl.pump_events();
         int count = 0;
         uint32_t *devs = sdl.get_playback_devs(&count);
         if (!devs) return;
-        uint32_t matched = 0;
-        const char *matched_name = NULL;
-        for (int i = 0; i < count; i++) {
+
+        int cand_cap = count > 64 ? 64 : count;
+        RhAudioCandidate cands[64];
+        int cspecs_ch[64];
+        int cspecs_freq[64];
+        char cand_cids[64][128];
+        int cand_n = 0;
+        for (int i = 0; i < cand_cap; i++) {
             const char *name = sdl.get_dev_name(devs[i]);
-            if (!name) continue;
-            if (strstr(name, "DualSense") || strstr(name, "Wireless Controller")) {
-                struct { uint32_t format; int channels, freq; } spec = {0, 0, 0};
-                int sample_frames = 0;
-                if (sdl.get_dev_format(devs[i], &spec, &sample_frames) && spec.channels >= 4) {
-                    if (rh_ds_claim_audio_dev(devs[i])) {
-                        matched = devs[i];
-                        matched_name = name;
-                        break;
-                    }
+            struct { uint32_t format; int channels, freq; } spec = {0, 0, 0};
+            int sample_frames = 0;
+            int got_fmt = sdl.get_dev_format(devs[i], &spec, &sample_frames);
+            cand_cids[cand_n][0] = '\0';
+            if (sdl.get_audio_dev_props && sdl.get_string_prop) {
+                uint32_t aprops = sdl.get_audio_dev_props(devs[i]);
+                if (aprops) {
+                    const char *acid = sdl.get_string_prop(aprops, "SDL.audio.device.container_id", NULL);
+                    if (acid && *acid) snprintf(cand_cids[cand_n], sizeof(cand_cids[cand_n]), "%s", acid);
                 }
             }
+            cands[cand_n].dev_id = devs[i];
+            cands[cand_n].name = name;
+            cands[cand_n].channels = got_fmt ? spec.channels : 0;
+            cands[cand_n].sdl_container_id = cand_cids[cand_n][0] ? cand_cids[cand_n] : NULL;
+            cands[cand_n].already_claimed = rh_ds_is_audio_dev_claimed(devs[i]);
+            cspecs_ch[cand_n] = got_fmt ? spec.channels : 0;
+            cspecs_freq[cand_n] = got_fmt ? spec.freq : 0;
+            cand_n++;
+        }
+
+        char win_names[8][256];
+        int win_unique[8] = {0};
+        int win_count = 0;
+        int tier = 0;
+        (void)rh_ds_pick_audio_candidate(cands, cand_n, sdl_cid[0] ? sdl_cid : NULL, NULL, NULL, 0, &tier);
+        if (rh_ds_need_win_lookup(tier, hid_path)) {
+            GUID hid_cid = {0};
+            if (rh_win_hid_container_id(hid_path, &hid_cid)) {
+                win_count = rh_win_find_audio_names_by_container_id(&hid_cid, win_names, win_unique, 8);
+            }
+        }
+        uint32_t matched = 0;
+        int matched_ch = 0;
+        int matched_freq = 0;
+        int matched_tier = 0;
+        char matched_name[256] = "";
+        for (int tries = 0; tries < cand_n; tries++) {
+            tier = 0;
+            int pick = rh_ds_pick_audio_candidate(cands, cand_n, sdl_cid[0] ? sdl_cid : NULL,
+                                                  win_names, win_unique, win_count, &tier);
+            if (pick < 0) break;
+            if (rh_ds_claim_audio_dev(cands[pick].dev_id)) {
+                matched = cands[pick].dev_id;
+                matched_ch = cspecs_ch[pick];
+                matched_freq = cspecs_freq[pick];
+                matched_tier = tier;
+                snprintf(matched_name, sizeof(matched_name), "%s", cands[pick].name ? cands[pick].name : "DualSense");
+                break;
+            }
+            cands[pick].already_claimed = 1;
         }
         if (!matched) {
             if (sdl.free_mem) sdl.free_mem(devs);
@@ -1205,7 +1653,8 @@ static void rh_ds_try_open_audio(int slot_idx) {
         if (sdl.free_mem) sdl.free_mem(devs);
         if (!st) {
             rh_ds_release_audio_dev(matched);
-            hos_log("renhdrum: dualsense audio stream open failed");
+            hos_log("renhdrum: dualsense usb slot %d audio stream open failed (dev=%u \"%s\")",
+                    slot_idx, (unsigned)matched, matched_name);
             return;
         }
         if (sdl.resume_audio_stream) sdl.resume_audio_stream(st);
@@ -1232,22 +1681,55 @@ static void rh_ds_try_open_audio(int slot_idx) {
             sdl.rumble_pad(pad, 0, 0, 0);
         }
         rh_pads_set_claimed(pad, 1);
-        hos_log("renhdrum: dualsense audio opened on \"%s\" (4 ch, 48000 Hz, attempt %d)",
-                matched_name ? matched_name : "DualSense", attempts);
+        const char *match_str = matched_tier == 1 ? "sdl36_container_id"
+                              : matched_tier == 2 ? "win_container_id"
+                                                  : "fallback_order";
+        hos_log("renhdrum: dualsense usb slot %d audio opened dev=%u \"%s\" (%d ch, %d Hz, match=%s, attempt %d)",
+                slot_idx, (unsigned)matched, matched_name[0] ? matched_name : "DualSense",
+                matched_ch, matched_freq, match_str, attempts);
         rh_ds_sync_hd_haptics_slot(slot_idx);
     } else {
         if (!sdl.get_num_audio_devs || !sdl.get_audio_dev_name || !sdl.open_audio_device) return;
         int count = sdl.get_num_audio_devs(0);
-        const char *matched_name = NULL;
-        for (int i = 0; i < count; i++) {
+        if (count <= 0) return;
+
+        int cand_cap = count > 64 ? 64 : count;
+        RhAudioCandidate cands[64];
+        int cand_n = 0;
+        for (int i = 0; i < cand_cap; i++) {
             const char *name = sdl.get_audio_dev_name(i, 0);
-            if (!name) continue;
-            if (strstr(name, "DualSense") || strstr(name, "Wireless Controller")) {
-                matched_name = name;
-                break;
+            cands[cand_n].dev_id = (uint32_t)(i + 1);
+            cands[cand_n].name = name;
+            cands[cand_n].channels = 4; /* SDL2 does not expose device channel count before open */
+            cands[cand_n].sdl_container_id = NULL;
+            cands[cand_n].already_claimed = (!name || rh_ds_is_audio_name_claimed(name)) ? 1 : 0;
+            cand_n++;
+        }
+
+        char win_names[8][256];
+        int win_unique[8] = {0};
+        int win_count = 0;
+        if (hid_path[0]) {
+            GUID hid_cid = {0};
+            if (rh_win_hid_container_id(hid_path, &hid_cid)) {
+                win_count = rh_win_find_audio_names_by_container_id(&hid_cid, win_names, win_unique, 8);
             }
         }
-        if (!matched_name) return;
+
+        char matched_name[256] = "";
+        int matched_tier = 0;
+        for (int tries = 0; tries < cand_n; tries++) {
+            int tier = 0;
+            int pick = rh_ds_pick_audio_candidate(cands, cand_n, NULL, win_names, win_unique, win_count, &tier);
+            if (pick < 0 || !cands[pick].name) break;
+            if (rh_ds_claim_audio_name(cands[pick].name)) {
+                snprintf(matched_name, sizeof(matched_name), "%s", cands[pick].name);
+                matched_tier = tier;
+                break;
+            }
+            cands[pick].already_claimed = 1;
+        }
+        if (!matched_name[0]) return;
 
         typedef struct {
             int freq;
@@ -1272,7 +1754,8 @@ static void rh_ds_try_open_audio(int slot_idx) {
 
         uint32_t dev = sdl.open_audio_device(matched_name, 0, &want, &have, 0);
         if (!dev) {
-            hos_log("renhdrum: dualsense audio open failed (SDL2)");
+            rh_ds_release_audio_name(matched_name);
+            hos_log("renhdrum: dualsense usb slot %d audio open failed (\"%s\", SDL2)", slot_idx, matched_name);
             return;
         }
         if (sdl.pause_audio_device) sdl.pause_audio_device(dev, 0);
@@ -1281,6 +1764,7 @@ static void rh_ds_try_open_audio(int slot_idx) {
         AcquireSRWLockExclusive(&slot->lock);
         if (slot->active && slot->pad == pad && slot->dsp != NULL && slot->dev2 == 0) {
             slot->dev2 = dev;
+            snprintf(slot->audio_name, sizeof(slot->audio_name), "%s", matched_name);
             keep = 1;
         }
         ReleaseSRWLockExclusive(&slot->lock);
@@ -1288,6 +1772,7 @@ static void rh_ds_try_open_audio(int slot_idx) {
         if (!keep) {
             if (sdl.pause_audio_device) sdl.pause_audio_device(dev, 1);
             if (sdl.close_audio_device) sdl.close_audio_device(dev);
+            rh_ds_release_audio_name(matched_name);
             return;
         }
 
@@ -1295,8 +1780,9 @@ static void rh_ds_try_open_audio(int slot_idx) {
             sdl.rumble_pad(pad, 0, 0, 0);
         }
         rh_pads_set_claimed(pad, 1);
-        hos_log("renhdrum: dualsense audio opened on \"%s\" (4 ch, 48000 Hz, attempt %d, SDL2)",
-                matched_name, attempts);
+        const char *match_str = matched_tier == 2 ? "win_container_id" : "fallback_order";
+        hos_log("renhdrum: dualsense usb slot %d audio opened dev=%u \"%s\" (%d ch, %d Hz, match=%s, attempt %d, SDL2)",
+                slot_idx, (unsigned)dev, matched_name, (int)have.channels, have.freq, match_str, attempts);
         rh_ds_sync_hd_haptics_slot(slot_idx);
     }
 }
@@ -1425,7 +1911,6 @@ static void rh_ds_restart_bt(int slot_idx) {
     HANDLE old_th = NULL;
     void *old_hid = NULL;
     char hid_path[512];
-    uint16_t vid = 0, pid = 0;
 
     AcquireSRWLockExclusive(&slot->lock);
     if (!slot->active || !slot->is_bt || !slot->dsp) {
@@ -1440,8 +1925,6 @@ static void rh_ds_restart_bt(int slot_idx) {
     slot->bt_hid = NULL;
     InterlockedExchange(&slot->bt_run, 0);
     memcpy(hid_path, slot->hid_path, sizeof(hid_path));
-    vid = slot->vid;
-    pid = slot->pid;
     ReleaseSRWLockExclusive(&slot->lock);
 
     if (old_th) {
@@ -1457,7 +1940,8 @@ static void rh_ds_restart_bt(int slot_idx) {
     }
     if (old_hid && sdl.hid_close) sdl.hid_close(old_hid);
 
-    void *hid_dev = rh_open_hid_by_path_or_enum(hid_path, vid, pid);
+    int open_reason = 0;
+    void *hid_dev = rh_open_bt_hid_strict(hid_path, slot_idx, &open_reason);
     if (!hid_dev) {
         AcquireSRWLockExclusive(&slot->lock);
         slot->bt_starting = 0;
@@ -1494,7 +1978,7 @@ static void rh_ds_restart_bt(int slot_idx) {
     rh_pads_set_claimed(pad, 1);
     ReleaseSRWLockExclusive(&slot->restart_lock);
     rh_ds_sync_hd_haptics_slot(slot_idx);
-    hos_log("renhdrum: dualsense bt haptics restarted");
+    hos_log("renhdrum: dualsense bt slot %d restarted on HID \"%s\"", slot_idx, hid_path);
 }
 
 static const uint8_t OFF_EFFECT11[11] = {0x05};
@@ -1686,6 +2170,8 @@ static int rh_ds_detach_slot(int slot_idx, int untrack_pad) {
     void *stream = slot->audio_stream;
     uint32_t audio_dev = slot->audio_device;
     uint32_t dev2 = slot->dev2;
+    char audio_name[256];
+    memcpy(audio_name, slot->audio_name, sizeof(audio_name));
     void *bt_hid = slot->bt_hid;
     HANDLE bt_th = slot->bt_thread;
     int speaker_on = slot->speaker_on;
@@ -1716,9 +2202,11 @@ static int rh_ds_detach_slot(int slot_idx, int untrack_pad) {
     slot->pid = 0;
     slot->is_bt = 0;
     slot->hid_path[0] = '\0';
+    slot->sdl_container_id[0] = '\0';
     slot->audio_stream = NULL;
     slot->audio_device = 0;
     slot->dev2 = 0;
+    slot->audio_name[0] = '\0';
     slot->bt_hid = NULL;
     slot->bt_thread = NULL;
     slot->speaker_on = 0;
@@ -1761,6 +2249,7 @@ static int rh_ds_detach_slot(int slot_idx, int untrack_pad) {
         if (sdl.pause_audio_device) sdl.pause_audio_device(dev2, 1);
         if (sdl.close_audio_device) sdl.close_audio_device(dev2);
     }
+    rh_ds_release_audio_name(audio_name);
     if (bt_th) {
         DWORD w = WaitForSingleObject(bt_th, 2000);
         CloseHandle(bt_th);
@@ -2508,7 +2997,6 @@ static DWORD WINAPI rh_worker(void *arg) {
                 rh_ds_try_open_audio(i);
             }
             if (check_stream && check_audio_dev != 0 && sdl.get_playback_devs) {
-                if (sdl.pump_events) sdl.pump_events();
                 int count = 0;
                 uint32_t *devs = sdl.get_playback_devs(&count);
                 if (devs != NULL) {
@@ -3282,9 +3770,14 @@ void rh_attach(void *pad) {
             if (path && *path) {
                 snprintf(hid_copy, sizeof(hid_copy), "%s", path);
             }
-            void *hid_dev = rh_open_hid_by_path_or_enum(hid_copy, vid, pid);
+            int open_reason = 0;
+            void *hid_dev = rh_open_bt_hid_strict(hid_copy, free_slot, &open_reason);
             if (!hid_dev) {
-                hos_log("renhdrum: dualsense bt haptics: no HID path or open failed, using standard rumble");
+                const char *why = open_reason == 1 ? "no HID path"
+                                : open_reason == 2 ? "HID path already in use by another slot"
+                                                   : "hid_open_path failed";
+                hos_log("renhdrum: dualsense bt slot %d: %s (\"%s\"), using standard rumble",
+                        free_slot, why, hid_copy);
                 return;
             }
 
@@ -3311,6 +3804,8 @@ void rh_attach(void *pad) {
             slot->vid = vid;
             slot->pid = pid;
             slot->is_bt = 1;
+            slot->hid_path[0] = '\0';
+            slot->sdl_container_id[0] = '\0';
             memcpy(slot->hid_path, hid_copy, sizeof(slot->hid_path));
             slot->dsp = dsp;
             slot->dsp_vol = u.dualsense_volume;
@@ -3356,8 +3851,28 @@ void rh_attach(void *pad) {
 
             rh_pads_set_claimed(pad, 1);
             rh_ensure_worker();
-            hos_log("renhdrum: on (dualsense bluetooth)");
+            hos_log("renhdrum: dualsense bt slot %d opened HID \"%s\"", free_slot, hid_copy);
             return;
+        }
+
+        const char *usb_path = rh_pad_hid_path(pad);
+        char usb_hid_copy[512];
+        usb_hid_copy[0] = '\0';
+        if (usb_path && *usb_path) {
+            snprintf(usb_hid_copy, sizeof(usb_hid_copy), "%s", usb_path);
+        }
+        char usb_cid_copy[128];
+        usb_cid_copy[0] = '\0';
+        if (sdl.is_sdl3 && sdl.get_string_prop) {
+            uint32_t props = 0;
+            if (sdl.get_gamepad_props) props = sdl.get_gamepad_props(pad);
+            if (!props && sdl.get_joy_props && joy) props = sdl.get_joy_props(joy);
+            if (props) {
+                const char *cid = sdl.get_string_prop(props, "SDL.joystick.container_id", NULL);
+                if (!rh_is_null_guid_str(cid)) {
+                    snprintf(usb_cid_copy, sizeof(usb_cid_copy), "%s", cid);
+                }
+            }
         }
 
         RenHdcDualSenseDsp *dsp = rh.ds_create(u.dualsense_volume, u.dualsense_crisp_notes != 0);
@@ -3379,7 +3894,9 @@ void rh_attach(void *pad) {
         slot->vid = vid;
         slot->pid = pid;
         slot->is_bt = 0;
-        slot->hid_path[0] = '\0';
+        memcpy(slot->hid_path, usb_hid_copy, sizeof(slot->hid_path));
+        memcpy(slot->sdl_container_id, usb_cid_copy, sizeof(slot->sdl_container_id));
+        slot->audio_name[0] = '\0';
         slot->dsp = dsp;
         slot->dsp_vol = u.dualsense_volume;
         slot->dsp_crisp = u.dualsense_crisp_notes;
@@ -3691,7 +4208,7 @@ float rh_game_rumble_amp(void) {
     return (float)best / 1000.0f;
 }
 
-int rh_vibration(int side, float al, float fl, float ah, float fh) {
+int rh_vibration_for(void *pad, int side, float al, float fl, float ah, float fh) {
     if (side < 0 || side > 1) return 0;
     if (InterlockedCompareExchange(&rh_enabled, 1, 1) == 0) return 0;
     int handled = 0;
@@ -3704,7 +4221,7 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
 
     /* Pro Controller */
     AcquireSRWLockExclusive(&rh_lock);
-    if (rh_engine) {
+    if (rh_engine && (!pad || rh_active_pad == pad)) {
         if (!(fxm & (1u << RH_FX_PRO))) rh.push(rh_engine, now_us, side == 1, s_al, fl, s_ah, fh);
         rh_at[side] = now_us;
         rh_muted[side] = 0;
@@ -3714,7 +4231,7 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
 
     /* Switch 2 Pro Controller (experimental) */
     AcquireSRWLockExclusive(&rh_pro2_lock);
-    if (rh_pro2 && rh.pro2_push) {
+    if (rh_pro2 && rh.pro2_push && (!pad || rh_pro2_pad == pad)) {
         if (!(fxm & (1u << RH_FX_PRO2))) rh.pro2_push(rh_pro2, now_us, side == 1, s_al, fl, s_ah, fh);
         rh_pro2_at[side] = now_us;
         rh_pro2_muted[side] = 0;
@@ -3727,7 +4244,7 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
     for (int i = 0; i < RH_MAX_PADS; i++) {
         RhDsSlot *slot = &rh_ds_slots[i];
         AcquireSRWLockExclusive(&slot->lock);
-        if (slot->active && slot->dsp) {
+        if (slot->active && slot->dsp && (!pad || slot->pad == pad)) {
             int ready = slot->is_bt
                 ? (InterlockedCompareExchange(&slot->bt_run, 1, 1) == 1)
                 : (slot->audio_stream != NULL || slot->dev2 != 0);
@@ -3776,7 +4293,7 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
     void *xb_target = NULL;
     int xb_trig = 0;
     AcquireSRWLockExclusive(&rh_xb_lock);
-    if (rh_xb) {
+    if (rh_xb && (!pad || rh_xb_pad == pad)) {
         if (rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push) {
             AcquireSRWLockShared(&rh_store_lock);
             if (rh_store) {
@@ -3815,7 +4332,8 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
 
     /* Steam Controller 2026 grips */
     AcquireSRWLockExclusive(&rh_sv_lock);
-    if (rh_sv_dsp && InterlockedCompareExchange(&rh_sv_run, 1, 1) == 1 && rh.ds_set_half_target) {
+    if (rh_sv_dsp && (!pad || rh_sv_pad == pad) &&
+        InterlockedCompareExchange(&rh_sv_run, 1, 1) == 1 && rh.ds_set_half_target) {
         rh.ds_set_half_target(rh_sv_dsp, side == 1, s_al, fl, s_ah, fh);
         rh_sv_at[side] = now_us;
         rh_sv_muted[side] = 0;
@@ -3823,7 +4341,11 @@ int rh_vibration(int side, float al, float fl, float ah, float fh) {
     }
     ReleaseSRWLockExclusive(&rh_sv_lock);
 
-    return (handled && rh_all_pads_claimed()) ? 1 : 0;
+    return handled ? 1 : 0;
+}
+
+int rh_vibration(int side, float al, float fl, float ah, float fh) {
+    return rh_vibration_for(NULL, side, al, fl, ah, fh);
 }
 
 /* ---- Synthesized effects: host API (see the lock rank note above rh_fx_step) ---- */
@@ -3938,7 +4460,9 @@ int rh_is_active(void *pad) {
         RhDsSlot *slot = &rh_ds_slots[i];
         AcquireSRWLockShared(&slot->lock);
         if (slot->active && slot->dsp && slot->pad == pad) {
-            int ok = slot->is_bt ? (InterlockedCompareExchange(&slot->bt_run, 1, 1) == 1) : 1;
+            int ok = slot->is_bt
+                ? (InterlockedCompareExchange(&slot->bt_run, 1, 1) == 1)
+                : (slot->audio_stream != NULL || slot->dev2 != 0);
             ReleaseSRWLockShared(&slot->lock);
             if (ok) return 1;
         } else {

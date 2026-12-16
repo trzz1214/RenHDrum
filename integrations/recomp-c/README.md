@@ -78,9 +78,10 @@ Never load `"renhdrum.dll"` by bare filename (Windows searches CWD and `PATH` fi
 ### Legacy Lifecycle & Vibration Functions (Unchanged Signatures)
 - `int rh_load(void)` — Loads `renhdrum.dll`, checks ABI compatibility, initializes `RenHdcStore` and `renhdrum.ini`.
 - `void rh_attach(void *pad)` / `int rh_detach(void *pad)` — Hotplug hooks on controller open/close.
-- `int rh_vibration(int side, float al, float fl, float ah, float fh)` — Feeds raw unscaled guest amplitudes and frequencies.
+- `int rh_vibration(int side, float al, float fl, float ah, float fh)` — Feeds raw unscaled guest amplitudes and frequencies to all ready RenHDrum pads (returns `1` when at least one pad is handled by RenHDrum).
+- `int rh_vibration_for(void *pad, int side, float al, float fl, float ah, float fh)` — Per-pad vibration routing; sends only to `pad` and returns `1` when that pad is handled by RenHDrum (`0` otherwise, so the host keeps standard rumble for unclaimed pads).
 - `void rh_permit(int on)` — Pushes neutral `(0, 160, 0, 320)` to both sides when `on == 0`.
-- `int rh_is_active(void *pad)` / `int rh_pad_claimed(int i)` — Per-pad ownership queries.
+- `int rh_is_active(void *pad)` / `int rh_pad_claimed(int i)` / `int rh_pad_is_claimed(void *pad)` — Per-pad ownership queries (by slot index or `SDL_Gamepad *` pointer).
 - `void rh_set_enabled(int on)` — Master enable/disable without forgetting tracked pads.
 - `const char *rh_status_line(void)` — Live 1-line status (or DLL load/version error) for Controls UI.
 - `int rh_ds_render_frames(float *out, int frames)` — Renders 4-channel 48 kHz frames from the first active DualSense DSP.
@@ -153,13 +154,27 @@ Many static recompilations terminate via `ExitProcess` / `TerminateProcess` (for
 ## 4. The Two Runtime Hook Points (`vibration_send` and Per-Pad Loop)
 
 ### Hook 1: Guest Vibration Call
-Pass raw unscaled guest floats (`amp_low`, `freq_low`, `amp_high`, `freq_high`) before the host's downmix or native HD Rumble:
+Pass raw unscaled guest floats (`amp_low`, `freq_low`, `amp_high`, `freq_high`) before the host's downmix or native HD Rumble.
+
+`rh_vibration(...)` returns `1` when **at least one** connected pad is handled by RenHDrum. Multi-pad hosts should call `rh_vibration_for(...)` per pad and skip standard SDL rumble only for pads that return `1`; otherwise unclaimed pads lose standard rumble:
 
 ```c
+/* Single-pad host: */
 if (rh_vibration(dev, v[0], v[1], v[2], v[3])) {
-    return; /* Skips host fallback only when all connected pads are claimed */
+    return; /* Returns 1 when at least one pad is handled by RenHDrum */
+}
+
+/* Multi-pad host (recommended): route each pad independently */
+for (int i = 0; i < pad_count; i++) {
+    if (rh_vibration_for(pads[i], dev, v[0], v[1], v[2], v[3])) {
+        continue; /* Handled by RenHDrum; skip standard SDL rumble for this pad */
+    }
+    host_send_standard_rumble(pads[i], v[0], v[1], v[2], v[3]);
 }
 ```
+
+> [!NOTE]
+> Other controller remappers (such as DS4Windows or Steam Input) can send standard rumble packets that override wired HD haptics; close them when testing.
 
 Wire `PermitVibration` -> `rh_permit(on)`. For Switch 2 titles, ensure `IsOunceVibrationDeviceMounted` returns `1`.
 
@@ -177,7 +192,7 @@ if (rh_pad_claimed(i)) {
 ## 5. The Five Supported Controllers
 
 1. **Sony DualSense / DualSense Edge (`054C:0CE6` / `0x0DF2`)**:
-   - **USB (Wired)**: Opens an independent 4-channel `48000 Hz` `SDL_AUDIO_F32` stream per wired DualSense (`SDL_PumpEvents()` before enumeration, 2 s hotplug retry, safe stream teardown under slot lock with automatic fallback & rediscovery if the audio endpoint disappears). When **HD Haptics+** is enabled (`dualsense_hd_haptics`), activates the speaker channel (`renhdrum_dualsense_dsp_set_speaker` + `renhdrum_hd_haptics_speaker_block`) and drives adaptive triggers (`renhdrum_tri_trigger_*` / `renhdrum_trigger_director_*` + `renhdrum_hd_haptics_trigger_block`) from the single worker thread so trigger packets match state-machine order.
+   - **USB (Wired)**: Opens an independent 4-channel `48000 Hz` `SDL_AUDIO_F32` stream per wired DualSense (2 s hotplug retry, safe stream teardown under slot lock with automatic fallback & rediscovery if the audio endpoint disappears). Matches each wired DualSense to its own 4-channel audio device using 3-tier priority: (1) SDL 3.6+ runtime container ID properties (`SDL_GetAudioDeviceProperties` + `SDL.audio.device.container_id` vs `SDL.joystick.container_id`), (2) dynamic Windows runtime `CM_Get_Device_Interface_PropertyW(DEVPKEY_Device_ContainerId)` <-> `IMMDeviceEnumerator` (`PKEY_Device_ContainerId`), and (3) fallback `claimed_audio_devices` order. When **HD Haptics+** is enabled (`dualsense_hd_haptics`), activates the speaker channel (`renhdrum_dualsense_dsp_set_speaker` + `renhdrum_hd_haptics_speaker_block`) and drives adaptive triggers (`renhdrum_tri_trigger_*` / `renhdrum_trigger_director_*` + `renhdrum_hd_haptics_trigger_block`) from the single worker thread so trigger packets match state-machine order.
    - **Bluetooth**: Creates the DSP with `crisp_notes = false` (matching core default `dualsense_bt_crisp_notes = false`: over Bluetooth the 3 kHz stream makes per-note accents too strong). Sends combined report `0x36` (`renhdrum_dualsense_dsp_build_bt36_report`: rumble + triggers + Opus speaker audio) when **HD Haptics+** is enabled, or `0x32` (`renhdrum_dualsense_dsp_build_bt_report`) when disabled. Automatically falls back to standard rumble on write failure and restarts the Bluetooth HID worker every 10 s if the link recovers.
 2. **Nintendo Switch Pro Controller (`057E:2009`)**:
    - Uses `RenHdcEngine` with `SDL_SendJoystickEffect` (`0x10` packets) and 40 ms wired resend (`RH_RESEND_US`).
