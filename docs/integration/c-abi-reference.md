@@ -457,6 +457,7 @@ int32_t renhdrum_game_audio_headphones(RenHdcDualSenseDsp *dsp, int32_t plugged)
 ```
 - Sound classes `RENHDRUM_SND_NONE` (`0`) and `RENHDRUM_SND_DEVICE..DRIFT` (`1..10`); modes `RENHDRUM_SND_OFF/PAD/BOTH` (`0..2`).
 - `renhdrum_game_audio_route(dsp, store, cls)` returns a bitmask of `RENHDRUM_ROUTE_MAIN` (`1`) and `RENHDRUM_ROUTE_PAD` (`2`); either `dsp` or `store` may be `NULL`. Call `renhdrum_game_audio_sync_store` when store settings change so `push` and `route(..., NULL, ...)` stay in sync.
+- `renhdrum_game_audio_push` is a live-streaming API: each voice holds a ~170 ms ring buffer (`8192` samples at 48 kHz, overwriting older samples when full) and expires 100 ms after its last push. Do not push an entire multi-second sound in one call (only the tail will remain); instead, pace chunks against a steady clock (~5 ms ticks with ~40 ms of pre-buffer) and pass a unique `voice_id` per playback instance.
 - See `include/renhdrum.h` for exact per-function thread-safety and locking contracts (`push` allocates zero heap memory after the first push).
 
 ### BARS / BWAV Sound Classifier (`RenHdcSoundTable`)

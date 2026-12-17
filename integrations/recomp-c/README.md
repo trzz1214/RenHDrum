@@ -33,6 +33,7 @@ For feature-by-feature change notes for upstream maintainers:
 - **Brontide-NS2 1.7.0 (one Rumble strength bar, Lichii rumble locked off):** [`docs/integration/brontide-ns2-1.7.0-changes.md`](../../docs/integration/brontide-ns2-1.7.0-changes.md)
 - **totk-pc-recomp (`0.5.2+renhdrum.1`, RenHDrum 0.8.0 effects):** [`docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md`](../../docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md)
 - **totk-pc-recomp (`0.5.1-rh070`, HD Haptics+):** [`docs/integration/totk-hd-haptics-plus-changes.md`](../../docs/integration/totk-hd-haptics-plus-changes.md)
+- **SpaceAnimalsRecomp (Star Fox, `1.3.1-renhdrum.1`, RenHDrum 0.8.0 + Wwise DualSense speaker):** [`docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md`](../../docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md)
 
 ---
 

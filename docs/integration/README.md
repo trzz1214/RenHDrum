@@ -11,7 +11,7 @@ Start here if you are adding RenHDrum to an emulator or recompiled PC port for t
 | Host samples & patches | [`integrations/qt/`](../../integrations/qt/), [`integrations/sdl3/`](../../integrations/sdl3/sdl3-patches/), [`examples/`](../../examples/) | Qt settings widget, SDL3 Switch Pro / Pro 2 patches, C and C# samples. |
 | Core settings table | `renhdrum_options()`, `RenHdcStore`, [`ui-guidelines.md`](ui-guidelines.md) | One key/label/default table so hosts do not hand-code rumble pages. |
 | Reference game patches | [`integrations/recomp-c/reference/`](../../integrations/recomp-c/reference/) | Working patches for Longshot (OoT), totk-pc-recomp (`0.5.1` and `0.5.2`), and dkb-pc-recomp. |
-| Reference builds (`0.8.0`) | [Brontide-NS2 1.7.0](brontide-ns2-1.7.0-changes.md), [Longshot 4.1.0](longshot-4.1.0-changes.md), [totk-pc-recomp 0.5.2](totk-recomp-0.5.2-renhdrum.1-changes.md) | What each build changes, feature by feature, with files and commits. |
+| Reference builds (`0.8.0`) | [Brontide-NS2 1.7.0](brontide-ns2-1.7.0-changes.md), [Longshot 4.1.0](longshot-4.1.0-changes.md), [totk-pc-recomp 0.5.2](totk-recomp-0.5.2-renhdrum.1-changes.md), [SpaceAnimalsRecomp 1.3.1 (Star Fox)](starfox-spaceanimals-1.3.1-renhdrum-changes.md) | What each build changes, feature by feature, with files and commits. |
 
 ## What comes built in (you don't have to write it)
 
@@ -29,7 +29,7 @@ Start here if you are adding RenHDrum to an emulator or recompiled PC port for t
 |---|---|---|---|
 | **1. HD Rumble** | ~1–2 hours | Two runtime hooks (pass raw guest rumble floats; skip host rumble for claimed pads) plus `rh_shutdown()` on exit. | [C++ / SDL3](sdl3-host.md) · [Recomp games](recomp-games.md) · [recomp-c bridge](../../integrations/recomp-c/README.md) · [C# host](csharp-host.md) |
 | **2. Settings menu** | ~2–4 hours | Draw the active-controller card and rows from `renhdrum_options()` / `rh_option_*`, with merged DualSense **Rumble type**. | [UI guidelines](ui-guidelines.md) · [Qt sample](../../integrations/qt/) |
-| **3. HD Haptics+** | ~1–2 days | Feed player state (item, trigger pull, hits) to `TriggerDirector`; route game sounds into `renhdrum_game_audio_push` with `prefix=CLASS` rules and player-sound filtering. | [HD Haptics+ guide](hd-haptics-plus.md) · [Longshot changes](longshot-hd-haptics-plus-changes.md) · [TotK changes](totk-hd-haptics-plus-changes.md) · [Longshot 4.1.0](longshot-4.1.0-changes.md) |
+| **3. HD Haptics+** | ~1–2 days | Feed player state (item, trigger pull, hits) to `TriggerDirector`; route game sounds into `renhdrum_game_audio_push` with `prefix=CLASS` rules and player-sound filtering. | [HD Haptics+ guide](hd-haptics-plus.md) · [Longshot changes](longshot-hd-haptics-plus-changes.md) · [TotK changes](totk-hd-haptics-plus-changes.md) · [Longshot 4.1.0](longshot-4.1.0-changes.md) · [Star Fox changes](starfox-spaceanimals-1.3.1-renhdrum-changes.md) |
 
 For exact function signatures and DLL compatibility rules, see the [C ABI Reference](c-abi-reference.md).
 
