@@ -1,5 +1,5 @@
 use crate::encoding::amfm::HdAmFmEncoding;
-use crate::encoding::standard::hd_encode_side;
+use crate::encoding::standard::{hd_encode_side, HD_NEUTRAL_SIDE};
 use std::sync::Arc;
 
 pub const AM_FM_PACKET_MS: i32 = 15;
@@ -158,7 +158,7 @@ fn am_fm_measure_code_segment(code: i32, high: bool) -> AmFmSegment {
 
 pub fn hd_am_fm_measure_segments() -> Vec<AmFmSegment> {
     const HOLD: i32 = HdAmFmEncoding::HOLD;
-    let neutral: [u8; 4] = [0x00, 0x01, 0x40, 0x40];
+    let neutral = HD_NEUTRAL_SIDE;
     let beep = am_fm_two_wave(0.0, 160.0, AM_FM_AMPLITUDE, 320.0);
     let amp = HdAmFmEncoding::amp7(AM_FM_AMPLITUDE);
 

@@ -83,6 +83,9 @@ pub const HD_BT_LEVELS: [HdBtLevel; 4] = [
     },
 ];
 
+/// Neutral (no vibration) side packet: the idle sample from dekuNukem/Switchbrew HD rumble data.
+pub const HD_NEUTRAL_SIDE: [u8; 4] = [0x00, 0x01, 0x40, 0x40];
+
 #[inline]
 pub fn hd_amp_index(amplitude: f32) -> usize {
     if !(amplitude > 0.0) {

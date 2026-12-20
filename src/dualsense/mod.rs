@@ -5,6 +5,7 @@ mod motor;
 #[cfg(test)]
 mod motor_replay;
 mod opus_codec;
+mod rng;
 pub mod settings;
 mod speaker;
 #[cfg(test)]

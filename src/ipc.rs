@@ -4,7 +4,7 @@
 //! The struct is exactly 4096 bytes (guardrail): new fields must come out of `_reserved`.
 //! Writer (App) publishes `config` with a seqlock on `config_sequence` (odd = writing).
 
-use crate::ffi::RenHdcConfig;
+use crate::ffi::{RawRenHdcConfig, RenHdcConfig};
 use crate::settings::RumbleConfigController;
 use std::path::PathBuf;
 use std::sync::atomic::{fence, AtomicU32, AtomicU64, Ordering};
@@ -232,10 +232,21 @@ impl RenHDrumSharedMemory {
                 std::hint::spin_loop();
                 continue;
             }
-            let c = unsafe { std::ptr::read_volatile(&self.config) };
+            // Byte-safe decode: the mapped bytes may hold anything in a `bool`
+            // slot (foreign writer, stale mapping), and reading them as `bool`
+            // directly is undefined behaviour. Read the raw bytes, then decode
+            // through the `u8` mirror, normalising every flag with `!= 0`.
+            let raw = unsafe {
+                std::ptr::read_volatile(
+                    std::ptr::addr_of!(self.config)
+                        .cast::<[u8; std::mem::size_of::<RenHdcConfig>()]>(),
+                )
+            };
             fence(Ordering::Acquire);
             if self.config_sequence.load(Ordering::Relaxed) == s1 {
-                return Some(c);
+                let mirror =
+                    unsafe { std::ptr::read_unaligned(raw.as_ptr().cast::<RawRenHdcConfig>()) };
+                return Some(mirror.into());
             }
         }
         None
@@ -270,7 +281,6 @@ mod win {
 
     static SHARED: AtomicPtr<RenHDrumSharedMemory> = AtomicPtr::new(std::ptr::null_mut());
     static LAST_TRY_MS: AtomicU64 = AtomicU64::new(0);
-    static LAST_SAMPLE_US: AtomicU64 = AtomicU64::new(0);
 
     fn now_ms() -> u64 {
         SystemTime::now()
@@ -348,15 +358,11 @@ mod win {
         s.telemetry
             .last_sample_amp
             .store((al.max(ah) * 100.0) as u32, Ordering::Relaxed);
-        let prev = LAST_SAMPLE_US.swap(now_us, Ordering::Relaxed);
-        let dt_us = if prev == 0 {
-            0
-        } else {
-            now_us.saturating_sub(prev) as u32
-        };
         s.record_blackbox_sample(BlackboxSampleEntry {
             timestamp_ms: (now_us / 1000) as u32,
-            dt_us,
+            // dt_us stays 0 on purpose: a process-wide "last sample" clock would
+            // mix the cadence of several pads calling this from different threads.
+            dt_us: 0,
             low_freq: fl,
             low_amp: al,
             high_freq: fh,
@@ -390,6 +396,12 @@ mod win {
         };
         unsafe {
             let dst = std::ptr::addr_of_mut!((*p).player1_status_utf8).cast::<u8>();
+            // First writer wins: with several pads connected, a controller that
+            // initialises later must not overwrite the status already published
+            // for pad 1 (single-pad behaviour in the App stays identical).
+            if dst.read_volatile() != 0 {
+                return;
+            }
             let n = status.len().min(255);
             std::ptr::copy_nonoverlapping(status.as_ptr(), dst, n);
             dst.add(n).write_volatile(0);
@@ -914,5 +926,32 @@ mod settings_path_tests {
     fn unix_without_any_directory_is_none() {
         assert_eq!(settings_dir_unix(None, None), None);
         assert_eq!(settings_dir_unix(os(""), os("")), None);
+    }
+}
+
+#[cfg(test)]
+mod read_config_byte_tests {
+    use super::*;
+
+    /// A foreign writer may leave any byte at all in a `bool` slot of the mapped
+    /// config; `read_config` must decode it as `true` (byte-safe mirror) instead
+    /// of reading an invalid `bool` (undefined behaviour).
+    #[test]
+    fn read_config_decodes_non_binary_bool_byte_as_true() {
+        let mut shmem: RenHDrumSharedMemory = unsafe { std::mem::zeroed() };
+        shmem.init();
+        let expected_bt_level = shmem.config.hd_rumble_bluetooth_level;
+        let expected_strong = shmem.config.strong_rumble;
+        let off = std::mem::offset_of!(RenHdcConfig, enable_hd_rumble);
+        assert_eq!(off, 0);
+        unsafe {
+            let slot = std::ptr::addr_of_mut!(shmem.config).cast::<u8>().add(off);
+            slot.write_volatile(0x02);
+        }
+        let c = shmem.read_config().expect("consistent read");
+        assert!(c.enable_hd_rumble);
+        // Untouched fields keep their initialised values (no collateral damage).
+        assert_eq!(c.hd_rumble_bluetooth_level, expected_bt_level);
+        assert_eq!(c.strong_rumble, expected_strong);
     }
 }

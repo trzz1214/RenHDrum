@@ -21,7 +21,7 @@ const BT_INTERVAL_US: i64 = 20_000;
 /// Base kick duration at default pitch (`pitch = 0`).
 const BASE_KICK_US: f32 = 50_000.0;
 const MIN_KICK_US: i64 = 30_000;
-/// Two-motor pads (plan 190 14a): trigger level is multiplied by this and folded into the grip
+/// Two-motor pads: trigger level is multiplied by this and folded into the grip
 /// on the same side, held for `MIN_KICK_US`. Tune after hand test.
 const FOLD_GAIN: f32 = 3.0;
 const MAX_KICK_US: i64 = 70_000;

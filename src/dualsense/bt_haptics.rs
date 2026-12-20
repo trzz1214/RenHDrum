@@ -83,13 +83,13 @@ impl DualSenseBtPacker {
     /// Averages the pulled 48 kHz block down to 32 stereo int8 frames. True when not silent.
     fn downsample(&self, pcm64: &mut [u8; DS5_BT_HAPTICS_FRAMES * 2]) -> bool {
         let mut signal = false;
-        let (blocks, _) = self
-            .pcm
-            .as_chunks::<{ DS5_BT_HAPTICS_DECIMATION * DUALSENSE_CHANNELS }>();
-        for (frame, block) in blocks.iter().enumerate() {
-            let (frames, _) = block.as_chunks::<DUALSENSE_CHANNELS>();
+        let block_len = DS5_BT_HAPTICS_DECIMATION * DUALSENSE_CHANNELS;
+        for (frame, block) in self.pcm.chunks_exact(block_len).enumerate() {
             for (side, channel) in [(0, DUALSENSE_LEFT_CHANNEL), (1, DUALSENSE_RIGHT_CHANNEL)] {
-                let mean = frames.iter().map(|f| f[channel]).sum::<f32>()
+                let mean = block
+                    .chunks_exact(DUALSENSE_CHANNELS)
+                    .map(|f| f[channel])
+                    .sum::<f32>()
                     / DS5_BT_HAPTICS_DECIMATION as f32;
                 let sample = (mean * 127.0).round().clamp(-128.0, 127.0) as i8;
                 pcm64[frame * 2 + side] = sample as u8;

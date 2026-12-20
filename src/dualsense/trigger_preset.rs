@@ -1,4 +1,4 @@
-//! Shared DualSense adaptive trigger presets (Tier 2, plan 140). Pure logic, no I/O, no heap allocation.
+//! Shared DualSense adaptive trigger presets (Tier 2). Pure logic, no I/O, no heap allocation.
 //!
 //! Fourteen semantic presets mapped onto the four official Sony DualSense trigger modes
 //! (`Off`, `Feedback`, `ZoneFeedback` / `SlopeFeedback`, `Weapon`, `Vibration`) via

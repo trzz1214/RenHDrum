@@ -170,9 +170,7 @@ impl ValveGripPacker {
                 (RIGHT_OFFSET, DUALSENSE_RIGHT_CHANNEL),
             ] {
                 let mean = block
-                    .as_chunks::<DUALSENSE_CHANNELS>()
-                    .0
-                    .iter()
+                    .chunks_exact(DUALSENSE_CHANNELS)
                     .map(|f| f[channel])
                     .sum::<f32>()
                     / decimation as f32;

@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::settings::HdRumbleSettings;
 
-pub const LATEST_FLAG: &str = "hdrumble_latest.txt"; // ponytail: núm đo; plan 103 mức 4 dùng lại
+pub const LATEST_FLAG: &str = "hdrumble_latest.txt"; // ponytail: measurement knob; sends the newest sample instead of the slot peak
 
-/// Pro 1 Switch 2 curve, set M (plan 191 5a): between set A and set B.
+/// Pro 1 Switch 2 curve, set M: between set A and set B.
 const PRO_DEFAULT: [f32; 5] = [0.004, 0.030, 0.240, 0.570, 0.975];
 
 pub(crate) fn flag_present_in(name: &str, dir: Option<&Path>) -> bool {
@@ -55,9 +55,9 @@ pub fn map_piecewise(amp: f32, t: f32, p1: f32, p2: f32, p3: f32, p4: f32) -> f3
     val.clamp(0.0, 1.0)
 }
 
-/// DualSense Switch 2 Mode 2, stage 1 of the plan 104 L1 law: noise floor only, `a <= 0.001 -> 0`,
+/// DualSense Switch 2 Mode 2, stage 1 of the amplitude law: noise floor only, `a <= 0.001 -> 0`,
 /// the rest passes through unchanged. The amplitude law `min(1, 3.5 * a^0.75)` is applied once,
-/// later, in `dualsense::haptics::make_side`; applying it here too doubles it (plan 105 bug).
+/// later, in `dualsense::haptics::make_side`; applying it here too doubles it.
 /// When nx2_mode != 2, returns inputs verbatim (Switch 1 remains 100% untouched).
 pub fn apply_dualsense_nx2(amp_low: f32, amp_high: f32) -> (f32, f32) {
     if get_nx2_mode() != 2 {
@@ -382,17 +382,18 @@ mod tests {
         assert_eq!(apply_xbox_nx2(0.05, 0.3), (0.05, 0.3));
     }
 
-    /// Replay table (printed, not asserted): `cargo test plan191_replay_table -- --nocapture`.
+    /// Replay table (printed, not asserted): `cargo test nx2_pro_curve_replay_table -- --ignored --nocapture`.
     /// B = old set B (no boost, defined here), M = `PRO_DEFAULT` (+1.2x boost as in `apply_pro_band`).
     #[test]
-    fn plan191_replay_table() {
+    #[ignore = "report"]
+    fn nx2_pro_curve_replay_table() {
         const SET_B: [f32; 5] = [0.004, 0.026, 0.170, 0.570, 0.975];
         for file in ["ref-pro-mkw.csv", "ref-pro-oot.csv"] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/xbox_traces")
                 .join(file);
             let Ok(text) = std::fs::read_to_string(&path) else {
-                println!("{file}: chờ bản ghi");
+                println!("{file}: waiting for recording");
                 continue;
             };
             // (t_us, side, raw_low, f_low)

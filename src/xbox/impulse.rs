@@ -1,4 +1,4 @@
-//! Xbox trigger-motor level from the DualSense trigger state machine (plan 138).
+//! Xbox trigger-motor level from the DualSense trigger state machine.
 //! Short, sharp pulse while the finger holds the trigger. Tune all of this after the hand test.
 
 use crate::dualsense::tri_trigger::{PulseKind, TRI_HEAVY_PULSE_MS, TRI_SHARP_PULSE_MS};

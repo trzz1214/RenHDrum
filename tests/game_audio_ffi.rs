@@ -183,9 +183,7 @@ fn game_audio_ffi_routing_null_safety_and_pcm_roundtrip() {
             RENHDRUM_OK
         );
         let ch1_peak = usb4ch
-            .as_chunks::<4>()
-            .0
-            .iter()
+            .chunks_exact(4)
             .map(|f| f[1].abs())
             .fold(0.0f32, f32::max);
         assert!(ch1_peak > 0.25 && ch1_peak <= 0.89, "ch1_peak={ch1_peak}");

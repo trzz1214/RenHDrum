@@ -21,7 +21,7 @@ pub const SYNC_FEED_MS: i32 = 8;
 pub const NO_QUEUE_FEED_MS: i32 = 4;
 pub const AM_FM_NO_QUEUE_GAP_MS: i32 = 10;
 pub const KEEP_ALIVE_TIMEOUT_MS: i32 = 150;
-/// Game sends no new sample for this long: the core pushes silence itself, so one stop packet goes out (DECISIONS 27/11).
+/// Game sends no new sample for this long: the core pushes silence itself, so one stop packet goes out.
 pub const SILENCE_WATCHDOG_MS: i64 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

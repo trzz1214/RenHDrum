@@ -9,7 +9,7 @@ pub const PRO2_REPORT_SIZE: usize = 64;
 
 const PRO2_DEFAULT_HIGH_FREQ_HZ: f32 = 160.0;
 const PRO2_DEFAULT_LOW_FREQ_HZ: f32 = 80.0;
-// 1 s without a push: same silence watchdog as the other pads (DECISIONS 27/11)
+// 1 s without a push: same silence watchdog as the other pads
 const PRO2_IDLE_TIMEOUT_US: i64 = 1_000_000;
 const PRO2_SLOTS_PER_REPORT: i64 = 3;
 const PRO2_SILENT_TRAIL_PACKETS: u8 = 3;
@@ -17,6 +17,7 @@ const SLOT_HISTORY: usize = 8;
 
 /// Converts frequency in Hz to 10-bit Switch 2 Pro HD Rumble 2 code (`0..=PRO2_FREQ_CODE_MAX`).
 /// Non-finite inputs fall back to `default_hz`.
+/// Code layout and the `96 * log2(f / 10)` mapping per BlueRetro `sw2.h` / Frizti/Fritchii#6.
 pub fn freq_code(hz: f32, default_hz: f32) -> u16 {
     let eff = if hz.is_finite() { hz } else { default_hz };
     let clamped_hz = (eff as f64).max(10.0);

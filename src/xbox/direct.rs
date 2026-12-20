@@ -1,4 +1,4 @@
-//! Xbox "Direct" mode (plan 120): the two bands of each Switch side drive the grip motors and
+//! Xbox "Direct" mode: the two bands of each Switch side drive the grip motors and
 //! the triggers straight, without the rotor model. Moved from lichii `renhdrum_pad.cpp`
 //! (same arithmetic). The host calls `push` per half sample and `tick` on its timer, and sends
 //! what they return. Settings come from the store: `gain`, `low_boost`, `xbox_strength`,

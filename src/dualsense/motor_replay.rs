@@ -129,7 +129,7 @@ fn replay_events(events: &[TraceEvent], nx2_mode: i32) -> MotorTraceMetrics {
         }
         dsp.fill_interleaved_f32(&mut buf);
 
-        for frame in buf.as_chunks::<DUALSENSE_CHANNELS>().0 {
+        for frame in buf.chunks_exact(DUALSENSE_CHANNELS) {
             metrics.peak_ch23 = metrics
                 .peak_ch23
                 .max(frame[DUALSENSE_LEFT_CHANNEL].abs())

@@ -6,6 +6,8 @@ use super::haptics::{
 };
 use crate::encoding::crisp_notes::HdSideSample;
 
+use super::rng::{xorshift32, xorshift_unit};
+
 pub(super) const SPEAKER_HP: [f64; 5] = [0.9639, -1.9279, 0.9639, -1.9266, 0.9292];
 const SPK_SLOT_MS: f32 = DUALSENSE_BUFFER_FRAMES as f32 * 1000.0 / DUALSENSE_SAMPLE_RATE as f32;
 
@@ -141,7 +143,7 @@ const SPK_VARIANTS_METAL: [GrainVariant; 4] = [
     },
 ];
 
-/// Speaker channel (plan 118 step 8a + plan 121 steps 4-5): the game's rumble is translated
+/// Speaker channel: the game's rumble is translated
 /// into short varied grains, friction/surface noise, steady music notes, rapid ticks, and footsteps.
 #[derive(Clone, Copy, Default)]
 struct Grain {
@@ -237,22 +239,6 @@ impl SpkCoefs {
             noise: smoothing_coef(25.0),
         }
     }
-}
-
-#[inline]
-fn xorshift32(s: &mut u32) -> u32 {
-    let mut x = *s;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    *s = x;
-    x
-}
-
-/// Uniform in [-1, 1].
-#[inline]
-fn xorshift_unit(s: &mut u32) -> f32 {
-    xorshift32(s) as f32 / 2_147_483_648.0 - 1.0
 }
 
 /// Uniform in [0, 1).
@@ -572,7 +558,7 @@ impl SpeakerSide {
 
         // Priority: note > rapid fire > footstep > metal (G3) > texture / gravel (G2) > rain / menu (G1).
         if self.note_active {
-            // music note: speaker stays silent (plan 123)
+            // music note: speaker stays silent
         } else if self.cooldown == 0 {
             if is_rapid {
                 if accel_ioi {

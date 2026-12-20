@@ -89,8 +89,7 @@ impl HdShortPulseCounter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const NEUTRAL: [u8; 4] = [0x00, 0x01, 0x40, 0x40];
+    use crate::encoding::standard::HD_NEUTRAL_SIDE;
 
     fn encode(amp_low: f32, freq_low: f32, amp_high: f32, freq_high: f32) -> [u8; 4] {
         let mut side = [0u8; 4];
@@ -134,26 +133,29 @@ mod tests {
     fn test_default_frequencies_are_held_after_a_neutral_packet() {
         // A neutral side holds 160 Hz (low) / 320 Hz (high): a pulse at those frequencies fits, others do not.
         assert!(HdShortPulseCounter::frequency_held(
-            &NEUTRAL,
+            &HD_NEUTRAL_SIDE,
             &encode(0.5, 160.0, 0.0, 0.0)
         ));
         assert!(HdShortPulseCounter::frequency_held(
-            &NEUTRAL,
+            &HD_NEUTRAL_SIDE,
             &encode(0.0, 0.0, 0.5, 320.0)
         ));
         assert!(HdShortPulseCounter::frequency_held(
-            &NEUTRAL,
+            &HD_NEUTRAL_SIDE,
             &encode(0.3, 160.0, 0.3, 320.0)
         ));
         assert!(!HdShortPulseCounter::frequency_held(
-            &NEUTRAL,
+            &HD_NEUTRAL_SIDE,
             &encode(0.5, 100.0, 0.0, 0.0)
         ));
         assert!(!HdShortPulseCounter::frequency_held(
-            &NEUTRAL,
+            &HD_NEUTRAL_SIDE,
             &encode(0.0, 0.0, 0.5, 640.0)
         ));
-        assert!(HdShortPulseCounter::frequency_held(&NEUTRAL, &NEUTRAL));
+        assert!(HdShortPulseCounter::frequency_held(
+            &HD_NEUTRAL_SIDE,
+            &HD_NEUTRAL_SIDE
+        ));
     }
 
     #[test]

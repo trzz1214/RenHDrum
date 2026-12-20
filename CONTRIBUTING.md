@@ -39,6 +39,7 @@ cargo build --release --manifest-path Cargo.toml
 ## Code Style & Licensing
 
 - All code, comments, documentation, and commit messages must be in clear English.
+- Comments tagged `ponytail:` mark a known limitation or hand-tuned value, to be revisited when measured.
 - By submitting a contribution, you agree that your work is dual-licensed under both the **MIT License** and the **Apache License, Version 2.0**.
 
 ## Development Assistance

@@ -33,7 +33,7 @@ pub const DUALSENSE_CHANNELS: usize = 4;
 pub const DUALSENSE_LEFT_CHANNEL: usize = 2; // channel 3: rear left actuator
 pub const DUALSENSE_RIGHT_CHANNEL: usize = 3; // channel 4: rear right actuator
 pub const DUALSENSE_BUFFER_FRAMES: usize = 256;
-/// Frames without a new target before the DSP goes silent: = `SILENCE_WATCHDOG_MS` (1 s) at 48 kHz (DECISIONS 27/11).
+/// Frames without a new target before the DSP goes silent: = `SILENCE_WATCHDOG_MS` (1 s) at 48 kHz.
 pub const DS_SILENCE_WATCHDOG_FRAMES: u32 = 48_000;
 pub const DUALSENSE_SMOOTHING_MS: f64 = 4.0;
 pub const DUALSENSE_MIN_FREQUENCY: f32 = 20.0;
@@ -53,7 +53,7 @@ pub fn curve(amplitude: f32) -> f32 {
     }
 }
 
-/// DualSense Switch 2 Mode 2 amplitude law (plan 104 L1): `a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`.
+/// DualSense Switch 2 Mode 2 amplitude law: `a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`.
 #[inline]
 pub(crate) fn mode2_amp(a: f32) -> f32 {
     if a <= 0.001 {

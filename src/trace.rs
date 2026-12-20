@@ -132,7 +132,7 @@ impl RumbleTrace {
         ));
     }
 
-    /// Synthesized-effects event (plan 186): `FX,<t_us>,<event>,<args...>`, replayed by `fx::replay`.
+    /// Synthesized-effects event: `FX,<t_us>,<event>,<args...>`, replayed by `fx::replay`.
     pub fn log_fx(&mut self, t_us: i64, ev: std::fmt::Arguments) {
         self.line(format_args!(
             "FX,{t_us},{ev}

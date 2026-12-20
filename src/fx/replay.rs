@@ -1,4 +1,4 @@
-//! Replay of `FX,` trace lines (plan 186): rebuilds the mixed sample stream on the 5 ms grid.
+//! Replay of `FX,` trace lines: rebuilds the mixed sample stream on the 5 ms grid.
 //! Game samples are not in the trace, so the replay is fx only (game = silent).
 
 use super::Fx;

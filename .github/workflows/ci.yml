@@ -30,6 +30,14 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      - name: Check comment hygiene
+        shell: bash
+        run: |
+          if grep -rniE "plan [0-9]+|Table [0-9]+[A-Z]? #|DECISIONS [0-9]|owner test" src include; then
+            echo "Private plan/table references found; replace them with technical rationale or a public source." >&2
+            exit 1
+          fi
+
       - name: Check code formatting
         run: cargo fmt --all --check
 
@@ -154,3 +162,16 @@ jobs:
           .\minimal_tick_loop.exe
           cl.exe /nologo /Iinclude examples\c\fx_mix_loop.c /link /LIBPATH:target\release renhdrum.dll.lib /out:fx_mix_loop.exe
           .\fx_mix_loop.exe
+
+  msrv:
+    name: MSRV (1.87)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (MSRV 1.87)
+        uses: dtolnay/rust-toolchain@1.87
+
+      - name: Check all targets with MSRV
+        run: cargo check --all-targets

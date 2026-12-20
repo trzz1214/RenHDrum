@@ -29,13 +29,13 @@ const SAMPLE_RATE: f64 = DUALSENSE_SAMPLE_RATE as f64;
 const MAX_VOICES: usize = 16;
 /// ~170.7 ms per voice at 48 kHz; keeps latency bounded without heap growth after first push.
 const VOICE_RING_CAP: usize = 8192;
-/// Voices without a new push for > 100 ms expire (plan 162B step 5).
+/// Voices without a new push for > 100 ms expire.
 const VOICE_TIMEOUT_FRAMES: u32 = 4800;
 /// Same PICKUP / UI class retriggered within 60 ms gets -6 dB attenuation.
 const ANTI_SPAM_WINDOW_FRAMES: u64 = 2880;
 /// 10^(-6/20)
 const ANTI_SPAM_GAIN: f64 = 0.501_187_233_627_272_2;
-/// 10^(-9/20) priority ducking (~ -9 dB, N1 Table B / plan 162B step 5).
+/// 10^(-9/20) priority ducking (~ -9 dB) on the lower-priority voice.
 const DUCK_GAIN: f64 = 0.354_813_389_233_575_47;
 const DUCK_ATTACK_MS: f64 = 2.0;
 const DUCK_RELEASE_FRAMES: f64 = 7200.0; // 150 ms at 48 kHz

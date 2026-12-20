@@ -1,4 +1,4 @@
-//! Settings table + value store (plan 120). Hosts draw their settings page from `renhdrum_options`
+//! Settings table + value store. Hosts draw their settings page from `renhdrum_options`
 //! and keep values in a `RenHdcStore`; `renhdrum_store_to_config` turns them into `RenHdcConfig`.
 //! `RenHdcConfig` (48 bytes, IPC) is unchanged.
 #![allow(clippy::missing_safety_doc)]
@@ -116,7 +116,7 @@ const I_DS_SND_DRIFT: usize = 36;
 /// Appended last so older row indexes stay put. CHOICE 0..=3 = 25 / 50 / 75 / 100 %.
 #[cfg(test)]
 const I_DS_TRIGGER_STRENGTH: usize = 37;
-/// DualShock 4 rows, appended after the trigger strength (plan 190).
+/// DualShock 4 rows, appended after the trigger strength.
 #[cfg(test)]
 const I_DS4_ENABLED: usize = 38;
 

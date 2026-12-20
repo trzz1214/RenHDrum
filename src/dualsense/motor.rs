@@ -4,43 +4,45 @@ use super::haptics::{
 };
 use crate::encoding::crisp_notes::HdSideSample;
 
+use super::rng::xorshift_unit;
+
 const MOTOR_SLOT_MS: f32 = DUALSENSE_BUFFER_FRAMES as f32 * 1000.0 / DUALSENSE_SAMPLE_RATE as f32;
 
-/// Table 122A #1: DualSense body resonance target for heavy impacts and explosions.
+/// DualSense body resonance target for heavy impacts and explosions.
 const MOTOR_BODY_HZ: f32 = 75.0;
-/// Table 122A #2: upper bound on low-band frequency for shifting (protects Wonder bass notes).
+/// Upper bound on low-band frequency for shifting (protects Wonder bass notes).
 const MOTOR_SHIFT_MAX_FL: f32 = 220.0;
-/// Table 122A #3: minimum raw low-band amplitude to detect a heavy impact.
+/// Minimum raw low-band amplitude to detect a heavy impact.
 const MOTOR_HEAVY_AL: f32 = 0.30;
-/// Table 122A #4: minimum low-band rise over 2 slots (~10.7 ms) for a sudden onset.
+/// Minimum low-band rise over 2 slots (~10.7 ms) for a sudden onset.
 const MOTOR_HEAVY_RISE: f32 = 0.12;
-/// Table 122A #5: upper bound on `ah / (al + ah)` so low-band energy dominates.
+/// Upper bound on `ah / (al + ah)` so low-band energy dominates.
 const MOTOR_HEAVY_RHL: f32 = 0.40;
-/// Table 122A #6: keep heavy shift while `al >= 0.5 * peak`, up to 150 ms.
+/// Keep heavy shift while `al >= 0.5 * peak`, up to 150 ms.
 const MOTOR_HEAVY_HOLD_FRAC: f32 = 0.5;
 const MOTOR_HEAVY_HOLD_MAX_MS: f32 = 150.0;
 const MOTOR_HEAVY_HOLD_MAX_SLOTS: u32 = (MOTOR_HEAVY_HOLD_MAX_MS / MOTOR_SLOT_MS) as u32;
-/// Table 122A #7: one-pole glide time constant (ms) for low-band frequency when `w > 0`.
+/// One-pole glide time constant (ms) for low-band frequency when `w > 0`.
 pub(super) const MOTOR_GLIDE_MS: f64 = 15.0;
-/// Table 122A #8: linear release time (ms) back to game frequency after heavy hold ends.
+/// Linear release time (ms) back to game frequency after heavy hold ends.
 const MOTOR_RELEASE_MS: f32 = 60.0;
-/// Table 122A #9: heavy-hit low-band amplitude multiplier (1.0 = keep game amplitude).
+/// Heavy-hit low-band amplitude multiplier (1.0 = keep game amplitude).
 const MOTOR_HEAVY_GAIN: f32 = 1.0;
-/// Table 122A #8 (boom): linear release time (ms) after an explosion ends.
+/// Boom: linear release time (ms) after an explosion ends.
 const MOTOR_BOOM_RELEASE_MS: f32 = 120.0;
-/// Plan 122B #6 (updated from 122A #10): minimum raw low-band amplitude on both sides to enter explosion state.
+/// Minimum raw low-band amplitude on both sides to enter explosion state.
 const MOTOR_BOOM_AL: f32 = 0.70;
-/// Table 122A #10: upper bound on raw low-band frequency on both sides for explosion detection.
+/// Upper bound on raw low-band frequency on both sides for explosion detection.
 const MOTOR_BOOM_MAX_FL: f32 = 200.0;
 /// Step 3: minimum raw low-band amplitude on both sides to keep holding an active explosion.
 const MOTOR_BOOM_HOLD_AL: f32 = 0.20;
-/// Table 122A #11: minimum continuous duration (ms) for an explosion.
+/// Minimum continuous duration (ms) for an explosion.
 const MOTOR_BOOM_MIN_MS: f32 = 200.0;
 /// Step 3: linear attack time (ms) for `w_boom` once triggered.
 const MOTOR_BOOM_ATTACK_MS: f32 = 50.0;
-/// Table 122A #12: low-band drive before soft-clipping (`tanh`) during explosions.
+/// Low-band drive before soft-clipping (`tanh`) during explosions.
 pub(super) const MOTOR_BOOM_DRIVE: f32 = 1.25;
-/// Table 122A #13: filtered rumble noise amplitude scale (`MOTOR_BOOM_NOISE * a_L * w_boom`).
+/// Filtered rumble noise amplitude scale (`MOTOR_BOOM_NOISE * a_L * w_boom`).
 pub(super) const MOTOR_BOOM_NOISE: f32 = 0.15;
 /// Precomputed RBJ 2-pole band-pass (50-130 Hz, 0 dB peak at f0 = sqrt(50*130) Hz, fs = 48 kHz):
 /// [b0, b1, b2, a1, a2].
@@ -56,21 +58,6 @@ const MOTOR_BOOM_BP: [f64; 5] = [
 const MOTOR_BOOM_NOISE_NORM: f64 = 13.856;
 const MOTOR_BOOM_SEED_LEFT: u32 = 0xA341_316C;
 const MOTOR_BOOM_SEED_RIGHT: u32 = 0xC801_3EA4;
-
-#[inline]
-fn xorshift32(s: &mut u32) -> u32 {
-    let mut x = *s;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    *s = x;
-    x
-}
-
-#[inline]
-fn xorshift_unit(s: &mut u32) -> f32 {
-    xorshift32(s) as f32 / 2_147_483_648.0 - 1.0
-}
 
 #[inline]
 fn clean_raw(raw: &HdSideSample) -> (f32, f32, f32) {
@@ -455,12 +442,7 @@ mod tests {
             dsp_toggled.set_speaker(0);
             let out_toggled = run_slots_and_collect(&mut dsp_toggled, &slots);
 
-            for (i, frame) in out_off
-                .as_chunks::<DUALSENSE_CHANNELS>()
-                .0
-                .iter()
-                .enumerate()
-            {
+            for (i, frame) in out_off.chunks_exact(DUALSENSE_CHANNELS).enumerate() {
                 assert_eq!(
                     frame[DUALSENSE_LEFT_CHANNEL].to_bits(),
                     expected[i * 2].to_bits(),
@@ -553,10 +535,8 @@ mod tests {
             assert!(!mr.last_fired_heavy);
 
             for (fo, fz) in buf_on
-                .as_chunks::<DUALSENSE_CHANNELS>()
-                .0
-                .iter()
-                .zip(buf_off.as_chunks::<DUALSENSE_CHANNELS>().0.iter())
+                .chunks_exact(DUALSENSE_CHANNELS)
+                .zip(buf_off.chunks_exact(DUALSENSE_CHANNELS))
             {
                 assert_eq!(
                     fo[DUALSENSE_LEFT_CHANNEL].to_bits(),
@@ -647,10 +627,8 @@ mod tests {
         assert_eq!(mr.effective_w(), 0.0);
 
         for (i, (fo, fz)) in out_on
-            .as_chunks::<DUALSENSE_CHANNELS>()
-            .0
-            .iter()
-            .zip(out_off.as_chunks::<DUALSENSE_CHANNELS>().0.iter())
+            .chunks_exact(DUALSENSE_CHANNELS)
+            .zip(out_off.chunks_exact(DUALSENSE_CHANNELS))
             .enumerate()
         {
             assert_eq!(
@@ -681,14 +659,10 @@ mod tests {
                 let mut dsp = DualSenseHapticsDsp::new(100, crisp);
                 dsp.set_speaker(HD_HAPTICS_SPEAKER_PERCENT);
                 let out = run_slots_and_collect(&mut dsp, &slots);
-                let peak = out
-                    .as_chunks::<DUALSENSE_CHANNELS>()
-                    .0
-                    .iter()
-                    .fold(0.0f32, |m, f| {
-                        m.max(f[DUALSENSE_LEFT_CHANNEL].abs())
-                            .max(f[DUALSENSE_RIGHT_CHANNEL].abs())
-                    });
+                let peak = out.chunks_exact(DUALSENSE_CHANNELS).fold(0.0f32, |m, f| {
+                    m.max(f[DUALSENSE_LEFT_CHANNEL].abs())
+                        .max(f[DUALSENSE_RIGHT_CHANNEL].abs())
+                });
                 assert!(
                     peak <= DUALSENSE_OUTPUT_CEILING,
                     "mode={mode} crisp={crisp} peak {peak} > {DUALSENSE_OUTPUT_CEILING}"
@@ -719,7 +693,7 @@ mod tests {
         for slot in 0..75 {
             dsp.set_target(0.75, 110.0, 0.05, 320.0, 0.75, 110.0, 0.05, 320.0);
             dsp.fill_interleaved_f32(&mut buf);
-            for frame in buf.as_chunks::<DUALSENSE_CHANNELS>().0 {
+            for frame in buf.chunks_exact(DUALSENSE_CHANNELS) {
                 peak = peak
                     .max(frame[DUALSENSE_LEFT_CHANNEL].abs())
                     .max(frame[DUALSENSE_RIGHT_CHANNEL].abs());
@@ -849,10 +823,8 @@ mod tests {
             assert_eq!(mr.effective_shift_w(), 0.0);
 
             for (fo, fz) in buf_on
-                .as_chunks::<DUALSENSE_CHANNELS>()
-                .0
-                .iter()
-                .zip(buf_off.as_chunks::<DUALSENSE_CHANNELS>().0.iter())
+                .chunks_exact(DUALSENSE_CHANNELS)
+                .zip(buf_off.chunks_exact(DUALSENSE_CHANNELS))
             {
                 assert_eq!(
                     fo[DUALSENSE_LEFT_CHANNEL].to_bits(),
@@ -936,7 +908,7 @@ mod tests {
 
     #[test]
     fn test_boom_noise_level_matches_table() {
-        // Table #13: noise ≈ 0.15 * a_L (RMS of unit white noise, 1/√3) after the band-pass.
+        // Noise ≈ 0.15 * a_L (RMS of unit white noise, 1/√3) after the band-pass.
         let mut m = MotorStudio {
             w_boom_eff: 1.0,
             raw_al: 0.4,
@@ -998,10 +970,8 @@ mod tests {
                 saw_boom_w1 = true;
             }
             for (i, (fo, fz)) in buf_on
-                .as_chunks::<DUALSENSE_CHANNELS>()
-                .0
-                .iter()
-                .zip(buf_off.as_chunks::<DUALSENSE_CHANNELS>().0.iter())
+                .chunks_exact(DUALSENSE_CHANNELS)
+                .zip(buf_off.chunks_exact(DUALSENSE_CHANNELS))
                 .enumerate()
             {
                 assert_eq!(

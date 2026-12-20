@@ -45,7 +45,7 @@ pub(crate) fn ffi_guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
 pub struct RenHdcSettings {
     pub enabled: bool,
     pub usb_interval_ms: i32,
-    /// 1-4 (4 = Compatible, default).
+    /// 1-4 (1 = default when config is NULL; the Standard preset / options set 4).
     pub bluetooth_level: i32,
     pub usb_auto_slow: bool,
     pub sync_to_input: bool,
@@ -221,6 +221,146 @@ impl From<&RumbleConfigController> for RenHdcConfig {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Byte-safe decoding of host-supplied (C/C#) config structs.
+//
+// A host may store any byte at all in a `bool` slot; reading such bytes
+// directly as `bool` is undefined behaviour unless the value is 0 or 1. The
+// mirrors below have the identical `repr(C)` layout but use `u8` for every
+// flag, so any byte pattern decodes legally; conversion normalises with
+// `!= 0`. Field order must match the originals exactly (const asserts +
+// round-trip unit test below catch any drift).
+// ---------------------------------------------------------------------------
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RawRenHdcConfig {
+    pub enable_hd_rumble: u8,
+    pub hd_rumble_usb_interval_ms: i32,
+    pub hd_rumble_bluetooth_level: i32,
+    pub hd_rumble_usb_auto_slow: u8,
+    pub hd_rumble_experimental_usb_no_queue: u8,
+    pub hd_rumble_experimental_envelope_5ms: u8,
+    pub hd_rumble_experimental_frequency_in_packet: u8,
+    pub hd_rumble_experimental_frequency_both_bands: u8,
+    pub hd_rumble_experimental_bt_after_input: u8,
+    pub hd_rumble_experimental_bt_fast: u8,
+    pub hd_rumble_experimental_crisp_notes: u8,
+    pub hd_rumble_experimental_bt_crisp_notes: u8,
+    pub hd_rumble_experimental_sync_to_input: u8,
+    pub hd_rumble_experimental_click_pulse: u8,
+    pub hd_rumble_experimental_sync_bluetooth: u8,
+    pub hd_rumble_sync_auto_slow: u8,
+    pub strong_rumble: f32,
+    pub weak_rumble: f32,
+    pub enable_rumble: u8,
+    pub enable_adaptive_triggers: u8,
+    pub enable_dualsense_haptics: u8,
+    pub dualsense_haptics_volume: i32,
+    pub dualsense_crisp_notes: u8,
+    pub dualsense_bt_crisp_notes: u8,
+    pub dualsense_hd_haptics_off: u8,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RawRenHdcSettings {
+    pub enabled: u8,
+    pub usb_interval_ms: i32,
+    pub bluetooth_level: i32,
+    pub usb_auto_slow: u8,
+    pub sync_to_input: u8,
+    pub click_pulse: u8,
+    pub sync_bluetooth: u8,
+    pub usb_no_queue: u8,
+    pub usb_pause_ms: i32,
+    pub envelope_5ms: u8,
+    pub frequency_in_packet: u8,
+    pub frequency_both_bands: u8,
+    pub bt_after_input: u8,
+    pub crisp_notes: u8,
+    pub bt_crisp_notes: u8,
+    pub bt_fast: u8,
+}
+
+const _: () =
+    assert!(std::mem::size_of::<RawRenHdcConfig>() == std::mem::size_of::<RenHdcConfig>());
+const _: () =
+    assert!(std::mem::size_of::<RawRenHdcSettings>() == std::mem::size_of::<RenHdcSettings>());
+
+impl From<RawRenHdcConfig> for RenHdcConfig {
+    fn from(r: RawRenHdcConfig) -> Self {
+        Self {
+            enable_hd_rumble: r.enable_hd_rumble != 0,
+            hd_rumble_usb_interval_ms: r.hd_rumble_usb_interval_ms,
+            hd_rumble_bluetooth_level: r.hd_rumble_bluetooth_level,
+            hd_rumble_usb_auto_slow: r.hd_rumble_usb_auto_slow != 0,
+            hd_rumble_experimental_usb_no_queue: r.hd_rumble_experimental_usb_no_queue != 0,
+            hd_rumble_experimental_envelope_5ms: r.hd_rumble_experimental_envelope_5ms != 0,
+            hd_rumble_experimental_frequency_in_packet: r
+                .hd_rumble_experimental_frequency_in_packet
+                != 0,
+            hd_rumble_experimental_frequency_both_bands: r
+                .hd_rumble_experimental_frequency_both_bands
+                != 0,
+            hd_rumble_experimental_bt_after_input: r.hd_rumble_experimental_bt_after_input != 0,
+            hd_rumble_experimental_bt_fast: r.hd_rumble_experimental_bt_fast != 0,
+            hd_rumble_experimental_crisp_notes: r.hd_rumble_experimental_crisp_notes != 0,
+            hd_rumble_experimental_bt_crisp_notes: r.hd_rumble_experimental_bt_crisp_notes != 0,
+            hd_rumble_experimental_sync_to_input: r.hd_rumble_experimental_sync_to_input != 0,
+            hd_rumble_experimental_click_pulse: r.hd_rumble_experimental_click_pulse != 0,
+            hd_rumble_experimental_sync_bluetooth: r.hd_rumble_experimental_sync_bluetooth != 0,
+            hd_rumble_sync_auto_slow: r.hd_rumble_sync_auto_slow != 0,
+            strong_rumble: r.strong_rumble,
+            weak_rumble: r.weak_rumble,
+            enable_rumble: r.enable_rumble != 0,
+            enable_adaptive_triggers: r.enable_adaptive_triggers != 0,
+            enable_dualsense_haptics: r.enable_dualsense_haptics != 0,
+            dualsense_haptics_volume: r.dualsense_haptics_volume,
+            dualsense_crisp_notes: r.dualsense_crisp_notes != 0,
+            dualsense_bt_crisp_notes: r.dualsense_bt_crisp_notes != 0,
+            dualsense_hd_haptics_off: r.dualsense_hd_haptics_off != 0,
+        }
+    }
+}
+
+impl From<RawRenHdcSettings> for RenHdcSettings {
+    fn from(r: RawRenHdcSettings) -> Self {
+        Self {
+            enabled: r.enabled != 0,
+            usb_interval_ms: r.usb_interval_ms,
+            bluetooth_level: r.bluetooth_level,
+            usb_auto_slow: r.usb_auto_slow != 0,
+            sync_to_input: r.sync_to_input != 0,
+            click_pulse: r.click_pulse != 0,
+            sync_bluetooth: r.sync_bluetooth != 0,
+            usb_no_queue: r.usb_no_queue != 0,
+            usb_pause_ms: r.usb_pause_ms,
+            envelope_5ms: r.envelope_5ms != 0,
+            frequency_in_packet: r.frequency_in_packet != 0,
+            frequency_both_bands: r.frequency_both_bands != 0,
+            bt_after_input: r.bt_after_input != 0,
+            crisp_notes: r.crisp_notes != 0,
+            bt_crisp_notes: r.bt_crisp_notes != 0,
+            bt_fast: r.bt_fast != 0,
+        }
+    }
+}
+
+/// Reads a host-supplied `RenHdcConfig` through the `u8` mirror: any byte in a
+/// `bool` slot decodes legally, flags normalise with `!= 0`.
+pub(crate) unsafe fn read_config_sanitized(ptr: *const RenHdcConfig) -> RenHdcConfig {
+    let raw = std::ptr::read_unaligned(ptr.cast::<RawRenHdcConfig>());
+    raw.into()
+}
+
+/// Reads a host-supplied `RenHdcSettings` through the `u8` mirror: any byte in a
+/// `bool` slot decodes legally, flags normalise with `!= 0`.
+pub(crate) unsafe fn read_settings_sanitized(ptr: *const RenHdcSettings) -> RenHdcSettings {
+    let raw = std::ptr::read_unaligned(ptr.cast::<RawRenHdcSettings>());
+    raw.into()
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenHdSideSample {
@@ -277,7 +417,7 @@ pub unsafe extern "C" fn renhdrum_settings_resolve(
         let c_opt = if let Some(ref a) = app {
             Some(RumbleConfigController::from(a))
         } else if !config.is_null() {
-            Some(RumbleConfigController::from(&*config))
+            Some(RumbleConfigController::from(&read_config_sanitized(config)))
         } else {
             None
         };
@@ -299,7 +439,7 @@ pub unsafe extern "C" fn renhdrum_settings_resolve_pure(
         let c_opt = if config.is_null() {
             None
         } else {
-            Some(RumbleConfigController::from(&*config))
+            Some(RumbleConfigController::from(&read_config_sanitized(config)))
         };
         let resolved = HdRumbleSettings::resolve_with_dir(c_opt.as_ref(), None, false);
         *out_settings = RenHdcSettings::from(&resolved);
@@ -319,7 +459,7 @@ pub unsafe extern "C" fn renhdrum_preset_apply(kind: i32, config: *mut RenHdcCon
             2 => HdRumblePresetKind::Custom,
             _ => return RENHDRUM_ERR_INVALID_ARG,
         };
-        let mut controller = RumbleConfigController::from(&*config);
+        let mut controller = RumbleConfigController::from(&read_config_sanitized(config));
         HdRumblePreset::apply(preset_kind, &mut controller);
         *config = RenHdcConfig::from(&controller);
         RENHDRUM_OK
@@ -335,7 +475,7 @@ pub unsafe extern "C" fn renhdrum_preset_detect(
         if config.is_null() || out_kind.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
-        let controller = RumbleConfigController::from(&*config);
+        let controller = RumbleConfigController::from(&read_config_sanitized(config));
         let detected = HdRumblePreset::detect(&controller);
         *out_kind = detected as i32;
         RENHDRUM_OK
@@ -865,7 +1005,7 @@ pub unsafe extern "C" fn renhdrum_engine_apply_settings(
         if engine.is_null() || settings.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
-        let s: HdRumbleSettings = (&*settings).into();
+        let s = HdRumbleSettings::from(&read_settings_sanitized(settings));
         {
             let mut guard = lock_recover(&(*engine).inner);
             guard.apply_settings(&s);
@@ -1217,7 +1357,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_speaker(
     })
 }
 
-/// Vibration-reactive trigger state machine (plan 118). One handle per trigger.
+/// Vibration-reactive trigger state machine. One handle per trigger.
 pub struct RenHdcTriTrigger {
     inner: std::sync::Mutex<crate::dualsense::TriTrigger>,
     /// Last Xbox level returned by `renhdrum_tri_trigger_update_xbox` (same lock as `inner`).
@@ -1335,7 +1475,7 @@ pub unsafe extern "C" fn renhdrum_tri_trigger_note_action(h: *mut RenHdcTriTrigg
     });
 }
 
-/// Shared adaptive trigger preset state machine (Tier 2, plan 140). One handle per trigger.
+/// Shared adaptive trigger preset state machine (Tier 2). One handle per trigger.
 pub struct RenHdcTriggerPreset {
     inner: std::sync::Mutex<crate::dualsense::TriggerPreset>,
 }
@@ -1417,7 +1557,7 @@ pub unsafe extern "C" fn renhdrum_trigger_preset_tick(
     })
 }
 
-/// High-level adaptive trigger director (Plan 162B). Manages L2 (`side = 0`) and R2 (`side = 1`).
+/// High-level adaptive trigger director. Manages L2 (`side = 0`) and R2 (`side = 1`).
 pub struct RenHdcTriggerDirector {
     inner: std::sync::Mutex<crate::dualsense::TriggerDirector>,
 }
@@ -2321,7 +2461,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_evaluate_triggers(
     })
 }
 
-/// Synthesized effects (Plan 186). Wraps `crate::fx::Fx` behind a mutex like the other handles.
+/// Synthesized effects. Wraps `crate::fx::Fx` behind a mutex like the other handles.
 pub struct RenHdcFx {
     inner: std::sync::Mutex<crate::fx::Fx>,
     trace: Option<std::sync::Mutex<crate::trace::RumbleTrace>>,
@@ -3482,6 +3622,77 @@ FX,0,play,0,0.8,-0.5,0.6
         assert!(!ctrl.dualsense_hd_haptics_off);
         let ffi_cfg = RenHdcConfig::from(&ctrl);
         assert!(!ffi_cfg.dualsense_hd_haptics_off);
+    }
+
+    #[test]
+    fn sanitized_mirror_roundtrips_every_field() {
+        // Every field gets a distinct value, so any mirror field-order or
+        // padding drift changes the round-trip result.
+        let cfg = RenHdcConfig {
+            enable_hd_rumble: true,
+            hd_rumble_usb_interval_ms: 11,
+            hd_rumble_bluetooth_level: 12,
+            hd_rumble_usb_auto_slow: false,
+            hd_rumble_experimental_usb_no_queue: true,
+            hd_rumble_experimental_envelope_5ms: false,
+            hd_rumble_experimental_frequency_in_packet: true,
+            hd_rumble_experimental_frequency_both_bands: false,
+            hd_rumble_experimental_bt_after_input: true,
+            hd_rumble_experimental_bt_fast: false,
+            hd_rumble_experimental_crisp_notes: true,
+            hd_rumble_experimental_bt_crisp_notes: false,
+            hd_rumble_experimental_sync_to_input: true,
+            hd_rumble_experimental_click_pulse: false,
+            hd_rumble_experimental_sync_bluetooth: true,
+            hd_rumble_sync_auto_slow: false,
+            strong_rumble: 0.25,
+            weak_rumble: 0.5,
+            enable_rumble: true,
+            enable_adaptive_triggers: false,
+            enable_dualsense_haptics: true,
+            dualsense_haptics_volume: 70,
+            dualsense_crisp_notes: false,
+            dualsense_bt_crisp_notes: true,
+            dualsense_hd_haptics_off: false,
+        };
+        let back = unsafe { read_config_sanitized(&cfg as *const RenHdcConfig) };
+        assert_eq!(back, cfg);
+
+        let s = RenHdcSettings {
+            enabled: true,
+            usb_interval_ms: 101,
+            bluetooth_level: 4,
+            usb_auto_slow: false,
+            sync_to_input: true,
+            click_pulse: false,
+            sync_bluetooth: true,
+            usb_no_queue: false,
+            usb_pause_ms: 202,
+            envelope_5ms: true,
+            frequency_in_packet: false,
+            frequency_both_bands: true,
+            bt_after_input: false,
+            crisp_notes: true,
+            bt_crisp_notes: false,
+            bt_fast: true,
+        };
+        let back_s = unsafe { read_settings_sanitized(&s as *const RenHdcSettings) };
+        assert_eq!(back_s, s);
+    }
+
+    #[test]
+    fn sanitized_decode_treats_non_binary_bool_bytes_as_true() {
+        // A host that stores 0x02 / 0xFF in a flag slot must decode as true
+        // instead of invoking undefined behaviour on an invalid `bool`.
+        let mut buf = [0u8; std::mem::size_of::<RenHdcConfig>()];
+        buf[std::mem::offset_of!(RenHdcConfig, enable_hd_rumble)] = 0x02;
+        buf[std::mem::offset_of!(RenHdcConfig, enable_rumble)] = 0xFF;
+        let cfg = unsafe { read_config_sanitized(buf.as_ptr().cast::<RenHdcConfig>()) };
+        assert!(cfg.enable_hd_rumble);
+        assert!(cfg.enable_rumble);
+        // Untouched 0x00 bytes stay false (no collateral damage).
+        assert!(!cfg.hd_rumble_usb_auto_slow);
+        assert!(!cfg.dualsense_hd_haptics_off);
     }
 
     #[test]

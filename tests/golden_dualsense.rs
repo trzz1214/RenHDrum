@@ -35,9 +35,10 @@ fn run(scenario: &str, chunk: usize) -> Vec<(String, Vec<f32>)> {
                 while left > 0 {
                     let frames = left.min(chunk);
                     dsp.fill_interleaved_f32(&mut buf[..frames * DUALSENSE_CHANNELS]);
-                    for frame in buf[..frames * DUALSENSE_CHANNELS]
-                        .as_chunks::<DUALSENSE_CHANNELS>()
-                        .0
+                    // `chunks_exact` instead of `as_chunks` (stable since 1.88) to
+                    // keep the MSRV 1.87 promise; the buffer is an exact multiple of
+                    // the channel count, so the frame iteration is identical.
+                    for frame in buf[..frames * DUALSENSE_CHANNELS].chunks_exact(DUALSENSE_CHANNELS)
                     {
                         out.push(frame[DUALSENSE_LEFT_CHANNEL]);
                         out.push(frame[DUALSENSE_RIGHT_CHANNEL]);
@@ -62,10 +63,8 @@ fn dualsense_matches_ryuhdr_golden() {
         for (name, ours) in run(&scenario, chunk) {
             let bytes = std::fs::read(dir.join(format!("{name}.f32"))).unwrap();
             let gold: Vec<f32> = bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
+                .chunks_exact(4)
+                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect();
             assert_eq!(ours.len(), gold.len(), "{name}: frame count");
             assert!(

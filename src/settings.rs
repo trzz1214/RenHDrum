@@ -104,7 +104,7 @@ impl Default for RumbleConfigController {
             enable_dualsense_haptics: true,
             dualsense_haptics_volume: Self::DEFAULT_DUALSENSE_HAPTICS_VOLUME,
             dualsense_crisp_notes: true,
-            // Over Bluetooth the 3 kHz s8 stream over-drives the accent (owner test 29/10): off by default
+            // Over Bluetooth the 3 kHz s8 stream over-drives the accent: off by default
             dualsense_bt_crisp_notes: false,
             dualsense_hd_haptics_off: false,
         }

@@ -1,4 +1,4 @@
-//! Vibration-reactive adaptive trigger (plan 118, extended by plan 122B). Pure logic, no I/O.
+//! Vibration-reactive adaptive trigger. Pure logic, no I/O.
 //!
 //! One state machine per trigger. While the trigger is held, rumble on that side is
 //! classified into three tactile effects (sharp/parry, heavy hit, explosion) while

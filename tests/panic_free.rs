@@ -84,6 +84,28 @@ fn game_audio_bad_push() {
     for len in [0usize, 1, 3, 4, 5, 255, 257] {
         let mut out = vec![0f32; len];
         d.fill_interleaved_f32(&mut out);
+        assert!(
+            out.iter().all(|v| v.is_finite()),
+            "fill_interleaved_f32 emitted NaN/Inf for buffer length {len}"
+        );
+    }
+}
+
+#[test]
+fn dsp_output_samples_are_finite() {
+    let mut d = DualSenseHapticsDsp::new(100, true);
+    let frames = renhdrum::dualsense::DUALSENSE_BUFFER_FRAMES;
+    let channels = renhdrum::dualsense::DUALSENSE_CHANNELS;
+    let mut out = vec![0f32; frames * channels];
+    for &a in &F {
+        d.set_target(a, a, a, a, a, a, a, a);
+        d.set_half_target(true, a, -a, a, 1e30);
+        d.set_half_target(false, -a, a, f32::MAX, -f32::MAX);
+        d.fill_interleaved_f32(&mut out);
+        assert!(
+            out.iter().all(|v| v.is_finite()),
+            "fill_interleaved_f32 emitted NaN/Inf for target {a}"
+        );
     }
 }
 

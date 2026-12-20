@@ -43,9 +43,9 @@ pub const ITEM_VEHICLE: u8 = 6;
 
 /// New item must be held at least this long before switching (`oot_trigger.h:54` `OOT_TRIG_SEL_HOLD_NS`).
 pub const ITEM_HOLD_MS: u32 = 80;
-/// New sustained intent must hold this long to replace another active sustained intent (Plan 162B / `oot_trigger.h:54`).
+/// New sustained intent must hold this long to replace another active sustained intent (`oot_trigger.h:54`).
 pub const INTENT_HOLD_MS: u32 = 80;
-/// Host silence beyond this releases the trigger once and returns control to Tier 1 (Plan 162B step 2).
+/// Host silence beyond this releases the trigger once and returns control to Tier 1.
 pub const INTENT_TIMEOUT_MS: u32 = 150;
 /// One-shot event overlay duration (`trigger_preset.rs` `IMPACT_DURATION_MS`, `renhdrum_recomp_bridge.c:697,1628`).
 pub const EVENT_PULSE_MS: u32 = 150;
