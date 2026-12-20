@@ -1,0 +1,112 @@
+name: Bug Report
+description: Report a bug or rumble problem in RenHDrum
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      description: Which host application or emulator were you using?
+      options:
+        - Brontide-NS2
+        - Brontide
+        - Longshot
+        - Lichii
+        - Eglantine
+        - mkw-recomp
+        - dkb-pc-recomp
+        - totk-pc-recomp
+        - SpaceAnimalsRecomp (Star Fox)
+        - Other / my own app
+    validations:
+      required: true
+
+  - type: input
+    id: renhdrum_version
+    attributes:
+      label: RenHDrum version
+      description: Release version or commit SHA
+      placeholder: "0.8.0"
+    validations:
+      required: true
+
+  - type: input
+    id: host_version
+    attributes:
+      label: Host version
+      description: Version or build date of the host application
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux (x64)
+        - Linux (ARM64)
+        - macOS
+        - Steam Deck / SteamOS
+    validations:
+      required: true
+
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Controller
+      options:
+        - DualSense
+        - DualSense Edge
+        - Switch Pro Controller
+        - Switch 2 Pro Controller
+        - Joy-Con
+        - Xbox One / Series
+        - DualShock 4
+        - Steam Controller (2026)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: vid_pid
+    attributes:
+      label: VID:PID
+      description: Optional hardware ID (e.g. 057E:2009 or 054C:0CE6)
+      placeholder: "054C:0CE6"
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      multiple: true
+      options:
+        - USB cable
+        - Bluetooth
+        - Two or more controllers at once
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened / steps
+      description: Describe what happened, what you expected, and how to reproduce it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log or report file
+      description: Drag and drop the host report or log file here, or paste relevant log lines.
+
+  - type: checkboxes
+    id: confirm_clean
+    attributes:
+      label: Confirmation
+      options:
+        - label: I did not attach game files, keys, firmware, saves, or personal data.
+          required: true

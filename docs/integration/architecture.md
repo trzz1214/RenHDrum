@@ -10,13 +10,14 @@ RenHDrum is an ultra-low-latency HD Rumble and DualSense audio haptics DSP engin
 graph TD
     subgraph Emulators & Host Applications
         A1[C++ Emulator / Brontide] -->|Direct C ABI| FFI[renhdrum.dll / .so / .dylib + include/renhdrum.h]
-        A2[C# .NET Emulator / Ryu-HDRum] -->|C ABI LibraryImport| FFI
+        A2[C# .NET Emulator / Ryuhdr] -->|C ABI LibraryImport| FFI
         A3[Native PC Ports] -->|Static / Dynamic Link| FFI
     end
 
     subgraph RenHDrum Core Engine
         FFI --> ENG[RenHdcEngine]
         FFI --> DSP[RenHdcDualSenseDsp]
+        FFI --> XBX["ERM Translator (Xbox / 2-Motor)"]
         FFI --> STAT[Stateless Encoders]
 
         ENG --> PLAN[AM/FM Planner]
@@ -25,13 +26,17 @@ graph TD
 
         PLAN --> ENC[Encoding: Standard, AM/FM, Crisp Notes]
         DSP --> HAPT[48 kHz DualSense Synthesizer]
+        DSP --> BT36["BT 0x36 Report + Opus Speaker"]
     end
 
     subgraph Transport & Physical Hardware
         ENG -->|Subcommand 0x10| SDL[Patched SDL3 Core]
         SDL -->|USB 15 ms| SW_USB[Switch Controller USB]
         SDL -->|BT Detailed 5 ms / Compatible| SW_BT[Switch Controller Bluetooth]
-        DSP -->|4-Ch 48 kHz PCM| DS_USB[DualSense VCM Haptics USB]
+        HAPT -->|4-Ch 48 kHz PCM| DS_USB[DualSense VCM Haptics USB]
+        BT36 -->|HID 0x36 / 0x32| DS_BT[DualSense Bluetooth]
+        XBX -->|4-Motor + Impulse Triggers| XBOX_HW[Xbox One / Series]
+        XBX -->|2-Motor ERM| ERM_HW[DualShock 4 / Xbox 360]
     end
 ```
 
@@ -73,9 +78,9 @@ graph TD
 | `src/dualsense/bt_haptics.rs` | DualSense over Bluetooth: default combined report `0x36` (rumble + adaptive triggers + Opus speaker) and fallback report `0x32` when HD Haptics+ is off. |
 | `src/dualsense/game_audio.rs`, `speaker.rs`, `opus_codec.rs` | Controller speaker game-audio mixer, speaker synthesis, and the embedded Opus encoder for Bluetooth speaker packets. |
 | `src/dualsense/motor.rs`, `tri_trigger.rs`, `trigger_preset.rs`, `trigger_director.rs` | Motor-style body shift, vibration-reactive adaptive trigger, trigger presets, and the intent-based trigger director. |
-| `src/nintendo2/pro2.rs` | Switch 2 Pro Controller HD Rumble 2 packer (experimental, USB). |
+| `src/nintendo2/pro2.rs` | Switch 2 Pro Controller HD Rumble 2 packer (experimental, USB & Bluetooth). |
 | `src/valve/grip.rs` | Steam Controller (2026) grip haptics: HID report `0x88`, mu-law PCM (experimental). |
-| `src/xbox/` | Xbox One S mapping: band classifier, ERM rotor model, and Direct mode. |
+| `src/xbox/` | Xbox One / Series mapping (band classifier, ERM rotor model, contextual LT/RT impulse triggers, Direct mode) and 2-motor ERM translation (DualShock 4 / Xbox 360, folding trigger kicks into grip). |
 
 ---
 

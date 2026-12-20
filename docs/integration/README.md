@@ -1,6 +1,6 @@
 # Integrating RenHDrum
 
-Start here if you are adding RenHDrum to an emulator or recompiled PC port for the first time. Everything loads at runtime from `renhdrum.dll` on Windows (`librenhdrum.so` on Linux `x86_64`, `librenhdrum.dylib` on macOS `arm64`, Tier 2) with [`include/renhdrum.h`](../../include/renhdrum.h) and no extra runtime dependencies.
+Start here if you are adding RenHDrum to an emulator or recompiled PC port for the first time. Everything loads at runtime from `renhdrum.dll` on Windows (`librenhdrum.so` on Linux `x86_64` and `arm64`, `librenhdrum.dylib` on macOS `arm64`, Tier 2) with [`include/renhdrum.h`](../../include/renhdrum.h) and no extra runtime dependencies.
 
 ## What I provide
 
@@ -55,4 +55,4 @@ Coming from before `0.7.2`: listen to the controller speaker in actual gameplay.
 2. Replace any hard version check with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())`.
 3. Drop any local workarounds or renamed wrappers; see "Upgrading from 0.5 to 0.6" in the [C ABI Reference](c-abi-reference.md#upgrading-from-05-to-06).
 
-Packaging or building on Linux / macOS (Tier 2)? See the [Linux & macOS guide](linux-macos.md).
+Packaging or building on Linux (`x86_64` and `arm64`) / macOS (Tier 2)? Verify downloads against `SHA256SUMS.txt` and check the exact asset filename on the corresponding GitHub Release page before pinning URLs in CI. See the [Linux & macOS guide](linux-macos.md).

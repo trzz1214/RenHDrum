@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-22.04, ubuntu-24.04-arm, macos-latest]
+        os: [windows-latest, ubuntu-22.04, ubuntu-22.04-arm, macos-latest]
 
     steps:
       - name: Checkout repository
@@ -31,12 +31,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Check code formatting
-        # TODO: add trigger_preset.rs after plan 143 (file skipped: its numbers are still being edited)
-        shell: bash
-        run: |
-          out=$(cargo fmt --all --check 2>&1 || true)
-          bad=$(echo "$out" | grep '^Diff in' | grep -v 'trigger_preset.rs' || true)
-          if [ -n "$bad" ]; then echo "$out"; exit 1; fi
+        run: cargo fmt --all --check
 
       - name: Run cargo test
         run: cargo test --locked
@@ -76,7 +71,14 @@ jobs:
           echo "NEEDED libraries:"
           readelf -d "$SO" | grep NEEDED
           echo "Max GLIBC version:"
-          objdump -T "$SO" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          max_glibc=$(objdump -T "$SO" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "$max_glibc"
+          ver="${max_glibc#GLIBC_}"
+          highest=$(printf '%s\n%s\n' "2.35" "$ver" | sort -V | tail -1)
+          if [ "$highest" != "2.35" ]; then
+            echo "GLIBC version $ver exceeds maximum allowed 2.35" >&2
+            exit 1
+          fi
           needed=$(readelf -d "$SO" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
           if [ -z "$needed" ]; then
             echo "Failed to parse NEEDED libraries from readelf" >&2
@@ -103,7 +105,7 @@ jobs:
         if: runner.os != 'Windows'
         uses: actions/upload-artifact@v4
         with:
-          name: renhdrum-${{ matrix.os == 'ubuntu-24.04-arm' && 'Linux-arm64' || runner.os }}
+          name: renhdrum-${{ matrix.os == 'ubuntu-22.04-arm' && 'Linux-arm64' || runner.os }}
           path: dist/
           retention-days: 30
 

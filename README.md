@@ -2,7 +2,7 @@
 
 # RenHDrum
 
-**I built RenHDrum to rebuild Switch HD Rumble every 5 ms and play every note, click, and texture on the controller you already own.**
+RenHDrum is a Rust library with a C ABI (`renhdrum.dll` / `.so` / `.dylib` + [`include/renhdrum.h`](include/renhdrum.h)) that decodes Switch and Switch 2 HD Rumble every 5 ms into controller-specific output packets. It is **transport-agnostic** (DSP and packet encoding only; USB/Bluetooth transport belongs to the host emulator or recomp) with 0 external runtime crate dependencies.
 
 [![CI](https://github.com/trzz1214/RenHDrum/actions/workflows/ci.yml/badge.svg)](https://github.com/trzz1214/RenHDrum/actions/workflows/ci.yml) [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](NOTICE) [![Website](https://img.shields.io/badge/Website-Research_Notebook-success)](https://ryuhdr.threedola.workers.dev)
 
@@ -17,23 +17,31 @@
 |---|:---:|:---:|---|
 | Sony DualSense | ✅ | ✅ | **HD Haptics+**: motors, speaker, reactive & game-aware triggers ([details](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers)) |
 | Nintendo Switch Pro Controller | ✅ | ✅ | Full HD Rumble ([Bluetooth pacing](docs/research/03-bluetooth-congestion-and-pacing.md)) |
-| Xbox One / Series | ✅ | ✅ | HD Rumble [translated to four motors](docs/research/10-xbox-one-rumble.md); trigger motors kick when you hold LT/RT and the game hits hard |
+| Xbox One / Series | ✅ | ✅ | Standard ERM motor translation + contextual LT/RT impulse triggers (not HD Rumble); [details](docs/research/10-xbox-one-rumble.md) |
 | Steam Controller (2026) | ✅ | ✅ | Grips only, experimental |
-| Sony DualShock 4 | ✅ | ✅ | HD Rumble [translated to two motors](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4); trigger kicks folded into the grip |
-| Xbox 360 / XInput pads without trigger motors | ✅ (wired or receiver) | — | HD Rumble [translated to two motors](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4); trigger kicks folded into the grip |
-| 🧪 Switch 2 Pro Controller | 🧪 | 🧪 | Experimental, see [website](https://ryuhdr.threedola.workers.dev/pro2-controller.html); have one? [help test it](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) |
+| Sony DualShock 4 | ✅ | ✅ | Standard 2-motor ERM translation (trigger kicks folded into grip; not HD Rumble); [details](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4) |
+| Xbox 360 / XInput pads without trigger motors | ✅ (wired or receiver) | — | Standard 2-motor ERM translation (trigger kicks folded into grip; not HD Rumble); [details](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4) |
+| Switch 2 Pro Controller | Experimental | Experimental | Experimental, see [website](https://ryuhdr.threedola.workers.dev/pro2-controller.html); have one? [help test it](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) |
 
-**HD Haptics+ on the DualSense** splits Switch HD Rumble across studio-tuned motors, speaker taps and routed game sounds (via built-in Opus over Bluetooth), and reactive / game-aware L2/R2 triggers — see [DualSense integration](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers).
+> **Switch 2 Pro Controller note:** Core codec generates identical 15 ms HD Rumble 2 reports for both USB and Bluetooth; host emulator/recomp owns the USB/BLE transport (untested on real hardware by the author).
 
-**Where it runs:** **Brontide**, **Brontide-NS2**, **Longshot**, **totk-pc-recomp**, **dkb-pc-recomp**, and **mkw-recomp** — grab ready-made builds on the [website](https://ryuhdr.threedola.workers.dev/#download) or read the [Getting Started & FAQ guide](docs/GETTING-STARTED.md).
+**HD Haptics+ on the DualSense** splits Switch HD Rumble across voice-coil motors, speaker taps, routed game audio over Opus BT, and adaptive triggers (reactive and game-aware L2/R2) — see [DualSense integration](docs/integration/dualsense.md#6-hd-haptics-motors-speaker-and-triggers).
+
+### Where it runs
+
+- **Upstream Emulators (Merged):** **Lichii** (PR `#3487`), **Eglantine** (PR `#981`)
+- **PC Static Recomps:** **Longshot**, **dkb-pc-recomp**, **mkw-recomp**, **totk-pc-recomp**, **SpaceAnimalsRecomp** (PR `#127`), **SuperWonders**
+- **Author Reference Builds:** **Brontide-NS2** (Switch 2 / BLE testbed), **Brontide** (Switch 1), **Ryuhdr** *(Legacy Switch 1)*
+
+Grab ready-made builds on the [website](https://ryuhdr.threedola.workers.dev/#download) or read the [Getting Started & FAQ guide](docs/GETTING-STARTED.md).
 
 ## For developers
 
-RenHDrum is written in Rust (with the Opus encoder built in) and exposes a small C ABI (`renhdrum.dll` on Windows; prebuilt `librenhdrum.so` on Linux x86_64 and `librenhdrum.dylib` on macOS Apple Silicon as Tier 2 + [`include/renhdrum.h`](include/renhdrum.h)) so any C, C++, or C# host can load it.
+RenHDrum is written in Rust (with the Opus encoder built in) and exposes a small C ABI (`renhdrum.dll` on Windows; prebuilt `librenhdrum.so` on Linux x86_64/ARM64 and `librenhdrum.dylib` on macOS Apple Silicon as Tier 2, verified with `SHA256SUMS.txt` + [`include/renhdrum.h`](include/renhdrum.h)) so any C, C++, or C# host can load it.
 
 - Start here: [Integrating RenHDrum](docs/integration/README.md) (overview by integration level), then [C++ / SDL3 host guide](docs/integration/sdl3-host.md) or [C# host guide](docs/integration/csharp-host.md)
 - Other hosts: [recompiled PC ports](docs/integration/recomp-games.md) · [upgrading to 0.8.0](docs/integration/README.md#upgrading-an-existing-host-to-080) · [mkw-recomp bridge upgrade](docs/integration/mkw-recomp-bridge-0.7-upgrade.md) · [Switch 2 games](docs/integration/switch2-games.md) · [reference builds: Brontide-NS2 1.7.0](docs/integration/brontide-ns2-1.7.0-changes.md), [Longshot 4.1.0](docs/integration/longshot-4.1.0-changes.md) · [C ABI reference](docs/integration/c-abi-reference.md) · [eleven research write-ups](docs/research/README.md)
-- Platforms: Windows (Tier 1); Linux x86_64 and macOS Apple Silicon (Tier 2, CI-built) — see [Linux & macOS guide](docs/integration/linux-macos.md)
+- Platforms: Windows (Tier 1); Linux x86_64, Linux ARM64, and macOS Apple Silicon (Tier 2, CI-built with `SHA256SUMS.txt`) — see [Linux & macOS guide](docs/integration/linux-macos.md)
 
 ```bash
 cargo test                 # all tests
@@ -75,10 +83,4 @@ Core: MIT OR Apache-2.0. Docs and website text: CC BY 4.0. Patches keep their up
 
 ---
 
-<p align="center">Built by Three-Dola with help from Claude and Gemini · <a href="https://ko-fi.com/threedola">Support on Ko-fi</a></p>
-<details><summary>Other ways to support</summary>
-
-- USDT (BEP20, BNB Smart Chain): `0x2fac84f94d05c550ed604f5867da62ac1bba7f7c`
-- USDT (TRC20, Tron): `TAAEy72WPFAJ5h3g8GYFnZ7bm7CDnTuwTS`
-
-</details>
+<p align="center">Built by Three-Dola · <a href="https://ko-fi.com/threedola">Support on Ko-fi</a> · <a href="https://ryuhdr.threedola.workers.dev/support.html">More support options</a></p>

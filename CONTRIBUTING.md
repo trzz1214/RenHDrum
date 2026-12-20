@@ -40,3 +40,7 @@ cargo build --release --manifest-path Cargo.toml
 
 - All code, comments, documentation, and commit messages must be in clear English.
 - By submitting a contribution, you agree that your work is dual-licensed under both the **MIT License** and the **Apache License, Version 2.0**.
+
+## Development Assistance
+
+Parts of this repository (code, tests, and documentation) were developed with AI assistance from Claude and Gemini. All contributions are reviewed and verified against the project's test suite and architectural guardrails.

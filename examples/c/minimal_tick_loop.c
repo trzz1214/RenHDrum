@@ -15,23 +15,10 @@ int main(void) {
 
     // 2. Initialize default recommended settings
     RenHdcSettings settings;
-    if (renhdrum_settings_default(&settings) != RENHDRUM_OK) {
-        settings.enabled = true;
-        settings.usb_interval_ms = 15;
-        settings.bluetooth_level = 1;
-        settings.usb_auto_slow = true;
-        settings.sync_to_input = false;
-        settings.click_pulse = false;
-        settings.sync_bluetooth = false;
-        settings.usb_no_queue = false;
-        settings.usb_pause_ms = 0;
-        settings.envelope_5ms = true;
-        settings.frequency_in_packet = true;
-        settings.frequency_both_bands = true;
-        settings.bt_after_input = false;
-        settings.crisp_notes = true;
-        settings.bt_crisp_notes = false;
-        settings.bt_fast = false;
+    if (renhdrum_settings_resolve_pure(NULL, &settings) != RENHDRUM_OK) {
+        fprintf(stderr, "Failed to resolve default RenHDrum settings\n");
+        renhdrum_engine_destroy(engine);
+        return 1;
     }
     renhdrum_engine_apply_settings(engine, &settings);
 
