@@ -143,7 +143,7 @@ impl RenHDrumSharedMemory {
         self.blackbox_write_idx = AtomicU32::new(0);
         self._pad3 = [0; 4];
         self.blackbox_samples = std::cell::UnsafeCell::new([BlackboxSampleEntry::default(); 32]);
-        self._reserved = [0; _];
+        self._reserved.fill(0);
     }
 
     /// Records a blackbox sample into the 32-entry circular buffer.
