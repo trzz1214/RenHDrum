@@ -116,3 +116,9 @@ Attributions & Third-Party Credits
     for DualSense Bluetooth speaker encoding (48 kHz stereo CBR 160 kb/s).
     Licensed under the 3-Clause BSD License (see vendor/opus/COPYING).
     https://opus-codec.org/ · https://github.com/xiph/opus
+
+18. mkaliaha (OpenFlydigi) and SDL Contributors
+    Flydigi Apex 5 command framing, rumble command 0x12 and force-trigger command 0x51
+    (OpenFlydigi PROTOCOL.md, CC0-1.0; SDL SDL_hidapi_flydigi.c, zlib).
+    Protocol facts only; no code copied.
+    https://github.com/mkaliaha/openflydigi

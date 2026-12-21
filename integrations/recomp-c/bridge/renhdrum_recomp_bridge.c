@@ -131,6 +131,7 @@ static struct {
     void (*preset_set_strength)(RenHdcTriggerPreset *, int32_t); /* optional (0.7.2+) */
     int32_t (*hd_speaker_block)(int32_t, uint8_t *);
     int32_t (*hd_trigger_block)(int32_t, const uint8_t *, uint8_t *);
+    int32_t (*fly_trigger_report)(int32_t, const uint8_t *, uint8_t *); /* optional: Flydigi Apex 5 force triggers */
 
     /* HD Haptics+: Trigger director, game audio, and sound table (optional) */
     RenHdcTriggerDirector *(*dir_create)(void);
@@ -231,6 +232,7 @@ static struct {
     const char *(*get_joy_path)(void *);
     void *(*hid_open_path)(const char *);
     int (*hid_write)(void *, const void *, size_t);
+    int (*hid_read_timeout)(void *, unsigned char *, size_t, int);
     int (*hid_close)(void *);
 
     /* SDL3 properties & audio */
@@ -290,6 +292,7 @@ static void init_sdl(void) {
         rh_load_proc(&sdl.get_joy_path, m, "SDL_GetJoystickPath");
         rh_load_proc(&sdl.hid_open_path, m, "SDL_hid_open_path");
         rh_load_proc(&sdl.hid_write, m, "SDL_hid_write");
+        rh_load_proc(&sdl.hid_read_timeout, m, "SDL_hid_read_timeout");
         rh_load_proc(&sdl.hid_close, m, "SDL_hid_close");
 
         rh_load_proc(&sdl.get_gamepad_props, m, "SDL_GetGamepadProperties");
@@ -325,6 +328,7 @@ static void init_sdl(void) {
         rh_load_proc(&sdl.get_joy_path, m, "SDL_JoystickPath");
         rh_load_proc(&sdl.hid_open_path, m, "SDL_hid_open_path");
         rh_load_proc(&sdl.hid_write, m, "SDL_hid_write");
+        rh_load_proc(&sdl.hid_read_timeout, m, "SDL_hid_read_timeout");
         rh_load_proc(&sdl.hid_close, m, "SDL_hid_close");
 
         rh_load_proc(&sdl.get_num_audio_devs, m, "SDL_GetNumAudioDevices");
@@ -795,7 +799,8 @@ static void *rh_xb_pad;
 static void *rh_xb_joy;
 static int rh_xb_triggers;
 /* 0 = Xbox One S style (4 motors); 1 = Xbox 360 / XInput pad without trigger motors (2 motors, triggers folded into
-   the grips by the core); 2 = DualShock 4 (2 motors). Both 2-motor kinds never use Direct mode. */
+   the grips by the core); 2 = DualShock 4 (2 motors); 3 = Flydigi Apex 5 (2 motors). The 2-motor kinds never use
+   Direct mode. */
 static int rh_xb_kind;
 static int rh_xb_strength = 100;
 static int rh_xb_direct_mode;
@@ -1423,6 +1428,52 @@ static int rh_has_hd_haptics_api(void) {
            rh.tri_create && rh.tri_destroy && rh.tri_update;
 }
 
+/* Trigger engines of one slot, caller holds slot->lock. 1 = first trigger engine of this pad (log it). */
+static int rh_slot_make_triggers(RhDsSlot *slot) {
+    int first = 0;
+    for (int s = 0; s < 2; s++) {
+        if (!slot->tri[s]) {
+            slot->tri[s] = rh.tri_create();
+            if (slot->tri[s] && !slot->trigger_logged) {
+                slot->trigger_logged = 1;
+                first = 1;
+            }
+        }
+        if (rh_has_trigger_preset_api() && !slot->preset[s]) {
+            slot->preset[s] = rh.preset_create();
+            slot->preset_gen[s] = InterlockedCompareExchange(&rh_preset_gen[s], 0, 0);
+            slot->preset_active[s] = 0;
+            slot->pulse_until_ms[s] = 0;
+            slot->tri_last_valid[s] = 0;
+            slot->dir_active[s] = 0;
+            memset(slot->tri_last[s], 0, sizeof(slot->tri_last[s]));
+            slot->tri_last[s][0] = 0x05;
+        }
+    }
+    return first;
+}
+
+/* 1 = there was something to drop, so the pad needs an Off effect. */
+static int rh_slot_drop_triggers(RhDsSlot *slot) {
+    int had = 0;
+    for (int s = 0; s < 2; s++) {
+        slot->dir_active[s] = 0;
+        if (slot->tri[s]) {
+            rh.tri_destroy(slot->tri[s]);
+            slot->tri[s] = NULL;
+            had = 1;
+        }
+        if (slot->preset[s]) {
+            if (rh.preset_destroy) rh.preset_destroy(slot->preset[s]);
+            slot->preset[s] = NULL;
+            slot->preset_active[s] = 0;
+            slot->pulse_until_ms[s] = 0;
+            had = 1;
+        }
+    }
+    return had;
+}
+
 static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
     if (slot_idx < 0 || slot_idx >= RH_MAX_PADS) return;
     RhDsSlot *slot = &rh_ds_slots[slot_idx];
@@ -1449,41 +1500,9 @@ static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
     slot->bt_report36 = bt36;
 
     if (want && slot->pad) {
-        for (int s = 0; s < 2; s++) {
-            if (!slot->tri[s]) {
-                slot->tri[s] = rh.tri_create();
-                if (slot->tri[s] && !slot->trigger_logged) {
-                    slot->trigger_logged = 1;
-                    log_trigger = 1;
-                }
-            }
-            if (rh_has_trigger_preset_api() && !slot->preset[s]) {
-                slot->preset[s] = rh.preset_create();
-                slot->preset_gen[s] = InterlockedCompareExchange(&rh_preset_gen[s], 0, 0);
-                slot->preset_active[s] = 0;
-                slot->pulse_until_ms[s] = 0;
-                slot->tri_last_valid[s] = 0;
-                slot->dir_active[s] = 0;
-                memset(slot->tri_last[s], 0, sizeof(slot->tri_last[s]));
-                slot->tri_last[s][0] = 0x05;
-            }
-        }
+        log_trigger = rh_slot_make_triggers(slot);
     } else {
-        for (int s = 0; s < 2; s++) {
-            slot->dir_active[s] = 0;
-            if (slot->tri[s]) {
-                rh.tri_destroy(slot->tri[s]);
-                slot->tri[s] = NULL;
-                off_triggers = 1;
-            }
-            if (slot->preset[s]) {
-                if (rh.preset_destroy) rh.preset_destroy(slot->preset[s]);
-                slot->preset[s] = NULL;
-                slot->preset_active[s] = 0;
-                slot->pulse_until_ms[s] = 0;
-                off_triggers = 1;
-            }
-        }
+        off_triggers = rh_slot_drop_triggers(slot);
     }
 
     if (!slot->is_bt) {
@@ -1981,15 +2000,232 @@ static void rh_ds_restart_bt(int slot_idx) {
     hos_log("renhdrum: dualsense bt slot %d restarted on HID \"%s\"", slot_idx, hid_path);
 }
 
+/* ---- Flydigi Apex 5 force triggers ----
+   The grips go through SDL like any two-motor pad. The triggers need the pad's vendor HID collection, which SDL does
+   not list on every version, so it is found through Windows and opened with SDL's HID calls. rh_fly_slot is not one
+   of rh_ds_slots: it only carries the trigger engines, so rh_ds_trigger_step picks the effect exactly as for a
+   DualSense and queues it here instead of sending it. Everything in rh_fly is touched under rh_fly_slot.tri_lock. */
+#define RH_FLY_GAP_US 20000LL   /* every write delays the pad's input reports */
+#define RH_FLY_ACK_MS 40        /* the pad answers within 15 ms, over the 2.4 GHz receiver about 2 % go missing */
+#define RH_FLY_TRIES 4
+#define RH_FLY_FAILS_MAX 5      /* a write can block the worker for up to a second before it fails */
+static RhDsSlot rh_fly_slot;
+static struct {
+    void *hid;
+    uint8_t want[2][RENHDRUM_FLYDIGI_REPORT_SIZE];
+    uint8_t sent[2][RENHDRUM_FLYDIGI_REPORT_SIZE]; /* the last effect the pad has, all 0 = none */
+    uint8_t wait[RENHDRUM_FLYDIGI_REPORT_SIZE];    /* written, not acknowledged yet; wait[0] = 0: none */
+    int64_t wait_until_us;
+    int tries[2];
+    int used[2];   /* the bridge wrote to this side, so it has to free it */
+    int64_t next_us;
+    int turn;   /* side that goes first, so a busy side cannot starve the other */
+    int fails;
+} rh_fly;
+
+/* Path of the one Apex 5 command collection. Returns how many there are; the path is only usable when that is 1,
+   because nothing ties a second pad's collection to its SDL gamepad. */
+static int rh_fly_find(char *out, size_t cap) {
+    static const GUID hid_class = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+    ULONG (WINAPI *list_size)(ULONG *, const GUID *, const WCHAR *, ULONG) = NULL;
+    ULONG (WINAPI *list)(const GUID *, const WCHAR *, WCHAR *, ULONG, ULONG) = NULL;
+    BOOLEAN (WINAPI *get_pp)(HANDLE, void **) = NULL;
+    BOOLEAN (WINAPI *free_pp)(void *) = NULL;
+    LONG (WINAPI *get_caps)(void *, USHORT *) = NULL;
+    int found = 0;
+    HMODULE cm = LoadLibraryExW(L"cfgmgr32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE hid = LoadLibraryExW(L"hid.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (cm && hid) {
+        rh_load_proc(&list_size, cm, "CM_Get_Device_Interface_List_SizeW");
+        rh_load_proc(&list, cm, "CM_Get_Device_Interface_ListW");
+        rh_load_proc(&get_pp, hid, "HidD_GetPreparsedData");
+        rh_load_proc(&free_pp, hid, "HidD_FreePreparsedData");
+        rh_load_proc(&get_caps, hid, "HidP_GetCaps");
+    }
+    ULONG n = 0;
+    WCHAR *paths = NULL;
+    if (list_size && list && get_pp && free_pp && get_caps && list_size(&n, &hid_class, NULL, 0) == 0 && n > 1) {
+        paths = (WCHAR *)calloc(n, sizeof(WCHAR));
+    }
+    if (paths && list(&hid_class, NULL, paths, n, 0) == 0) {
+        for (WCHAR *p = paths; *p; p += wcslen(p) + 1) {
+            char path[512];
+            if (!WideCharToMultiByte(CP_UTF8, 0, p, -1, path, (int)sizeof(path), NULL, NULL)) continue;
+            for (char *c = path; *c; c++) *c = (char)tolower((unsigned char)*c);
+            if (!strstr(path, "vid_37d7&pid_2501")) continue;
+            HANDLE f = CreateFileW(p, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            if (f == INVALID_HANDLE_VALUE) continue;
+            void *pp = NULL;
+            USHORT caps[32] = {0};   /* HIDP_CAPS: usage, usage page, input and output report sizes, ... */
+            if (get_pp(f, &pp)) {
+                (void)get_caps(pp, caps);
+                free_pp(pp);
+            }
+            CloseHandle(f);
+            if (caps[0] == 1 && caps[1] == 0xFFA0 && caps[3] == RENHDRUM_FLYDIGI_REPORT_SIZE) {
+                if (found++ == 0) snprintf(out, cap, "%s", path);
+            }
+        }
+    }
+    free(paths);
+    if (hid) FreeLibrary(hid);
+    if (cm) FreeLibrary(cm);
+    return found;
+}
+
+/* Read what the pad sent; 1 = it acknowledged this trigger report. The answer repeats mode and parameters but not the
+   side, so only one report is in flight at a time. The handle also gets the pad's other reports and the answers to
+   other programs. With an SDL that cannot read, every write counts as acknowledged. */
+static int rh_fly_acked(const uint8_t *report, int ms) {
+    if (!sdl.hid_read_timeout) return 1;
+    uint8_t in[64];
+    for (int i = 0; i < 64; i++) {   /* bounded: the pad can stream its sensors */
+        const int n = sdl.hid_read_timeout(rh_fly.hid, in, sizeof(in), ms);
+        if (n <= 0) return 0;
+        if (n >= 13 && in[0] == 4 && in[1] == 0x5A && in[2] == 0xA5 && in[3] == report[3] &&
+            memcmp(in + 7, report + 7, 6) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The pad keeps an effect until told otherwise, so free both triggers. Only when the bridge sent one: a profile the
+   user set in Flydigi's own app stays untouched in a game that never uses the triggers. Caller holds tri_lock. */
+static void rh_fly_release(void) {
+    for (int s = 0; s < 2; s++) {
+        uint8_t r[RENHDRUM_FLYDIGI_REPORT_SIZE];
+        if (!rh_fly.hid || !rh_fly.used[s] || rh.fly_trigger_report(s, NULL, r) != RENHDRUM_OK) continue;
+        for (int k = 0; k < RH_FLY_TRIES; k++) {
+            Sleep(10);   /* the pad can miss a command that follows another one within 4 ms */
+            if (sdl.hid_write(rh_fly.hid, r, sizeof(r)) <= 0) break;
+            if (rh_fly_acked(r, RH_FLY_ACK_MS)) break;
+        }
+    }
+    memset(rh_fly.sent, 0, sizeof(rh_fly.sent));
+    memset(rh_fly.used, 0, sizeof(rh_fly.used));
+    memset(rh_fly.wait, 0, sizeof(rh_fly.wait));
+    memset(rh_fly.want, 0, sizeof(rh_fly.want));
+}
+
+/* Trigger engines on or off with the HD Triggers setting. */
+static void rh_fly_sync(void) {
+    const int want = rh_hd_triggers_on();
+    int log_on = 0;
+    AcquireSRWLockExclusive(&rh_fly_slot.tri_lock);
+    if (rh_fly.hid) {
+        AcquireSRWLockExclusive(&rh_fly_slot.lock);
+        int off = 0;
+        if (want) log_on = rh_slot_make_triggers(&rh_fly_slot);
+        else off = rh_slot_drop_triggers(&rh_fly_slot);
+        ReleaseSRWLockExclusive(&rh_fly_slot.lock);
+        if (off) rh_fly_release();
+    }
+    ReleaseSRWLockExclusive(&rh_fly_slot.tri_lock);
+    if (log_on) hos_log("renhdrum: flydigi apex 5 force triggers on");
+}
+
+static void rh_fly_close(void) {
+    AcquireSRWLockExclusive(&rh_fly_slot.tri_lock);
+    AcquireSRWLockExclusive(&rh_fly_slot.lock);
+    if (rh_fly_slot.active) (void)rh_slot_drop_triggers(&rh_fly_slot);
+    rh_fly_slot.active = 0;
+    rh_fly_slot.pad = rh_fly_slot.joy = NULL;
+    rh_fly_slot.trigger_logged = 0;
+    ReleaseSRWLockExclusive(&rh_fly_slot.lock);
+    if (rh_fly.hid) {
+        rh_fly_release();
+        sdl.hid_close(rh_fly.hid);
+        rh_fly.hid = NULL;
+    }
+    ReleaseSRWLockExclusive(&rh_fly_slot.tri_lock);
+}
+
+static void rh_fly_open(void *pad, void *joy) {
+    if (!rh.fly_trigger_report || !rh.tri_create || !rh.tri_destroy || !rh.tri_update ||
+        !sdl.hid_open_path || !sdl.hid_write || !sdl.hid_close) {
+        hos_log("renhdrum: flydigi apex 5: force triggers need a newer renhdrum.dll or SDL, grips only");
+        return;
+    }
+    char path[512];
+    const int n = rh_fly_find(path, sizeof(path));
+    void *hid = n == 1 ? sdl.hid_open_path(path) : NULL;
+    if (!hid) {
+        hos_log("renhdrum: flydigi apex 5: %s, grips only",
+                n > 1 ? "more than one pad connected" : n ? "cannot open the trigger interface" : "no trigger interface");
+        return;
+    }
+    AcquireSRWLockExclusive(&rh_fly_slot.tri_lock);
+    memset(&rh_fly, 0, sizeof(rh_fly));
+    rh_fly.hid = hid;
+    AcquireSRWLockExclusive(&rh_fly_slot.lock);
+    rh_fly_slot.pad = pad;
+    rh_fly_slot.joy = joy;
+    rh_fly_slot.tri_fresh[0] = rh_fly_slot.tri_fresh[1] = 0;
+    rh_fly_slot.active = 1;
+    ReleaseSRWLockExclusive(&rh_fly_slot.lock);
+    ReleaseSRWLockExclusive(&rh_fly_slot.tri_lock);
+    rh_fly_sync();
+}
+
+static int rh_fly_has_triggers(void) {
+    AcquireSRWLockShared(&rh_fly_slot.lock);
+    const int has = rh_fly_slot.active && (rh_fly_slot.tri[0] || rh_fly_slot.tri[1]);
+    ReleaseSRWLockShared(&rh_fly_slot.lock);
+    return has;
+}
+
+/* The newest effect per side wins. Caller holds tri_lock. */
+static void rh_fly_queue(int is_right, const uint8_t effect11[11]) {
+    (void)rh.fly_trigger_report(is_right, effect11, rh_fly.want[is_right]);
+}
+
+/* At most one write per RH_FLY_GAP_US, and none for an effect the pad already has. A write that fails or is not
+   acknowledged is repeated with the newest effect. */
+static void rh_fly_flush(int64_t now_us) {
+    int lost = 0;
+    AcquireSRWLockExclusive(&rh_fly_slot.tri_lock);
+    if (rh_fly.hid && rh_fly.wait[0]) {
+        const int s = rh_fly.wait[6] == 2;
+        const int ok = rh_fly_acked(rh_fly.wait, 0);
+        if (ok || now_us >= rh_fly.wait_until_us) {
+            if (ok || ++rh_fly.tries[s] >= RH_FLY_TRIES) {   /* never answered: stop repeating this one */
+                memcpy(rh_fly.sent[s], rh_fly.wait, sizeof(rh_fly.sent[s]));
+                rh_fly.tries[s] = 0;
+            }
+            rh_fly.wait[0] = 0;
+        }
+    }
+    for (int k = 0; k < 2 && rh_fly.hid && !rh_fly.wait[0] && now_us >= rh_fly.next_us; k++) {
+        const int s = rh_fly.turn ^ k;
+        if (!rh_fly.want[s][0] || memcmp(rh_fly.want[s], rh_fly.sent[s], sizeof(rh_fly.sent[s])) == 0) continue;
+        rh_fly.next_us = now_us + RH_FLY_GAP_US;
+        rh_fly.turn = !s;
+        k = 2;
+        if (sdl.hid_write(rh_fly.hid, rh_fly.want[s], sizeof(rh_fly.want[s])) > 0) {
+            memcpy(rh_fly.wait, rh_fly.want[s], sizeof(rh_fly.wait));
+            rh_fly.wait_until_us = now_us + RH_FLY_ACK_MS * 1000LL;
+            rh_fly.used[s] = 1;
+            rh_fly.fails = 0;
+        } else if (++rh_fly.fails >= RH_FLY_FAILS_MAX) {
+            lost = 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&rh_fly_slot.tri_lock);
+    if (lost) {
+        rh_fly_close();
+        hos_log("renhdrum: flydigi apex 5: trigger writes keep failing, grips only");
+    }
+}
+
 static const uint8_t OFF_EFFECT11[11] = {0x05};
 
 /* "dualsense_trigger_strength" (CHOICE 0..3 = 25/50/75/100 %) as percent; refreshed by the DualSense loop. */
 static volatile LONG rh_trig_strength_pct = 100;
 
-static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right,
+/* One trigger of a DualSense slot or of rh_fly_slot. */
+static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
                                int use_dir, int dir_ticked, const uint8_t dir_out[11], int hd_trig_on) {
-    if (slot_idx < 0 || slot_idx >= RH_MAX_PADS) return;
-    RhDsSlot *slot = &rh_ds_slots[slot_idx];
     if (!rh.tri_update) return;
 
     AcquireSRWLockExclusive(&slot->tri_lock);
@@ -2028,6 +2264,11 @@ static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right,
     AcquireSRWLockExclusive(&slot->lock);
     if (slot->active && slot->tri[is_right]) {
         uint32_t now_ms = (uint32_t)(now_us / 1000);
+        /* use_dir was decided before the axis reads above, which wait while the game thread polls SDL. A preset the
+           host set meanwhile must not be taken as the director's leftover and dropped. rh_trigger_preset raises manual
+           before gen, so reading gen first means: a new gen here always comes with its manual flag. */
+        const LONG g = InterlockedCompareExchange(&rh_preset_gen[is_right], 0, 0);
+        if (use_dir && InterlockedCompareExchange(&rh_preset_manual[is_right], 0, 0) != 0) use_dir = dir_ticked = 0;
         if (other_action && rh.tri_note_action) {
             rh.tri_note_action(slot->tri[is_right], now_ms);
         }
@@ -2043,7 +2284,6 @@ static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right,
         }
         if (use_dir) {
             if (slot->preset[is_right] && rh.preset_set && rh.preset_tick) {
-                LONG g = InterlockedCompareExchange(&rh_preset_gen[is_right], 0, 0);
                 int had_manual = slot->preset_active[is_right] || slot->pulse_until_ms[is_right] != 0;
                 if (g != slot->preset_gen[is_right] || had_manual) {
                     uint8_t tmp11[11];
@@ -2070,7 +2310,6 @@ static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right,
             int was_dir = slot->dir_active[is_right];
             slot->dir_active[is_right] = 0;
             if (slot->preset[is_right] && rh.preset_set && rh.preset_tick) {
-                LONG g = InterlockedCompareExchange(&rh_preset_gen[is_right], 0, 0);
                 if (g != slot->preset_gen[is_right]) {
                     slot->preset_gen[is_right] = g;
                     LONG packed = InterlockedCompareExchange(&rh_preset_packed[is_right], 0, 0);
@@ -2136,7 +2375,9 @@ static void rh_ds_trigger_step(int slot_idx, int64_t now_us, int is_right,
 
     if (log_pulse) hos_log("trigger: pulse side=%d tri=%d", is_right, log_pulse_tri);
     if (changed == 1) {
-        if (bt36) {
+        if (slot == &rh_fly_slot) {
+            rh_fly_queue(is_right, effect11);
+        } else if (bt36) {
             AcquireSRWLockExclusive(&slot->dsp_lock);
             memcpy(slot->bt_effect[is_right], effect11, 11);
             slot->bt_effect_set[is_right] = 1;
@@ -2460,6 +2701,7 @@ static int rh_xb_detach(void *pad) {
     rh_xb_direct = NULL;
     rh_xb_pad = NULL;
     rh_xb_joy = NULL;
+    const int kind = rh_xb_kind;
     rh_xb_triggers = 0;
     rh_xb_kind = 0;
     rh_xb_tri[0] = rh_xb_tri[1] = NULL;
@@ -2473,6 +2715,7 @@ static int rh_xb_detach(void *pad) {
         sdl.rumble_joy(joy, 0, 0, 0);
         if (sdl.rumble_joy_trig) sdl.rumble_joy_trig(joy, 0, 0, 0);
     }
+    if (kind == 3) rh_fly_close();
     if (xd && rh.xb_direct_destroy) rh.xb_direct_destroy(xd);
     if (x && rh.xb_destroy) rh.xb_destroy(x);
     return 1;
@@ -2591,6 +2834,7 @@ static void rh_fx_step(int64_t now_us) {
     int mixed[RH_FX_N] = {0};
     float pulse[2] = {0.0f, 0.0f};
     int dir_on = InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0;
+    const int fly_tri = rh_fly_has_triggers();
     int create_failed = 0;
 
     AcquireSRWLockExclusive(&rh_fx_lock);
@@ -2629,7 +2873,7 @@ static void rh_fx_step(int64_t now_us) {
             continue;
         }
         mixed[i] = 1;
-        if (dir_on && i >= RH_FX_DS0 && has_tri[i - RH_FX_DS0]) {
+        if (dir_on && (i >= RH_FX_DS0 ? has_tri[i - RH_FX_DS0] : i == RH_FX_XBOX && fly_tri)) {
             for (int s = 0; s < 2; s++) {
                 float lv = 0.0f;
                 if (rh.fx_pulse(rh_fx[i], (uint8_t)s, now_ms, &lv) == 1 && lv > pulse[s]) pulse[s] = lv;
@@ -2757,6 +3001,46 @@ static void rh_xb_tri_step(int64_t now_us) {
     }
 }
 
+/* Motor scale in percent: the user's "xbox_strength", on top of the pad's own gain. */
+static int rh_xb_grip_pct(int kind, int strength) {
+    return kind == 3 ? strength * RENHDRUM_FLYDIGI_GRIP_GAIN : strength;
+}
+
+/* The trigger director answers each change once, so one worker loop asks it once and shares the answer between pads. */
+typedef struct RhDirEval {
+    int done;
+    int use[2];
+    int ticked[2];
+    uint8_t out[2][11];
+    int hd_on;
+} RhDirEval;
+
+static void rh_dir_eval(RhDirEval *d, int64_t now_us) {
+    if (d->done) return;
+    d->done = 1;
+    uint32_t now_ms = (uint32_t)(now_us / 1000);
+    AcquireSRWLockShared(&rh_store_lock);
+    d->hd_on = rh_store_get_locked("dualsense_haptics", 1) != 0 &&
+               rh_store_get_locked("dualsense_hd_haptics", 1) != 0 &&
+               rh_store_get_locked("dualsense_hd_triggers", 1) != 0;
+    {   /* choice index 0..3 -> 25..100 %; 100 % = unchanged feel */
+        int sidx = rh_store_get_locked("dualsense_trigger_strength", 3);
+        if (sidx < 0) sidx = 0;
+        if (sidx > 3) sidx = 3;
+        InterlockedExchange(&rh_trig_strength_pct, (LONG)((sidx + 1) * 25));
+        if (rh_dir && rh.dir_set_strength) rh.dir_set_strength(rh_dir, (int32_t)((sidx + 1) * 25));
+    }
+    if (rh_dir && rh.dir_tick && d->hd_on) {
+        for (int s = 0; s < 2; s++) {
+            if (InterlockedCompareExchange(&rh_preset_manual[s], 0, 0) == 0) {
+                d->use[s] = 1;
+                d->ticked[s] = (rh.dir_tick(rh_dir, (uint8_t)s, now_ms, d->out[s]) == 1) ? 1 : 0;
+            }
+        }
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
 static DWORD WINAPI rh_worker(void *arg) {
     (void)arg;
     uint8_t pkt[10];
@@ -2857,7 +3141,7 @@ static DWORD WINAPI rh_worker(void *arg) {
         if (rh_xb) {
             xb_target = rh_xb_joy;
             xb_trig = rh_xb_triggers;
-            xb_strength = rh_xb_strength;
+            xb_strength = rh_xb_grip_pct(rh_xb_kind, rh_xb_strength);
             if (rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push && rh.xb_direct_tick) {
                 for (int s = 0; s < 2; s++) {
                     if (rh_xb_at[s] && !rh_xb_muted[s] && (now_us - rh_xb_at[s] > RH_STALE_US)) {
@@ -2944,11 +3228,8 @@ static DWORD WINAPI rh_worker(void *arg) {
         ReleaseSRWLockExclusive(&rh_sv_lock);
 
         /* 4. DualSense slots: watchdog, audio open/loss recovery, BT restart, trigger kick */
-        int dir_eval_done = 0;
-        int dir_use_side[2] = {0, 0};
-        int dir_ticked[2] = {0, 0};
-        uint8_t dir_out[2][11] = {{0}, {0}};
-        int hd_trig_on = 1;
+        RhDirEval dir = {0};
+        dir.hd_on = 1;
         for (int i = 0; i < RH_MAX_PADS; i++) {
             RhDsSlot *slot = &rh_ds_slots[i];
             int need_audio_retry = 0;
@@ -3053,33 +3334,18 @@ static DWORD WINAPI rh_worker(void *arg) {
                 rh_ds_restart_bt(i);
             }
             if (has_tri) {
-                if (!dir_eval_done) {
-                    dir_eval_done = 1;
-                    uint32_t now_ms = (uint32_t)(now_us / 1000);
-                    AcquireSRWLockShared(&rh_store_lock);
-                    hd_trig_on = rh_store_get_locked("dualsense_haptics", 1) != 0 &&
-                                 rh_store_get_locked("dualsense_hd_haptics", 1) != 0 &&
-                                 rh_store_get_locked("dualsense_hd_triggers", 1) != 0;
-                    {   /* choice index 0..3 -> 25..100 %; 100 % = unchanged feel */
-                        int sidx = rh_store_get_locked("dualsense_trigger_strength", 3);
-                        if (sidx < 0) sidx = 0;
-                        if (sidx > 3) sidx = 3;
-                        InterlockedExchange(&rh_trig_strength_pct, (LONG)((sidx + 1) * 25));
-                        if (rh_dir && rh.dir_set_strength) rh.dir_set_strength(rh_dir, (int32_t)((sidx + 1) * 25));
-                    }
-                    if (rh_dir && rh.dir_tick && hd_trig_on) {
-                        for (int s = 0; s < 2; s++) {
-                            if (InterlockedCompareExchange(&rh_preset_manual[s], 0, 0) == 0) {
-                                dir_use_side[s] = 1;
-                                dir_ticked[s] = (rh.dir_tick(rh_dir, (uint8_t)s, now_ms, dir_out[s]) == 1) ? 1 : 0;
-                            }
-                        }
-                    }
-                    ReleaseSRWLockShared(&rh_store_lock);
-                }
-                rh_ds_trigger_step(i, now_us, 0, dir_use_side[0], dir_ticked[0], dir_out[0], hd_trig_on);
-                rh_ds_trigger_step(i, now_us, 1, dir_use_side[1], dir_ticked[1], dir_out[1], hd_trig_on);
+                rh_dir_eval(&dir, now_us);
+                for (int s = 0; s < 2; s++)
+                    rh_ds_trigger_step(slot, now_us, s, dir.use[s], dir.ticked[s], dir.out[s], dir.hd_on);
             }
+        }
+
+        /* 5. Flydigi Apex 5 force triggers */
+        if (rh_fly_has_triggers()) {
+            rh_dir_eval(&dir, now_us);
+            for (int s = 0; s < 2; s++)
+                rh_ds_trigger_step(&rh_fly_slot, now_us, s, dir.use[s], dir.ticked[s], dir.out[s], dir.hd_on);
+            rh_fly_flush(now_us);
         }
 
         Sleep(1);
@@ -3281,6 +3547,8 @@ static void rh_apply_settings_live(void) {
         ReleaseSRWLockExclusive(&rh_xb_lock);
     }
 
+    rh_fly_sync();
+
     /* 4. Steam live reconfigure */
     int recreate_sv = 0;
     AcquireSRWLockShared(&rh_sv_lock);
@@ -3478,6 +3746,7 @@ int rh_load(void) {
     }
     rh_load_proc(&rh.hd_speaker_block, rh.dll, "renhdrum_hd_haptics_speaker_block");
     rh_load_proc(&rh.hd_trigger_block, rh.dll, "renhdrum_hd_haptics_trigger_block");
+    rh_load_proc(&rh.fly_trigger_report, rh.dll, "renhdrum_flydigi_trigger_report");
 
     /* Optional HD Haptics+ exports (TriggerDirector, Game Audio, SoundTable) */
     rh_load_proc(&rh.dir_create, rh.dll, "renhdrum_trigger_director_create");
@@ -4008,7 +4277,9 @@ void rh_attach(void *pad) {
     const int xb_is_one = xb_type == (sdl.is_sdl3 ? 3 : 2) || vid == 0x045E;
     const int xb_is_360 = xb_type == (sdl.is_sdl3 ? 2 : 1);
     const int xb_is_ds4 = xb_type == (sdl.is_sdl3 ? 5 : 4);
-    if (xb_is_one || ((xb_is_360 || xb_is_ds4) && rh_load() && rh.xb_create_motors)) {
+    /* A Flydigi Apex 5 is found by id: its SDL type depends on which SDL driver opened it. */
+    const int xb_is_apex5 = vid == 0x37D7 && pid == 0x2501;
+    if (xb_is_one || ((xb_is_360 || xb_is_ds4 || xb_is_apex5) && rh_load() && rh.xb_create_motors)) {
         if (!rh_load()) return;
         RhUserOpts u = rh_read_opts();
         if (!u.xbox_enabled) return;
@@ -4025,15 +4296,16 @@ void rh_attach(void *pad) {
         ReleaseSRWLockShared(&rh_xb_lock);
         if (xb_busy) return;
 
-        const int xb_bt = (sdl.is_sdl3 && sdl.get_conn) ? (sdl.get_conn(pad) != 1) : bt;
+        /* Apex 5: always the 20 ms (Bluetooth) pacing, every rumble write delays its input reports. */
+        const int xb_bt = xb_is_apex5 || ((sdl.is_sdl3 && sdl.get_conn) ? (sdl.get_conn(pad) != 1) : bt);
         void *joy = sdl.get_joy ? sdl.get_joy(pad) : pad;
         int has_trig = (sdl.rumble_joy_trig != NULL);
         if (has_trig && sdl.is_sdl3 && sdl.get_joy_props && sdl.get_bool_prop && joy) {
             has_trig = sdl.get_bool_prop(sdl.get_joy_props(joy), "SDL.joystick.cap.trigger_rumble", 0) != 0;
         }
-        if (xb_is_ds4) has_trig = 0; /* a DualShock 4 has no trigger motors */
+        if (xb_is_ds4 || xb_is_apex5) has_trig = 0; /* these have no trigger motors */
         /* kind 0 keeps the 4-motor create exactly as before; a pad without trigger motors asks the core for 2 motors. */
-        const int kind = xb_is_ds4 ? 2 : (!xb_is_one || (!has_trig && rh.xb_create_motors)) ? 1 : 0;
+        const int kind = xb_is_apex5 ? 3 : xb_is_ds4 ? 2 : (!xb_is_one || (!has_trig && rh.xb_create_motors)) ? 1 : 0;
         RenHdcXboxRumble *x = kind ? rh.xb_create_motors(xb_bt != 0, 2) : rh.xb_create(xb_bt != 0);
         if (!x) {
             hos_log("renhdrum: off (xbox rumble create failed)");
@@ -4067,10 +4339,11 @@ void rh_attach(void *pad) {
         }
         ReleaseSRWLockExclusive(&rh_xb_lock);
 
+        if (xb_is_apex5) rh_fly_open(pad, joy);
         rh_pads_set_claimed(pad, 1);
         rh_ensure_worker();
-        hos_log("renhdrum: on (%s %s%s)", xb_is_ds4 ? "dualshock 4" : "xbox", xb_bt ? "bluetooth" : "usb",
-                kind ? ", 2 motors" : "");
+        hos_log("renhdrum: on (%s %s%s)", xb_is_apex5 ? "flydigi apex 5" : xb_is_ds4 ? "dualshock 4" : "xbox",
+                xb_is_apex5 ? "20 ms" : xb_bt ? "bluetooth" : "usb", kind ? ", 2 motors" : "");
     }
 }
 
@@ -4176,7 +4449,8 @@ const char *rh_status_line(void) {
     if (rh_xb) {
         int kind = rh_xb_kind;
         ReleaseSRWLockShared(&rh_xb_lock);
-        return kind == 2 ? "Connected: DualShock 4, HD Rumble (2 motors)"
+        return kind == 3 ? "Connected: Flydigi Apex 5, HD Rumble (2 motors)"
+             : kind == 2 ? "Connected: DualShock 4, HD Rumble (2 motors)"
              : kind == 1 ? "Connected: Xbox controller, HD Rumble (2 motors)"
                          : "Connected: Xbox One S, HD Rumble (4 motors)";
     }
@@ -4195,6 +4469,21 @@ const char *rh_status_line(void) {
 /* The game's last rumble amplitude per side (x1000) and when (hos_now_ns() / 1000), for rh_game_rumble_amp (no lock). */
 static volatile LONG rh_game_amp_milli[2];
 static volatile LONG64 rh_game_amp_us[2];
+
+/* The game's rumble for the rumble-following trigger of one slot, caller holds slot->lock. 0 = it has none. */
+static int rh_slot_note_game(RhDsSlot *slot, int side, float al, float fl, float ah, float fh, int64_t now_us) {
+    if (!slot->tri[side]) return 0;
+    slot->tri_sample[side][0] = al;
+    slot->tri_sample[side][1] = fl;
+    slot->tri_sample[side][2] = ah;
+    slot->tri_sample[side][3] = fh;
+    slot->tri_fresh[side] = 1;
+    float m = al > ah ? al : ah;
+    m = m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m);
+    InterlockedExchange(&rh_game_amp_milli[side], (LONG)(m * 1000.0f + 0.5f));
+    InterlockedExchange64(&rh_game_amp_us[side], now_us);
+    return 1;
+}
 
 float rh_game_rumble_amp(void) {
     const int64_t now_us = hos_now_ns() / 1000;
@@ -4256,20 +4545,7 @@ int rh_vibration_for(void *pad, int side, float al, float fl, float ah, float fh
                     }
                     ReleaseSRWLockExclusive(&slot->dsp_lock);
                 }
-                if (slot->tri[side]) {
-                    slot->tri_sample[side][0] = al;
-                    slot->tri_sample[side][1] = fl;
-                    slot->tri_sample[side][2] = ah;
-                    slot->tri_sample[side][3] = fh;
-                    slot->tri_fresh[side] = 1;
-                    {
-                        float m = al > ah ? al : ah;
-                        m = m < 0.0f ? 0.0f : (m > 1.0f ? 1.0f : m);
-                        InterlockedExchange(&rh_game_amp_milli[side], (LONG)(m * 1000.0f + 0.5f));
-                        InterlockedExchange64(&rh_game_amp_us[side], now_us);
-                        game_amp_updated = 1;
-                    }
-                }
+                if (rh_slot_note_game(slot, side, al, fl, ah, fh, now_us)) game_amp_updated = 1;
                 slot->at[side] = now_us;
                 slot->muted[side] = 0;
                 handled = 1;
@@ -4277,6 +4553,12 @@ int rh_vibration_for(void *pad, int side, float al, float fl, float ah, float fh
         }
         ReleaseSRWLockExclusive(&slot->lock);
     }
+    AcquireSRWLockExclusive(&rh_fly_slot.lock);
+    if (rh_fly_slot.active && (!pad || rh_fly_slot.pad == pad) &&
+        rh_slot_note_game(&rh_fly_slot, side, al, fl, ah, fh, now_us)) {
+        game_amp_updated = 1;
+    }
+    ReleaseSRWLockExclusive(&rh_fly_slot.lock);
     if (game_amp_updated && InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0) {
         float amp = rh_game_rumble_amp();
         uint32_t now_ms = (uint32_t)(now_us / 1000);

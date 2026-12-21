@@ -9,6 +9,7 @@ pub mod device;
 pub mod dualsense;
 pub mod encoding;
 pub mod ffi;
+pub mod flydigi;
 pub mod fx;
 pub mod ipc;
 pub mod nintendo2;
@@ -47,6 +48,7 @@ pub use encoding::standard::{
     hd_is_small_change, HdBtLevel, HD_AMP_THRESHOLDS, HD_BT_LEVELS,
 };
 pub use ffi::*;
+pub use flydigi::*;
 pub use options::*;
 pub use planner::{
     am_fm_measure_changes_amplitude, am_fm_measure_codes, format_steps, hd_am_fm_measure_segments,

@@ -143,6 +143,7 @@ jobs:
           cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL tests\c\header_check.c
           cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\minimal_tick_loop.c
           cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\fx_mix_loop.c
+          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\flydigi_apex5.c
           cl.exe /nologo /W4 /WX /Iinclude /TP /c /Fo:NUL tests\c\header_check.cpp
 
       - name: Recomp-C bridge check (Windows MSVC, /W4 /WX)

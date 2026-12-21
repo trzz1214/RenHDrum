@@ -372,6 +372,17 @@ const char *renhdrum_claim_status_text(int32_t code);
 - **`RENHDRUM_DEVICE_NO_HD_WRITE`**: never send HD Rumble packets to this pad. `057E:2073` (GameCube controller) powers off when it receives them. `2008` is SDL's virtual combined Joy-Con pair (`RENHDRUM_DEVICE_COMBINED_JOYCON`). Microsoft `045E` is matched by VID alone (any PID), as the recomp bridge does, so only call the function for a device the host already opened as a gamepad. Steam `28DE:1302/1303/1304` carry `RENHDRUM_DEVICE_EXPERIMENTAL` and `steam_grip_format` 8 / 9 / 9.
 - **`renhdrum_claim_status_text`**: static NUL-terminated English text with the fix for codes `0..8` (`RENHDRUM_CLAIM_*`); any other code gives `"Unknown status."`. Never NULL, no allocation. The host fills codes 2 to 6 itself (the core opens no device).
 
+## 5d-2. Flydigi Apex 5 reports (unreleased, experimental)
+
+```c
+int32_t renhdrum_flydigi_rumble_report(const uint16_t *motors4, uint8_t *out_report32);
+int32_t renhdrum_flydigi_trigger_report(int32_t is_right, const uint8_t *effect11_or_null, uint8_t *out_report32);
+int32_t renhdrum_flydigi_info_request(uint8_t *out_report32);
+int32_t renhdrum_flydigi_is_apex5(const uint8_t *reply, size_t len);
+```
+
+Stateless 32-byte HID report builders (`RENHDRUM_FLYDIGI_REPORT_SIZE`; scale the grips by `RENHDRUM_FLYDIGI_GRIP_GAIN` first), no allocation, safe from any thread. `renhdrum_device_classify` returns `RENHDRUM_FAMILY_FLYDIGI` for `37D7:2501`. Usage, pacing and the effect mapping: [flydigi.md](flydigi.md).
+
 ## 5e. Test vibration (v0.6.0)
 
 A "Test" button needs no state in the core: the script is a pure function of time.
