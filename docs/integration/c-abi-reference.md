@@ -634,7 +634,7 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 ## Upgrading from 0.5 to 0.6
 
 1. **Replace `include/renhdrum.h` and `renhdrum.dll` together.** Check compatibility at load time with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` (same major `v >> 16`, `DLL >= header`).
-2. **All 0.5 functions keep identical signatures and behavior.** Existing hosts continue to work with zero breaking changes.
+2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.8 list and checklist.
 3. **All new 0.6 functions are optional.** Load them by name if you use them:
    - Adaptive trigger presets: `renhdrum_trigger_preset_create` / `destroy` / `set` / `tick`
    - Switch 2 Pro HD Rumble 2 (experimental): `renhdrum_pro2_create` / `destroy` / `push_half_sample` / `build_report` / `silent_report`

@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Per-pad rumble routing: `rh_vibration_for(pad, ...)` and `rh_pad_is_claimed(pad)`, so a multi-pad host keeps standard rumble on pads RenHDrum does not handle. `rh_vibration` now returns `1` when at least one pad is handled.
   - Multi-pad DualSense fixes, and each wired DualSense is matched to its own speaker / haptics audio device by Container ID (SDL properties, then Windows `DEVPKEY_Device_ContainerId`, then claim order). The Windows tier also runs on SDL 3.2 to 3.4.
   - README: per-pad vibration guide; `tests/multi_pad_bridge_check.py`.
+- Docs: `UPGRADING.md`, a 0.5.0 → 0.8.0 upgrade guide for hosts (ABI diff, behavior changes that reach 0.5 calls, checklist), with its differential check `tests/c/upgrade_05_vs_08_diff.c`. The "Upgrading from 0.5 to 0.6" section of `docs/integration/c-abi-reference.md` no longer claims identical behavior.
 
 ## [0.8.0] - 2026-12-09
 
