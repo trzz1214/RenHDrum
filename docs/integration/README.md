@@ -51,6 +51,8 @@ Coming from before `0.7.2`: listen to the controller speaker in actual gameplay.
 
 ### Still on 0.5?
 
+Read [UPGRADING.md](../../UPGRADING.md) first: the API only grew, but a few behaviors changed since `0.5.0` (silence watchdog, Linux settings file, options index shift). It has a checklist and before/after snippets.
+
 1. Replace `renhdrum.h` and the library (`renhdrum.dll` / `librenhdrum.so` / `librenhdrum.dylib`) together, never one without the other.
 2. Replace any hard version check with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())`.
 3. Drop any local workarounds or renamed wrappers; see "Upgrading from 0.5 to 0.6" in the [C ABI Reference](c-abi-reference.md#upgrading-from-05-to-06).
