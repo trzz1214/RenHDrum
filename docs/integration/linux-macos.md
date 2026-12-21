@@ -36,12 +36,12 @@ Every release includes `SHA256SUMS.txt` (covering every attached file, sorted by
 
 ## Use the prebuilt release in CI
 
-You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS.txt`. Pin an exact release tag (here `v0.8.0`), never `latest`, so a new release cannot change your build by surprise. Verify the exact asset filename on the GitHub Release page before committing your workflow URL.
+You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS.txt`. Pin an exact release tag (here `v0.8.1`), never `latest`, so a new release cannot change your build by surprise. Verify the exact asset filename on the GitHub Release page before committing your workflow URL.
 
 ```yaml
 - name: Fetch RenHDrum (prebuilt, pinned)
   run: |
-    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.8.0
+    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.8.1
     curl -fsSLO "$base/librenhdrum-linux-x64.so"   # Linux ARM64: librenhdrum-linux-arm64.so; macOS: librenhdrum.dylib; Windows: renhdrum.dll
     curl -fsSLO "$base/SHA256SUMS.txt"
     sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS.txt --ignore-missing

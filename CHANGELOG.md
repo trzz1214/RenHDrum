@@ -7,12 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-- `integrations/recomp-c` bridge (C source compiled by the host; works with the `0.8.0` library, no new `renhdrum.dll`):
+## [0.8.1] - 2026-12-21
+
+### Compatibility
+- Drop-in replacement for hosts built with the 0.6.x, 0.7.x or 0.8.0 header (`RENHDRUM_ABI_COMPATIBLE`: same major, DLL >= header). No C ABI change: no prototype, struct layout or constant changed except `RENHDRUM_VERSION` (`0x000801`). A host rebuilt against the 0.8.1 header rejects a 0.8.0 DLL.
+
+### Fixed
+- Windows shared memory: the config is decoded byte by byte, so a `bool` byte other than 0 or 1 reads as `true` instead of being undefined behaviour.
+- C / C# inputs: `RenHdcConfig` and `RenHdcSettings` passed to `renhdrum_settings_resolve`, `renhdrum_settings_resolve_pure`, `renhdrum_preset_apply`, `renhdrum_preset_detect` and `renhdrum_engine_apply_settings` are read through a byte-safe copy (helps hosts that marshal `bool` as 4 bytes).
+- Multi-pad: a controller created later no longer overwrites the pad 1 status shown by Brontide-App; the process-wide blackbox `dt_us` clock is gone (now always 0).
+- `integrations/recomp-c` bridge (#22) (C source compiled by the host; works with the `0.8.0` library, no new `renhdrum.dll`):
   - Per-pad rumble routing: `rh_vibration_for(pad, ...)` and `rh_pad_is_claimed(pad)`, so a multi-pad host keeps standard rumble on pads RenHDrum does not handle. `rh_vibration` now returns `1` when at least one pad is handled.
   - Multi-pad DualSense fixes, and each wired DualSense is matched to its own speaker / haptics audio device by Container ID (SDL properties, then Windows `DEVPKEY_Device_ContainerId`, then claim order). The Windows tier also runs on SDL 3.2 to 3.4.
   - README: per-pad vibration guide; `tests/multi_pad_bridge_check.py`.
-- Docs: `UPGRADING.md`, a 0.5.0 → 0.8.0 upgrade guide for hosts (ABI diff, behavior changes that reach 0.5 calls, checklist), with its differential check `tests/c/upgrade_05_vs_08_diff.c`. The "Upgrading from 0.5 to 0.6" section of `docs/integration/c-abi-reference.md` no longer claims identical behavior.
+
+### Changed
+- Minimum Rust version 1.87 is declared (`rust-version`) and checked in CI.
+- Linux arm64 is built on `ubuntu-22.04-arm`; CI fails if the library needs glibc newer than 2.35.
+- Internal clean-ups with bit-exact output: shared DualSense noise generator, `HD_NEUTRAL_SIDE` constant, more edge-case tests.
+- Non-haptics UI / theme patches removed from `integrations/`.
+
+### Docs
+- `UPGRADING.md`, a 0.5.0 → 0.8.0 upgrade guide for hosts (ABI diff, behavior changes that reach 0.5 calls, checklist), with its differential check `tests/c/upgrade_05_vs_08_diff.c`. The "Upgrading from 0.5 to 0.6" section of `docs/integration/c-abi-reference.md` no longer claims identical behavior.
+- `SECURITY.md` lists 0.8.x and every file with `unsafe` code; README states the library is transport-agnostic and that Xbox / DualShock 4 output is ERM motor translation, not HD Rumble; Linux asset names and "Verify a download" in `docs/integration/linux-macos.md`; GitHub issue forms.
+- Header and `c-abi-reference.md`: `renhdrum_settings_resolve_pure(NULL, ...)` is described correctly (it ignores flag files; `renhdrum_settings_default` reads them).
 
 ## [0.8.0] - 2026-12-09
 

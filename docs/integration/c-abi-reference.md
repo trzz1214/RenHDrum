@@ -78,7 +78,7 @@ typedef struct RenHdSideSample {
 ```c
 int32_t renhdrum_settings_resolve_pure(const RenHdcConfig *config, RenHdcSettings *out_settings);
 ```
-Use this when the host is not Brontide. It reads no IPC shared memory and no flag files; out-of-range values fall back to defaults. A `NULL` config gives the same result as `renhdrum_settings_default`.
+Use this when the host is not Brontide. It reads no IPC shared memory and no flag files; out-of-range values fall back to defaults. A `NULL` config returns the built-in defaults without reading flag files beside the executable (unlike `renhdrum_settings_default`, which reads them).
 `renhdrum_settings_resolve` (Brontide) additionally lets `Brontide-App` and flag files override the config.
 
 ## 2c. Settings table
