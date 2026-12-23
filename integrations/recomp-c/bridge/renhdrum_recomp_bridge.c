@@ -2008,12 +2008,13 @@ static void rh_ds_restart_bt(int slot_idx) {
 #define RH_FLY_GAP_US 20000LL   /* every write delays the pad's input reports */
 #define RH_FLY_ACK_MS 40        /* the pad answers within 15 ms, over the 2.4 GHz receiver about 2 % go missing */
 #define RH_FLY_TRIES 4
+#define RH_FLY_FREE_MS 150      /* longest wait for the answers when both triggers are freed; the caller may be the game */
 #define RH_FLY_FAILS_MAX 5      /* a write can block the worker for up to a second before it fails */
 static RhDsSlot rh_fly_slot;
 static struct {
     void *hid;
     uint8_t want[2][RENHDRUM_FLYDIGI_REPORT_SIZE];
-    uint8_t sent[2][RENHDRUM_FLYDIGI_REPORT_SIZE]; /* the last effect the pad has, all 0 = none */
+    uint8_t sent[2][RENHDRUM_FLYDIGI_REPORT_SIZE]; /* the last effect the pad has, all 0 = none or not known */
     uint8_t wait[RENHDRUM_FLYDIGI_REPORT_SIZE];    /* written, not acknowledged yet; wait[0] = 0: none */
     int64_t wait_until_us;
     int tries[2];
@@ -2074,15 +2075,18 @@ static int rh_fly_find(char *out, size_t cap) {
 }
 
 /* Read what the pad sent; 1 = it acknowledged this trigger report. The answer repeats mode and parameters but not the
-   side, so only one report is in flight at a time. The handle also gets the pad's other reports and the answers to
-   other programs. With an SDL that cannot read, every write counts as acknowledged. */
+   side, so only one report is in flight at a time. The handle also gets the pad's other reports (it can stream its
+   sensors) and the answers to other programs, so ms limits the whole wait and not each read. With an SDL that cannot
+   read, every write counts as acknowledged. */
 static int rh_fly_acked(const uint8_t *report, int ms) {
     if (!sdl.hid_read_timeout) return 1;
     uint8_t in[64];
-    for (int i = 0; i < 64; i++) {   /* bounded: the pad can stream its sensors */
-        const int n = sdl.hid_read_timeout(rh_fly.hid, in, sizeof(in), ms);
+    const int64_t end_ns = hos_now_ns() + ms * 1000000LL;
+    for (int i = 0; i < 256; i++) {   /* reports already waiting are read even when the time is up */
+        const int64_t left_ns = end_ns - hos_now_ns();
+        const int n = sdl.hid_read_timeout(rh_fly.hid, in, sizeof(in), left_ns > 0 ? (int)((left_ns + 999999) / 1000000) : 0);
         if (n <= 0) return 0;
-        if (n >= 13 && in[0] == 4 && in[1] == 0x5A && in[2] == 0xA5 && in[3] == report[3] &&
+        if (n >= 13 && in[0] == 4 && in[1] == 0x5A && in[2] == 0xA5 && in[3] == report[3] && in[6] == 1 /* success */ &&
             memcmp(in + 7, report + 7, 6) == 0) {
             return 1;
         }
@@ -2091,16 +2095,22 @@ static int rh_fly_acked(const uint8_t *report, int ms) {
 }
 
 /* The pad keeps an effect until told otherwise, so free both triggers. Only when the bridge sent one: a profile the
-   user set in Flydigi's own app stays untouched in a game that never uses the triggers. Caller holds tri_lock. */
+   user set in Flydigi's own app stays untouched in a game that never uses the triggers. The sides take turns, so each
+   gets its command at least once before the time runs out. Caller holds tri_lock. */
 static void rh_fly_release(void) {
-    for (int s = 0; s < 2; s++) {
+    const int64_t end_ns = hos_now_ns() + RH_FLY_FREE_MS * 1000000LL;
+    int todo[2] = {rh_fly.hid && rh_fly.used[0], rh_fly.hid && rh_fly.used[1]};
+    for (int k = 0; k < 2 * RH_FLY_TRIES; k++) {
+        const int s = k & 1;
         uint8_t r[RENHDRUM_FLYDIGI_REPORT_SIZE];
-        if (!rh_fly.hid || !rh_fly.used[s] || rh.fly_trigger_report(s, NULL, r) != RENHDRUM_OK) continue;
-        for (int k = 0; k < RH_FLY_TRIES; k++) {
-            Sleep(10);   /* the pad can miss a command that follows another one within 4 ms */
-            if (sdl.hid_write(rh_fly.hid, r, sizeof(r)) <= 0) break;
-            if (rh_fly_acked(r, RH_FLY_ACK_MS)) break;
-        }
+        if (!todo[s]) continue;
+        if (k >= 2 && hos_now_ns() + 10000000LL >= end_ns) break;
+        if (rh.fly_trigger_report(s, NULL, r) != RENHDRUM_OK) break;
+        Sleep(10);   /* the pad can miss a command that follows another one within 4 ms */
+        if (sdl.hid_write(rh_fly.hid, r, sizeof(r)) <= 0) break;   /* the pad is gone */
+        int64_t left_ms = (end_ns - hos_now_ns()) / 1000000;
+        if (left_ms < 0) left_ms = 0;
+        if (rh_fly_acked(r, left_ms < RH_FLY_ACK_MS ? (int)left_ms : RH_FLY_ACK_MS)) todo[s] = 0;
     }
     memset(rh_fly.sent, 0, sizeof(rh_fly.sent));
     memset(rh_fly.used, 0, sizeof(rh_fly.used));
@@ -2181,7 +2191,8 @@ static void rh_fly_queue(int is_right, const uint8_t effect11[11]) {
 }
 
 /* At most one write per RH_FLY_GAP_US, and none for an effect the pad already has. A write that fails or is not
-   acknowledged is repeated with the newest effect. */
+   acknowledged may still have reached the pad, so from then on the pad's effect is not known and the newest one goes
+   out again, also when that is the one from before the write. */
 static void rh_fly_flush(int64_t now_us) {
     int lost = 0;
     AcquireSRWLockExclusive(&rh_fly_slot.tri_lock);
@@ -2192,6 +2203,8 @@ static void rh_fly_flush(int64_t now_us) {
             if (ok || ++rh_fly.tries[s] >= RH_FLY_TRIES) {   /* never answered: stop repeating this one */
                 memcpy(rh_fly.sent[s], rh_fly.wait, sizeof(rh_fly.sent[s]));
                 rh_fly.tries[s] = 0;
+            } else {
+                memset(rh_fly.sent[s], 0, sizeof(rh_fly.sent[s]));
             }
             rh_fly.wait[0] = 0;
         }
@@ -2207,8 +2220,9 @@ static void rh_fly_flush(int64_t now_us) {
             rh_fly.wait_until_us = now_us + RH_FLY_ACK_MS * 1000LL;
             rh_fly.used[s] = 1;
             rh_fly.fails = 0;
-        } else if (++rh_fly.fails >= RH_FLY_FAILS_MAX) {
-            lost = 1;
+        } else {
+            memset(rh_fly.sent[s], 0, sizeof(rh_fly.sent[s]));
+            if (++rh_fly.fails >= RH_FLY_FAILS_MAX) lost = 1;
         }
     }
     ReleaseSRWLockExclusive(&rh_fly_slot.tri_lock);
