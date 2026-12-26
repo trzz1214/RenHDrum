@@ -5,7 +5,7 @@ pub mod kinds;
 pub mod replay;
 pub mod tuning;
 
-use crate::device::FAMILY_XBOX;
+use crate::device::{FAMILY_FLYDIGI, FAMILY_XBOX};
 use crate::ffi::RenHdSideSample;
 use kinds::*;
 use tuning::Tuning;
@@ -184,7 +184,7 @@ impl Default for Fx {
 }
 
 impl Fx {
-    /// `family`: `device::FAMILY_*` (Xbox drops the high band of fx).
+    /// `family`: `device::FAMILY_*` (Xbox and Flydigi drop the high band of fx).
     pub fn new(family: i32) -> Self {
         Self {
             voices: [Voice::default(); MAX_VOICES],
@@ -193,7 +193,12 @@ impl Fx {
             next_id: 0,
             last_mix: None,
             duck: 1.0,
-            family,
+            // Same rotary motors, same rules.
+            family: if family == FAMILY_FLYDIGI {
+                FAMILY_XBOX
+            } else {
+                family
+            },
             flags: 0,
             suspend_at: None,
             hard_mute_at: None,

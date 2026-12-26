@@ -9,6 +9,7 @@ pub const FAMILY_DUALSENSE: i32 = 3;
 pub const FAMILY_DUALSENSE_EDGE: i32 = 4;
 pub const FAMILY_XBOX: i32 = 5;
 pub const FAMILY_STEAM: i32 = 6;
+pub const FAMILY_FLYDIGI: i32 = 7;
 
 pub const DEVICE_EXPERIMENTAL: u32 = 1;
 pub const DEVICE_NO_HD_WRITE: u32 = 2;
@@ -53,6 +54,8 @@ const TABLE: &[Row] = &[
     (0x28DE, Some(0x1302), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 8),
     (0x28DE, Some(0x1303), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 9),
     (0x28DE, Some(0x1304), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 9),
+    // Apex 5 series, cable and 2.4 GHz receiver.
+    (0x37D7, Some(0x2501), FAMILY_FLYDIGI, DEVICE_EXPERIMENTAL, 0),
 ];
 
 pub fn classify(vid: u16, pid: u16) -> (i32, u32, i32) {
@@ -160,6 +163,10 @@ mod tests {
         assert_eq!((i.family, i.steam_grip_format), (FAMILY_STEAM, 8));
         unsafe { renhdrum_device_classify(0x28DE, 0x1304, &mut i) };
         assert_eq!(i.steam_grip_format, 9);
+        unsafe { renhdrum_device_classify(0x37D7, 0x2501, &mut i) };
+        assert_eq!((i.family, i.flags), (FAMILY_FLYDIGI, DEVICE_EXPERIMENTAL));
+        unsafe { renhdrum_device_classify(0x37D7, 0x2401, &mut i) };
+        assert_eq!(i.family, FAMILY_NONE, "Vader 5 uses other reports");
         unsafe { renhdrum_device_classify(0x057E, 0x2066, &mut i) };
         assert_eq!((i.family, i.flags), (FAMILY_NONE, 0));
     }

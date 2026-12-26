@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Experimental support for the Flydigi Apex 5 series (`37D7:2501`): `renhdrum_flydigi_rumble_report` (two grip motors, fed by the two-motor mapper), `renhdrum_flydigi_trigger_report` (translates every adaptive trigger effect of the core to the pad's force triggers), `renhdrum_flydigi_info_request` / `renhdrum_flydigi_is_apex5`, and `RENHDRUM_FAMILY_FLYDIGI` in `renhdrum_device_classify`. Guide: `docs/integration/flydigi.md`; Windows example: `examples/c/flydigi_apex5.c`.
+- `integrations/recomp-c` bridge: the Apex 5 is recognised by its USB id and driven as a two-motor pad with 20 ms pacing and four times the grip strength of an Xbox pad (`RENHDRUM_FLYDIGI_GRIP_GAIN`), and its force triggers follow the same trigger director, presets and rumble-following effects as a DualSense (`dualsense_hd_triggers` switches them). Works wired and over the 2.4 GHz receiver (trigger commands the pad does not acknowledge are repeated); with two Apex 5 pads connected the triggers stay off.
+- `integrations/recomp-c` bridge: a trigger preset set while the worker waited for SDL's joystick lock was dropped without being sent (DualSense and Apex 5). Hosts that repeat the preset every frame did not notice.
+
 ## [0.8.1] - 2026-12-21
 
 ### Compatibility

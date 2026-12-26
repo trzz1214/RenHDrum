@@ -88,6 +88,7 @@ RenHDrum stands on the shoulders of open-source reverse-engineering and emulatio
 | Switch 2 testbed emulator | - | Franseven (PokeDinner 2.5.0): emulator core | Base emulator for Brontide-NS2 reference testbed | `docs/research/11`, `docs/integration/switch2-games.md` |
 | Switch 2 IPC command names (213/214/220) | - | Switchbrew Wiki: command identifiers | Verified against Switchbrew documentation | `docs/research/11` |
 | Switch 2 per-controller response curves & traces | - | samaBR85: Switch 2 traces and Lichii patch port | Piecewise transfer curves per controller | `src/nx2.rs`, `docs/integration/switch2-games.md` |
+| Flydigi Apex 5 reports | - | mkaliaha (OpenFlydigi `PROTOCOL.md`, CC0-1.0) and SDL's Flydigi driver (zlib): command framing, rumble and force-trigger commands | Report builders, DualSense effect translation, motor and pacing measurements | `src/flydigi/mod.rs`, `docs/integration/flydigi.md`, `NOTICE` item 18 |
 | SDL3 patches | Modifies SDL source (zlib) | - | The HD Rumble patches | `integrations/sdl3/sdl3-patches/` |
 | Brontide hook patches | Modifies Eden source (GPL-3.0-or-later) | - | The RenHDrum hook patches | `integrations/brontide/` |
 | Static recompilation C bridge | MIT OR Apache-2.0 / reference patch (GPL-3.0) | NotRexed (Hookshot v2.1.0): reference testbed | Generic recomp C bridge and Hookshot v2.1.0 reference patch | `integrations/recomp-c/`, `docs/integration/recomp-games.md` |

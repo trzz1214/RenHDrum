@@ -662,6 +662,26 @@ int32_t renhdrum_pro2_push_half_sample(
 int32_t renhdrum_pro2_build_report(RenHdcPro2 *h, int64_t now_us, uint8_t *out_report64);
 int32_t renhdrum_pro2_silent_report(RenHdcPro2 *h, uint8_t *out_report64);
 
+/* Experimental: Flydigi Apex 5 series (37D7:2501), 32-byte HID output reports for the vendor collection
+   (usage page 0xFFA0, usage 1, 32-byte reports). Grips: feed renhdrum_xbox_rumble_create_motors(true, 2) and pack
+   each tick that returns 1 (true = the 20 ms pacing this pad needs, also on a cable: every write delays its input
+   reports by about 4 ms). Triggers: pack the 11-byte effects of renhdrum_tri_trigger_update,
+   renhdrum_trigger_preset_tick and renhdrum_trigger_director_tick. A trigger effect stays in the pad until it is
+   replaced: send both sides with NULL (free trigger) on detach. */
+#define RENHDRUM_FLYDIGI_VID 0x37D7
+#define RENHDRUM_FLYDIGI_PID_APEX5 0x2501
+#define RENHDRUM_FLYDIGI_REPORT_SIZE 32
+/* Multiply the two-motor mapper's levels by this (and clamp) before you send them: the mapper stops at 12 % motor
+   power, which is tuned for Xbox pads and too weak on this one. The strongest hits then reach about half power. */
+#define RENHDRUM_FLYDIGI_GRIP_GAIN 4
+int32_t renhdrum_flydigi_rumble_report(const uint16_t *motors4, uint8_t *out_report32);
+/* RENHDRUM_ERR_INVALID_ARG: unknown effect mode, nothing written, do not send. */
+int32_t renhdrum_flydigi_trigger_report(int32_t is_right, const uint8_t *effect11_or_null, uint8_t *out_report32);
+/* Optional check: send the request, then pass each input report (with its report id) to is_apex5.
+   1 = Apex 5 series, 0 = not the answer, keep reading, RENHDRUM_ERR_DECODE_FAILED = another Flydigi model. */
+int32_t renhdrum_flydigi_info_request(uint8_t *out_report32);
+int32_t renhdrum_flydigi_is_apex5(const uint8_t *reply, size_t len);
+
 /* Switch 2 rumble mode: 0 = Switch 1 default / untouched, 2 = Switch 2 Mode 2 translation */
 void renhdrum_set_nx2_mode(int32_t mode);
 
@@ -675,6 +695,7 @@ void renhdrum_set_nx2_mode(int32_t mode);
 #define RENHDRUM_FAMILY_DUALSENSE_EDGE 4
 #define RENHDRUM_FAMILY_XBOX 5
 #define RENHDRUM_FAMILY_STEAM 6
+#define RENHDRUM_FAMILY_FLYDIGI 7           /* Apex 5 series, see renhdrum_flydigi_* */
 #define RENHDRUM_DEVICE_EXPERIMENTAL 1u
 #define RENHDRUM_DEVICE_NO_HD_WRITE 2u      /* never send HD Rumble packets: the pad powers off (057E:2073) */
 #define RENHDRUM_DEVICE_COMBINED_JOYCON 4u  /* SDL's virtual Joy-Con pair */

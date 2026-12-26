@@ -19,6 +19,7 @@ RenHDrum is a Rust library with a C ABI (`renhdrum.dll` / `.so` / `.dylib` + [`i
 | Nintendo Switch Pro Controller | ✅ | ✅ | Full HD Rumble ([Bluetooth pacing](docs/research/03-bluetooth-congestion-and-pacing.md)) |
 | Xbox One / Series | ✅ | ✅ | Standard ERM motor translation + contextual LT/RT impulse triggers (not HD Rumble); [details](docs/research/10-xbox-one-rumble.md) |
 | Steam Controller (2026) | ✅ | ✅ | Grips only, experimental |
+| Flydigi Apex 5 series | ✅ (wired or receiver) | — | Standard 2-motor ERM translation + force triggers, experimental; [details](docs/integration/flydigi.md) |
 | Sony DualShock 4 | ✅ | ✅ | Standard 2-motor ERM translation (trigger kicks folded into grip; not HD Rumble); [details](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4) |
 | Xbox 360 / XInput pads without trigger motors | ✅ (wired or receiver) | — | Standard 2-motor ERM translation (trigger kicks folded into grip; not HD Rumble); [details](docs/integration/xbox.md#9-two-motor-pads-xbox-360-dualshock-4) |
 | Switch 2 Pro Controller | Experimental | Experimental | Experimental, see [website](https://ryuhdr.threedola.workers.dev/pro2-controller.html); have one? [help test it](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) |

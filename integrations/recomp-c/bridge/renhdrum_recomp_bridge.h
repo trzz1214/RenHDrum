@@ -2,7 +2,7 @@
    Supports Pro Controller (USB & BT), Switch 2 Pro Controller (USB, experimental),
    DualSense / Edge (USB HD Haptics + BT 0x36 Opus), Xbox One S (4 motors, trigger motors playing situation
    accents, + Direct mode), two-motor pads (Xbox 360, trigger-less Xbox pads, DualShock 4: the core folds the
-   triggers into the grips), synthesized effects (rh_fx_*, off by default), and Steam Controller 2026 grips
+   triggers into the grips), Flydigi Apex 5 (2 motors + force triggers, experimental), synthesized effects (rh_fx_*, off by default), and Steam Controller 2026 grips
    (experimental).
    MIT OR Apache-2.0 / GPL-3.0 compatibility */
 #pragma once
@@ -69,7 +69,7 @@ typedef struct RenHdcTriggerPreset RenHdcTriggerPreset;
    trigger director stops sending on that side until rh_trigger_preset(side, RENHDRUM_TRIG_OFF, 0.0f)
    is called. */
 void rh_trigger_preset(int side, uint8_t id, float level);
-int rh_hd_triggers_on(void); /* 1 = DualSense HD Triggers on (core keys dualsense_haptics, dualsense_hd_haptics, dualsense_hd_triggers); game-state trigger layers check it before rh_trigger_preset */
+int rh_hd_triggers_on(void); /* 1 = HD Triggers on, DualSense and Flydigi Apex 5 (core keys dualsense_haptics, dualsense_hd_haptics, dualsense_hd_triggers); game-state trigger layers check it before rh_trigger_preset */
 /* The game's last rumble amplitude 0..1 (the larger of both sides' al / ah), 0 when the last sample is older than 60 ms. */
 float rh_game_rumble_amp(void);
 
