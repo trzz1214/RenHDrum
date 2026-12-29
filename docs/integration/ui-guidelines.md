@@ -8,11 +8,40 @@ How an emulator or PC port that uses RenHDrum should show its HD Rumble settings
 - Credit line at the bottom: **Powered by RenHDrum** (link to the repo), with the core version if you show versions.
 
 ## 2. Page layout (top to bottom)
-1. **HD Rumble** on/off switch (the master switch), and a **Test rumble** button.
-2. **The controller in use**: one card, name + link ("USB" / "Bluetooth") + its basic settings (table 3). A card only contains rows for **one** controller family; never mix Switch, Xbox, and DualSense rows in the same list. Nothing connected: one line, *"Connect a controller to see its settings."* Do not show an empty panel.
+1. **Vibration** (`enable_hd_rumble`) on/off switch (the master switch), **Vibration strength**, and a **Test vibration** button (hold L2 or R2 while pressing Test to feel the triggers too).
+2. **The controller in use**: one card, name + link ("USB" / "Bluetooth") + its basic settings (see the standard menu table below and table 3). A card only contains rows for **one** controller family; never mix Switch, Xbox, and DualSense rows in the same list. Nothing connected: one line, *"Connect a controller to see its settings."* Do not show an empty panel.
 3. **Other controllers**: collapsed. Opening it shows the cards of the other families, so players can set them before plugging in.
-4. **Advanced**: collapsed. All Advanced rows, grouped by controller then by link (Wired / Bluetooth). First row: **Recommended ✓** when every value is the recommended one, otherwise **Custom** with a **Reset to recommended** button.
+4. **Advanced**: collapsed (one level deep). All Advanced rows, grouped by controller then by link (Wired / Bluetooth). First row: **Recommended ✓** when every value is the recommended one, otherwise **Custom** with a **Reset to recommended** button.
 5. Footer: credit line, **Report a problem** if the host has one.
+
+### Standard menu layout (2026-12-29)
+
+From top to bottom, new hosts present these player-facing rows (only showing rows that apply to the connected controller; at most 9 top-level rows including **Advanced**):
+
+| Row | DualSense | Xbox One / Series | Flydigi Apex 5 | Switch Pro | Values / Default | Help text (EN) |
+|---|---|---|---|---|---|---|
+| **Vibration** | yes | yes | yes | yes | On / Off · default On | Plays the game's HD Rumble in full detail. Off: the standard rumble. |
+| **Vibration strength** | yes | yes | yes | yes | 10–100 % (or host scale) · default 100 % | Lower it if the rumble feels too strong. |
+| **HD Haptics+** | yes | — | — | — | On / Off · default On | Detailed voice-coil haptics, adaptive triggers, and controller speaker. |
+| **Trigger strength** | when HD Haptics+ is on | yes | yes (Experimental) | — | 0, 25, 50, 75, 100, 125 % · default 100 % (`0` = `Off`) | DualSense / Apex 5: *"How hard L2 and R2 push back while you hold them. 0 turns it off."* Xbox: *"How strong the trigger you hold rumbles. 0 turns it off."* |
+| **Controller speaker**, **Speaker volume** | when HD Haptics+ is on | — | — | — | existing options | Controller speaker mode and volume. |
+| **Game moments** | hidden when HD Haptics+ is on* | when supported | when supported | when supported | Off / Light / Normal / Strong | Context-aware moment haptics (hidden entirely when the host has no game-state profile). |
+| **Test vibration** | yes | yes | yes | yes | Test button | *"Hold L2 or R2 while you press Test to feel the triggers too."* |
+| **Advanced: Lift weak rumble** | yes | yes | yes | yes | 0–100 % · default 0 % | Lifts very light vibrations. |
+| **Advanced: Trigger sensitivity** | when HD Haptics+ is on | yes | yes | — | Low / Normal / High · default Normal | *"How hard a hit must be before the trigger reacts. High can kick when you do not expect it."* |
+| **Advanced: Game-aware triggers** | when supported | — | when supported | — | On / Off · default On | Triggers follow items and actions in the game (`RENHDRUM_OPT_NEEDS_GAME_LAYER`). |
+| **Advanced: Trigger rumble** | — | yes | — | — | On / Off · default Off in Brontide-NS2 | Lets Xbox LT/RT trigger motors join in on four-motor controllers. |
+| **Advanced: Reset to recommended** | yes | yes | yes | yes | button | Resets every row (including trigger rows) to recommended defaults. |
+
+\*On DualSense, turning **HD Haptics+** on hides the **Game moments** row while moment haptics continue running.
+
+Required visibility rules:
+- Turning **Vibration** off hides every row below it.
+- Turning **HD Haptics+** off (DualSense) hides **Trigger strength**, **Controller speaker**, **Speaker volume**, and **Trigger sensitivity**.
+- Setting **Trigger strength** to `Off` (`0`) hides **Trigger sensitivity**.
+- Xbox controllers without trigger motors (Xbox 360, two-motor pads) hide all trigger rows (**Trigger strength**, **Trigger sensitivity**, **Trigger rumble**).
+- **Trigger strength** replaces the older separate trigger rows (`dualsense_trigger_strength`, `flydigi_triggers`, `xbox_reactive_triggers` in the UI); never show two rows that control the same thing.
+- Build status as of 2026-12-29: **Brontide-NS2 1.8.0** follows this menu (without **Game moments** or **Game-aware triggers**, because an emulator has no game-state layer; Flydigi Apex 5 uses **Trigger strength (Experimental)** for rumble-reactive kicks). **Longshot 4.3.1** and **TotK 0.6.0-rc2** still ship the earlier menu layout until their next update.
 
 Rules:
 - "In use" means **connected**, not "currently running HD Rumble". If the player picks **Standard** or turns HD Rumble off for a family, I keep its card on the page and set the Status line to "…, standard rumble".
@@ -24,6 +53,7 @@ Rules:
 - One rule for every game: no per-game rumble settings.
 - A row flagged with `RENHDRUM_OPT_NEEDS_GAME_LAYER` is shown only when the host has a game-state layer (hosts without one hide it).
 - A row flagged with `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) is shown only when the host feeds per-sound game audio to the controller speaker (hosts without that hook hide it; see [hd-haptics-plus.md](hd-haptics-plus.md)).
+- A row flagged with `RENHDRUM_OPT_LEGACY` (`4u`) is kept only for older hosts and saved files (`dualsense_trigger_strength`, `flydigi_triggers`); new hosts hide it.
 - If the host has its own "accurate vibration" or rumble-rate filter that drops packets closer than 15 ms, keep it on (and greyed) while HD Rumble is on.
 
 ## 3. Basic settings (shown on the card of the controller in use)
@@ -31,16 +61,23 @@ Rules:
 |---|---|---|---|---|---|---|
 | `enable_hd_rumble` | all | HD Rumble | HD Rumble | on / off | on | Plays the game's HD Rumble in full detail. Off: the standard rumble. |
 | `switch_bt_mode` | Switch Pro, Joy-Con (Bluetooth only) | Bluetooth mode | Chế độ Bluetooth | Detailed (5 ms) / Compatible | Detailed (5 ms) | Detailed (5 ms): every detail, like wired. Compatible: works on every Bluetooth adapter; used automatically when Detailed cannot run. |
-| `dualsense_haptics`, `dualsense_hd_haptics` *(shown as one display row)* | DualSense, DualSense Edge | Rumble type | Kiểu rung | Standard / HD Haptics / HD Haptics+ | HD Haptics+ | **Standard**: regular rumble. **HD Haptics**: detailed haptic rumble through the voice coils. **HD Haptics+**: adds the controller speaker and reactive L2/R2 triggers over both USB and Bluetooth, plus game-aware triggers in supported games. |
-| `dualsense_hd_triggers` | DualSense *(child row under HD Haptics+)* | HD Triggers *(hosts may show as Game-aware triggers)* | Cò theo game | on / off | on | The L2/R2 triggers follow what you do in the game: drawing a bow, aiming, driving. Off = the triggers react to the rumble only. Hidden unless **Rumble type** is **HD Haptics+** and the host has a game-state trigger layer (`RENHDRUM_OPT_NEEDS_GAME_LAYER`). Recomps using the shared bridge: check `rh_hd_triggers_on()` before `rh_trigger_preset()` (or use the core trigger director). |
-| `dualsense_trigger_strength` | DualSense *(child row under Game-aware triggers)* | Trigger strength | Lực cò | 25 / 50 / 75 / 100 % | 100 % | How hard the L2/R2 trigger effects push back; timing and positions do not change. Scales the trigger presets and the core trigger director only, not the rumble-following trigger. Same `RENHDRUM_OPT_NEEDS_GAME_LAYER` rule. Bridge: automatic; other hosts call `renhdrum_trigger_director_set_strength` / `renhdrum_trigger_preset_set_strength`. |
+| `dualsense_haptics`, `dualsense_hd_haptics` *(shown as one display row)* | DualSense, DualSense Edge | Rumble type *(new hosts: HD Haptics+ toggle)* | Kiểu rung | Standard / HD Haptics / HD Haptics+ | HD Haptics+ | **Standard**: regular rumble. **HD Haptics**: detailed haptic rumble through the voice coils. **HD Haptics+**: adds the controller speaker and **Trigger strength** L2/R2 effects over both USB and Bluetooth, plus game-aware triggers in supported games. |
+| `dualsense_hd_triggers` | DualSense *(child row under HD Haptics+)* | Game-aware triggers | Cò theo game | on / off | on | The L2/R2 triggers follow what you do in the game: drawing a bow, aiming, driving. Off = the triggers react to the rumble only. Hidden unless **Rumble type** is **HD Haptics+** and the host has a game-state trigger layer (`RENHDRUM_OPT_NEEDS_GAME_LAYER`). Recomps using the shared bridge: check `rh_hd_triggers_on()` before `rh_trigger_preset()` (or use the core trigger director). |
+| `dualsense_speaker_taps` | DualSense *(child row under HD Haptics+)* | Speaker taps | Tiếng lách tách loa | on / off | on | Short click sounds on the controller speaker inferred from rumble. Off: plays real game audio only; triggers stay on. |
+| `dualsense_speaker_taps_volume` | DualSense *(child row under Speaker taps)* | Speaker taps volume | Âm lượng tiếng gõ loa | 0–100 % | 60 % | Volume of the short click sounds on the controller speaker inferred from rumble (0 = off, 60 = earlier level, 100 = loudest). |
+| `dualsense_material_sounds` | DualSense *(child row under HD Haptics+)* | Material sounds (experimental) | Âm chất liệu (thử nghiệm) | on / off | off | Short recorded sounds on the controller speaker for the surface you touch: metal, wood, stone, sand, gravel, grass, snow, water. Game sounds always win. Same `RENHDRUM_OPT_NEEDS_GAME_LAYER` rule. |
+| `steam_pad_tones` | Steam Deck, Steam Controller (2026) | Trackpad tones (experimental) | Tiếng rung trackpad (thử nghiệm) | on / off | off | Steam Deck: trackpad tones replace the normal rumble. Steam Controller (2026): tones on the trackpads on top of the grip rumble. |
+| `dualsense_trigger_strength` | DualSense *(legacy, `RENHDRUM_OPT_LEGACY`)* | Trigger strength | Lực cò | 25 / 50 / 75 / 100 % | 100 % | How hard the L2/R2 trigger effects push back; timing and positions do not change. Replaced by `trigger_strength` in new hosts. |
 | `dualsense_volume` | DualSense | Strength | Độ mạnh | 10–100 % | 100 % | Lower it if the rumble feels too strong. |
 | `dualsense_game_sounds` | DualSense *(child row under HD Haptics+)* | Game sounds on the controller | Tiếng game trên tay cầm | on / off | on | Plays selected game sound effects through the DualSense speaker (USB and Bluetooth). Hidden unless **Rumble type** is **HD Haptics+** (and `RENHDRUM_OPT_NEEDS_GAME_AUDIO`). Hosts with a separate Controller speaker page show a single child row that opens that page instead. |
 | `dualsense_game_sounds_volume` | DualSense *(under HD Haptics+)* | Controller speaker volume | Âm lượng loa tay cầm | 0–200 % | 100 % | Volume of game sounds on the controller speaker (100 % is half the earlier full level). |
 | `dualsense_game_sounds_preset` | DualSense *(under HD Haptics+)* | Controller speaker preset | Bộ chỉnh loa tay cầm | Minimal / Standard / Extended | Standard | Minimal: device and alerts only. Standard: balanced mix. Extended: includes environment. |
 | `xbox_enabled` | Xbox and Xbox-style | HD Rumble on Xbox | HD Rumble cho Xbox | on / off | on | The game's HD Rumble translated for the Xbox motors. Off: the standard rumble. |
 | `ds4_enabled` | DualShock 4 | HD Rumble on DualShock 4 | HD Rumble cho DualShock 4 | on / off | on | The game's HD Rumble translated for the two DualShock 4 motors. Off: the standard rumble. |
-| (host setting) | official Xbox with trigger motors | Trigger rumble | Rung cò | on / off | off | Lets the two trigger motors join in. Show only when the controller has them; if the host needs its own setting turned on first (Eden: XInput 8 player support), show a one-click **Turn it on** next to it. Not in the core table. |
+| `flydigi_triggers` | Flydigi Apex 5 *(legacy, `RENHDRUM_OPT_LEGACY`)* | Legacy trigger preset (Apex 5) | Cò Flydigi (cũ) | Off / Rumble only / Light / Medium / Strong | Strong | How LT and RT push back. Rumble only: short kicks from the vibration. Light to Strong: they also follow the item in hand. Replaced by `trigger_strength` (**Trigger strength**) in new hosts. |
+| `trigger_strength` | DualSense, Xbox, Flydigi Apex 5 | Trigger strength | Lực cò | 0–125 % (step 25, 0 = Off) | 100 % | How hard L2 and R2 push back while you hold them. 0 turns it off. *(Xbox: "How strong the trigger you hold rumbles. 0 turns it off.")* |
+| `xbox_trigger_rumble` | Xbox and Xbox-style | Trigger rumble | Rung cò | on / off | on | Lets the Xbox LT/RT trigger motors join in on four-motor controllers. Off: grip motors only. If the host needs its own setting turned on first to reach trigger motors (Eden: XInput 8 player support), show a one-click **Turn it on** next to it. |
+| `xbox_reactive_triggers` | Xbox and Xbox-style *(legacy label; child row under Trigger rumble)* | Rumble-linked triggers | Cò rung theo nhịp rung | on / off | on | LT/RT triggers pulse in sync with game rumble while held (like DualSense HD Haptics+). Off: keeps standard Xbox trigger rumble only. New hosts fold this into **Trigger strength** and **Trigger sensitivity**. |
 | (status only) | Steam Controller (2026) | Grips · Experimental | Báng cầm · Thử nghiệm | — | — | Follows the master switch. If rumble stops, close Steam or reconnect the controller. |
 
 **Rumble type mapping (keeps existing `renhdrum.ini` keys compatible):**
@@ -56,8 +93,9 @@ I map the single **Rumble type** display row onto the two existing core keys so 
 When reading the saved values back: if `dualsense_haptics == 0`, show **Standard** (regardless of `dualsense_hd_haptics`). Otherwise, show **HD Haptics** when `dualsense_hd_haptics == 0`, or **HD Haptics+** when both are non-zero.
 
 **Child rows under HD Haptics+** (hide these completely when **Rumble type** is **Standard** or **HD Haptics** — do not leave them greyed out):
+- **Game moments** (formerly labeled *HD Haptics+* in older docs before 2026-12-28): context-aware moment haptics on any controller when the host provides a game-state profile (key `rumble_effects` in Longshot; hidden entirely in emulators without a game-state layer, and hidden on DualSense when **HD Haptics+** is on).
+- **Trigger strength** (VI: *Lực cò*, key `trigger_strength`, `0–125 %`, step `25`, default `100 %`, `0` = `Off`): replaces the legacy `dualsense_trigger_strength` (`RENHDRUM_OPT_LEGACY`) row. Scales push-back force on DualSense and Flydigi Apex 5, or trigger rumble on four-motor Xbox pads.
 - **Game-aware triggers** (VI: *Cò theo game*, key `dualsense_hd_triggers`, `on / off`, default `on`): shown only when **Rumble type** is **HD Haptics+** and the host has a game-state trigger layer (`RENHDRUM_OPT_NEEDS_GAME_LAYER`). Help text: *"The L2/R2 triggers follow what you do in the game: drawing a bow, aiming, driving. Off = the triggers react to the rumble only."* Recomps using the shared bridge should check `rh_hd_triggers_on()` before `rh_trigger_preset()` (or let the core trigger director handle it).
-- **Trigger strength** (VI: *Lực cò*, key `dualsense_trigger_strength`, choice `25% / 50% / 75% / 100%`, default `100%`): same visibility as **Game-aware triggers**. Scales how hard the preset and director trigger effects push back (never timing or zones); `100%` keeps the original feel.
 - **Game sounds on the controller** (VI: *Tiếng game trên tay cầm*): shown only when **Rumble type** is **HD Haptics+** (and `RENHDRUM_OPT_NEEDS_GAME_AUDIO` when reading from `renhdrum_options`). If the host already has its own Controller speaker page, place a single child row here that opens that page instead of duplicating the speaker volume/preset switches.
 
 ## 4. Advanced settings
@@ -79,6 +117,7 @@ When reading the saved values back: if `dualsense_haptics == 0`, show **Standard
 | `xbox_strength` | Xbox (all modes) | Motor strength | 0–1000 % | 100 % |
 | `xbox_detail`, `xbox_accents`, `xbox_trigger_mix` | Xbox (Direct mode only) | Detail on main motor, Hit accents, Trigger rumble | 0–100 % | 50 / 50 / 20 % |
 | `ds4_strength` | DualShock 4 | Motor strength | 0–200 % | 100 % |
+| `trigger_sensitivity` | DualSense, Xbox, Flydigi Apex 5 *(hidden when `trigger_strength` is 0)* | Trigger sensitivity | Low / Normal / High | Normal |
 | `dualsense_snd_device` | DualSense | Speaker: device / radio | Off / Controller only / Both | Controller only |
 | `dualsense_snd_weapon` | DualSense | Speaker: weapon mechanics | Off / Controller only / Both | Both |
 | `dualsense_snd_hit` | DualSense | Speaker: block / parry / hit | Off / Controller only / Both | Both |
@@ -128,7 +167,8 @@ I suggest a "Test" button on the controller card. It calls `renhdrum_demo_sample
 
 ## 7. In practice
 
-- **Longshot (in-game menu in its own DLL).** The HD Rumble switch sits in Controls with a row that opens the HD Rumble page: Status line, Basic rows, Advanced rows behind a "Show" button, Reset, credit line. The page declares its rows by `renhdrum_options` key and reads each value back from the host every time it opens. The menu reaches the core through one host function, `rh_option` (get, set, reset, status, key name by index), so the menu DLL never links the bridge; it checks the host table version first. Rows that only apply to one link (for example Switch Bluetooth) hide themselves when a DualSense is connected by cable. Details: `recomp-games.md`, section 11, lesson 6.
+- **Longshot (in-game menu in its own DLL, earlier `nightly-895` pattern).** The HD Rumble switch sits in Controls with a row that opens the HD Rumble page: Status line, Basic rows, Advanced rows behind a "Show" button, Reset, credit line. The page declares its rows by `renhdrum_options` key and reads each value back from the host every time it opens.
+  The menu reaches the core through one host callback, rh_option (get, set, reset, status, key name by index), so the menu DLL never links the bridge; it checks the host table version first. Rows that only apply to one link (for example Switch Bluetooth) hide themselves when a DualSense is connected by cable. Details: `recomp-games.md`, section 11, lesson 6.
 - **totk-pc-recomp, dkb-pc-recomp and mkw-recomp.** The main HD Rumble switch is kept in the game's settings file (in the Controls tab / F1 menu); per-controller details are rendered from `rh_option_*` and saved in `renhdrum.ini` beside the executable.
 - **Status text.** The status line comes from the bridge (`rh_status_line`). If a host hides rows by link, it has to match the bridge's wording, so keep that match in one place and test it.
 - **Saved twice.** If the host menu also saves each keyed row in its own settings file, that is fine as long as loading the file never pushes values into the core; only a change by the player should.

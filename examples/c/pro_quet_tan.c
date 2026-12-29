@@ -1,5 +1,5 @@
 /* Switch Pro Controller 1 (057E:2009) frequency response sweep tool.
-   Plan 170 step 3d: measures raw hardware frequency response without Switch 2
+   Measures raw hardware frequency response without Switch 2
    curve, crisp_notes, or x1.2 boost. Works over USB or Bluetooth via SDL3 HID.
 
    Schedule (~83.0 s total, 81 steps):

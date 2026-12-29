@@ -1,4 +1,4 @@
-//! Plan 180 turn A: the Rust core must not panic on bad input (hosts build with `panic = "abort"`).
+//! Core panic-freedom check: the Rust core must not panic on bad input (hosts build with `panic = "abort"`).
 //! Calls the core directly, not through `ffi_guard`.
 
 use renhdrum::*;
@@ -181,7 +181,7 @@ fn encoders_with_extreme_floats() {
             let mut p = [0u8; 8];
             hd_encode_packet(a, b, a, b, b, a, b, a, &mut p);
             let _ = renhdrum::nintendo2::pro2::freq_code(a, b);
-            let _ = renhdrum::nintendo2::pro2::amp_code(a, u16::MAX);
+            let _ = renhdrum::nintendo2::pro2::amp_codes(a, b, u16::MAX);
         }
         let _ = renhdrum::valve::grip::mulaw_encode(a);
         let _ = renhdrum::valve::grip::grip_gain(a);

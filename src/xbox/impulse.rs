@@ -49,6 +49,66 @@ pub(crate) fn xbox_impulse_level(kind: Option<PulseKind>, age_ms: u32) -> u16 {
     pct as u16 * UNIT
 }
 
+/// Starting points for hand tuning: named Xbox trigger-motor effect IDs.
+pub const RENHDRUM_XTRG_BOW_TENSION: i32 = 0;
+pub const RENHDRUM_XTRG_BOW_RELEASE: i32 = 1;
+pub const RENHDRUM_XTRG_WEAPON_DETENT: i32 = 2;
+pub const RENHDRUM_XTRG_SPRING_COIL: i32 = 3;
+pub const RENHDRUM_XTRG_JETPACK_VACUUM: i32 = 4;
+pub const RENHDRUM_XTRG_CONTINUOUS_GRIP: i32 = 5;
+
+const XTRG_MAX_MS: u32 = 3000;
+const XTRG_DETENT_MS: u32 = 25;
+const XTRG_GRIP_FADE_MS: u32 = 2000;
+
+/// Returns `Some(level)` (multiple of 655) for a named trigger shape, or `None` for an unknown ID.
+/// Starting points for hand tuning; every shape returns 0 from 3000 ms onward.
+pub(crate) fn xbox_trigger_effect_level(effect: i32, pull01: f32, age_ms: u32) -> Option<u16> {
+    if !(RENHDRUM_XTRG_BOW_TENSION..=RENHDRUM_XTRG_CONTINUOUS_GRIP).contains(&effect) {
+        return None;
+    }
+    if age_ms >= XTRG_MAX_MS {
+        return Some(0);
+    }
+    let pct = match effect {
+        RENHDRUM_XTRG_BOW_TENSION => {
+            let pull = if pull01.is_finite() {
+                pull01.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (25.0 * pull).round() as u32
+        }
+        RENHDRUM_XTRG_BOW_RELEASE | RENHDRUM_XTRG_WEAPON_DETENT => {
+            if age_ms < XTRG_DETENT_MS {
+                60
+            } else {
+                0
+            }
+        }
+        RENHDRUM_XTRG_SPRING_COIL => {
+            if age_ms % 100 < 50 {
+                15
+            } else {
+                0
+            }
+        }
+        RENHDRUM_XTRG_JETPACK_VACUUM => {
+            let phase = std::f32::consts::TAU * (age_ms as f32) / 1000.0;
+            (7.0 + 5.0 * phase.sin()).round() as u32
+        }
+        RENHDRUM_XTRG_CONTINUOUS_GRIP => {
+            if age_ms >= XTRG_GRIP_FADE_MS {
+                0
+            } else {
+                10 * (XTRG_GRIP_FADE_MS - age_ms) / XTRG_GRIP_FADE_MS
+            }
+        }
+        _ => return None,
+    };
+    Some(pct as u16 * UNIT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +218,64 @@ mod tests {
             );
             assert_eq!(lv, 0);
             renhdrum_tri_trigger_destroy(h);
+        }
+    }
+
+    #[test]
+    fn trigger_effect_shapes_and_errors() {
+        use crate::ffi::*;
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_BOW_TENSION, 1.0, 100),
+            Some(25 * 655)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_BOW_TENSION, f32::NAN, 100),
+            Some(0)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_BOW_RELEASE, 1.0, 24),
+            Some(60 * 655)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_WEAPON_DETENT, 1.0, 25),
+            Some(0)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_SPRING_COIL, 1.0, 0),
+            Some(15 * 655)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_SPRING_COIL, 1.0, 50),
+            Some(0)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_JETPACK_VACUUM, 1.0, 250),
+            Some(12 * 655)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_CONTINUOUS_GRIP, 1.0, 0),
+            Some(10 * 655)
+        );
+        assert_eq!(
+            xbox_trigger_effect_level(RENHDRUM_XTRG_CONTINUOUS_GRIP, 1.0, 2000),
+            Some(0)
+        );
+        assert_eq!(xbox_trigger_effect_level(6, 1.0, 0), None);
+        let mut lv = 0u16;
+        unsafe {
+            assert_eq!(
+                renhdrum_xbox_trigger_effect(0, 1.0, 0, std::ptr::null_mut()),
+                RENHDRUM_ERR_NULL_PTR
+            );
+            assert_eq!(
+                renhdrum_xbox_trigger_effect(-1, 1.0, 0, &mut lv),
+                RENHDRUM_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                renhdrum_xbox_trigger_effect(RENHDRUM_XTRG_BOW_RELEASE, 1.0, 0, &mut lv),
+                RENHDRUM_OK
+            );
+            assert_eq!(lv, 60 * 655);
         }
     }
 }

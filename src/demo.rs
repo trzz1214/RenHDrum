@@ -1,6 +1,9 @@
 //! Stateless test-vibration script ("Test" button): sample as a pure function of time.
 
-use crate::ffi::{ffi_guard, RenHdSideSample, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR};
+use crate::ffi::{
+    ffi_guard, RenHdSideSample, RENHDRUM_ERR_INTERNAL, RENHDRUM_ERR_INVALID_ARG,
+    RENHDRUM_ERR_NULL_PTR,
+};
 
 pub const DEMO_QUICK_PING: i32 = 0;
 pub const DEMO_TECH_SHOW: i32 = 1;
@@ -22,16 +25,16 @@ fn tap(a: f32) -> RenHdSideSample {
     }
 }
 
+/// Number of original kinds in `DEMO_FX_TOUR` (kept fixed at 25 so demo golden stays unchanged).
+const DEMO_FX_TOUR_COUNT: usize = 25;
+
 /// FX tour: one slot per kind, `max(1000, duration + 200)` ms, pan left / centre / right in turn.
 /// Pure in `t_ms`: a fresh `Fx` replays the slot on the 5 ms grid up to `t_ms`
 /// (at most ~400 cheap mixes; simpler than a second table of kinds that could drift from the real one).
 fn fx_tour(t_ms: u32) -> (RenHdSideSample, RenHdSideSample, bool) {
-    use crate::fx::{
-        kinds::{kind_duration_ms, FX_KIND_COUNT},
-        Fx,
-    };
+    use crate::fx::{kinds::kind_duration_ms, Fx};
     let mut start = 0u32;
-    for kind in 0..FX_KIND_COUNT {
+    for kind in 0..DEMO_FX_TOUR_COUNT {
         let slot = kind_duration_ms(kind).max(800) + 200;
         if t_ms < start + slot {
             let local = t_ms - start;
@@ -137,7 +140,7 @@ pub unsafe extern "C" fn renhdrum_demo_sample(
     out_left: *mut RenHdSideSample,
     out_right: *mut RenHdSideSample,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_left.is_null() || out_right.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -284,9 +287,9 @@ mod tests {
 
     #[test]
     fn fx_tour_plays_every_kind_and_ends() {
-        use crate::fx::kinds::{kind_duration_ms, FX_KIND_COUNT};
+        use crate::fx::kinds::kind_duration_ms;
         let mut start = 0;
-        for kind in 0..FX_KIND_COUNT {
+        for kind in 0..DEMO_FX_TOUR_COUNT {
             let mut peak = 0.0f32;
             let slot = kind_duration_ms(kind).max(800) + 200;
             for t in (start..start + slot).step_by(5) {

@@ -1,8 +1,25 @@
-# Upgrading a RenHDrum host from 0.5.0 to 0.8.0
+# Upgrading a RenHDrum host to 0.9.0
 
-For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.h`) directly or through the `integrations/recomp-c` bridge, and who built against `0.5.0`.
+For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.h`) directly or through the `integrations/recomp-c` bridge.
 
-**How this was checked (2026-12-21).** Tags `v0.5.0` (`e778da6`) and `v0.8.0` (`493dfdd`), Linux x86_64, rustc 1.97.0. Prototypes were compared from the clang AST of both headers, exports with `nm -D` on both release builds, and runtime behaviour with one C program built against the **0.5.0 header** and run against each library with an empty config directory (harness: [`tests/c/upgrade_05_vs_08_diff.c`](tests/c/upgrade_05_vs_08_diff.c)). Line references are at tag `v0.8.0` unless marked `v0.5.0:`. The header on `main` (`28e47d1`) is byte-identical to `v0.8.0`.
+## At a glance: DLL swap vs. rebuild
+
+| Built against | DLL swap to `0.9.0`? | What you must do | Jump to |
+|---|---|---|---|
+| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.0` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
+| **`0.6.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), look up `renhdrum_options` rows by `key` (shifted in `0.7.0`), and check Mode 2 feel (`0.7.1`/`0.8.0`) and speaker volume (`0.7.2`). Rebuild for `0.9.0` APIs and the lower BT `0x32` buffer (`64`). | [From 0.6.x](#upgrading-a-renhdrum-host-from-06x-to-090) |
+| **`0.7.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), and check speaker volume (halved in `0.7.2`) and Mode 2 curve (`0.8.0`). Rebuild for `0.9.0` APIs and the lower BT `0x32` buffer (`64`). | [From 0.7.x](#upgrading-a-renhdrum-host-from-07x-to-090) |
+| **`0.8.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47) and check the four newly classified devices in `renhdrum_device_classify()`. Rebuild for `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `RENHDRUM_CHECK_ABI()`, and the new APIs. | [From 0.8.x](#upgrading-a-renhdrum-host-from-08x-to-090) |
+
+> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.0` DLL loads in `0.6.x`–`0.8.x` hosts; a host rebuilt against the `0.9.0` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.0` DLL.
+
+---
+
+# Upgrading a RenHDrum host from 0.5.0 to 0.9.0 (via 0.8.0)
+
+If you built against `0.5.0`, follow the verified `0.5.0 → 0.8.0` diff below **and** apply the [`0.8.x → 0.9.0` steps](#upgrading-a-renhdrum-host-from-08x-to-090) at the end of this file (in particular, zero-init `RenHdcConfig` byte 47 and rebuild with the `0.9.0` header for `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`).
+
+**How this was checked (2026-12-21).** Tags `v0.5.0` (`e778da6`) and `v0.8.0` (`493dfdd`), Linux x86_64, rustc 1.97.0. Prototypes were compared from the clang AST of both headers, exports with `nm -D` on both release builds, and runtime behaviour with one C program built against the **0.5.0 header** and run against each library with an empty config directory (harness: [`tests/c/upgrade_05_vs_08_diff.c`](tests/c/upgrade_05_vs_08_diff.c)). Line references in this section are at tag `v0.8.0` unless marked `v0.5.0:`.
 
 ---
 
@@ -23,7 +40,7 @@ For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.
 | Direct C ABI host with no version check | Loads and runs: every 0.5 symbol resolves (verified with `nm -D`). Section 3 changes apply. | Still rebuild with the new header to get `RenHdcOption.flags` and the new options rows right. |
 | `integrations/recomp-c` bridge `0.5.0` (e.g. `mkw-recomp`, `dkb-pc-recomp <= v0.5.4`) | Refused, falls back to normal rumble (`v0.5.0:.../renhdrum_recomp_bridge.c:2170-2181`). | Replace `renhdrum.h`, `renhdrum_recomp_bridge.c/.h` and the library together. Existing walkthrough: [`docs/integration/mkw-recomp-bridge-0.7-upgrade.md`](docs/integration/mkw-recomp-bridge-0.7-upgrade.md). |
 
-The current bridge checks `RENHDRUM_ABI_COMPATIBLE(ver)` (`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c:2940` at `v0.8.0`): same major and library `>=` header.
+The `0.8.0+` bridge checks `RENHDRUM_ABI_COMPATIBLE(ver)` (`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c:2940` at `v0.8.0`): same major and library `>=` header.
 
 ---
 
@@ -182,7 +199,7 @@ RenHdcXboxRumble *x = create_motors ? create_motors(is_bt, 2)          /* DS4 / 
 
 ---
 
-## 7. Reproduce
+## 7. Reproduce (0.5.0 vs 0.8.0)
 
 ```bash
 git clone https://github.com/trzz1214/RenHDrum && cd RenHDrum
@@ -204,3 +221,148 @@ mkdir -p /tmp/empty
 for t in rh05 rh08; do env -i HOME=/tmp/empty XDG_CONFIG_HOME=/tmp/empty LD_LIBRARY_PATH=../$t/target/release ./h > /tmp/$t.out; done
 diff /tmp/rh05.out /tmp/rh08.out   # expect: version, options rows, shape_amplitude(-1/NaN), engine watchdog packet, mode-2 hashes
 ```
+
+---
+
+# Upgrading a RenHDrum host from 0.6.x to 0.9.0
+
+For hosts built against `0.6.0` or `0.6.1` (`RENHDRUM_VERSION 0x000600` / `0x000601`). Derived from `CHANGELOG.md` entries `0.6.1` through `0.9.0`.
+
+- **DLL swap vs. rebuild:** **Swap works** (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header) for hosts that do not touch the new APIs or compile-time defaults. **Rebuild** with the `0.9.0` header and library (plus both `recomp-c` bridge files if used) to get `RENHDRUM_CHECK_ABI()`, `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `renhdrum_options` rows 24–45 (46 in `0.9.0`; 47 on this branch), and the `0.7.x`–`0.9.0` functions.
+
+Key changes between `0.6.x` and `0.9.0`:
+
+| Since | Change | Action |
+|---|---|---|
+| `0.6.1` | 1 s silence watchdog across Switch Pro / Joy-Con, DualSense, Steam grip, and Pro 2; Linux reads `$XDG_CONFIG_HOME/RenHDrum/renhdrum-settings.txt` (or `~/.config/RenHDrum/`); Xbox Direct applies Switch 2 curve before gain/low_boost. | Push updates at least once per second for sustained rumble; prefer `renhdrum_settings_resolve_pure` unless you are the Brontide app. |
+| `0.7.0` | `dualsense_hd_triggers` **inserted at index 4** of `renhdrum_options` (shifting later rows down by 1); `RenHdcOption.flags` added (fits tail padding on 64-bit, `52 → 56` B on 32-bit); Trigger Director, Game Audio, BARS/BWAV classifier added; `dualsense_hd_haptics` label renamed to `HD Haptics+` (key unchanged). | Walk `renhdrum_options` with `out_stride`, look up rows by `key` (never index), and hide rows with `flags` you cannot satisfy. |
+| `0.7.1` / `0.8.0` | Switch 2 Mode 2 curve for Pro 1 / Xbox softened in `0.7.1`, then raised at the small end in `0.8.0` (`0.004 / 0.030 / 0.240 / 0.570 / 0.975`). | Re-test Switch 2 feel in Mode 2. |
+| `0.7.2` | DualSense controller-speaker game-sounds volume **halved** (`100 %` now equals old `50 %`); `dualsense_trigger_strength` added; two integer overflows fixed for `panic = "abort"` builds. | Listen to speaker volume in gameplay; rumble is unchanged. |
+| `0.8.0` | `renhdrum_fx_*` synthesized effects, Xbox reactive trigger kicks (`renhdrum_tri_trigger_update_xbox`), two-motor converter (`renhdrum_xbox_rumble_create_motors`), `ds4_enabled` / `ds4_strength`, Linux `arm64` build. | Optional: resolve new exports by name; rebuild to adopt them. |
+| `0.8.1` | Byte-safe `bool` decoding on Windows shared memory and C/C# `RenHdcConfig`/`RenHdcSettings` inputs; `recomp-c` bridge adds `rh_vibration_for` / `rh_pad_is_claimed` (`rh_vibration` now returns `1` when at least one pad is handled). | Multi-pad bridge hosts: move to `rh_vibration_for()` so unclaimed pads keep standard rumble. |
+| `0.9.0` | All items in the [0.8.x → 0.9.0 section](#upgrading-a-renhdrum-host-from-08x-to-090) below: `RenHdcConfig` byte 47 (`xbox_trigger_rumble_off`), speaker path `0x38`, BT `0x32` default buffer `64`, `pro2` ceiling `1002`, 4 newly classified pads, 26 new functions, `RENHDRUM_CHECK_ABI()`. | **Zero-init `RenHdcConfig`** even on a DLL-only swap. |
+
+---
+
+# Upgrading a RenHDrum host from 0.7.x to 0.9.0
+
+For hosts built against `0.7.0`, `0.7.1`, or `0.7.2` (`RENHDRUM_VERSION 0x000700`–`0x000702`). Derived from `CHANGELOG.md` entries `0.7.1` through `0.9.0`.
+
+- **DLL swap vs. rebuild:** **Swap works** (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header) with no code changes, **provided** you zero-init `RenHdcConfig` (byte 47 is `xbox_trigger_rumble_off` in `0.9.0`). **Rebuild** with the `0.9.0` header and library (and both `recomp-c` bridge files if used) to get `RENHDRUM_CHECK_ABI()`, `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, and the `0.8.0` / `0.9.0` exports.
+
+Key changes between `0.7.x` and `0.9.0`:
+
+| Since | Change | Action |
+|---|---|---|
+| `0.7.1` / `0.8.0` | Switch 2 Mode 2 curve for Pro 1 / Xbox softened (`0.7.1`), then raised at the small end in `0.8.0` (`0.004 / 0.030 / 0.240 / 0.570 / 0.975`). | Re-test Switch 2 feel in Mode 2 (from `0.7.1` small rumbles are clearer; from `0.7.0` they remain closer to the console). |
+| `0.7.2` | DualSense game-sounds speaker volume **halved** (`100 %` now equals old `50 %`). Only affects hosts upgrading from `0.7.0` / `0.7.1`. | Check speaker volume in gameplay. |
+| `0.8.0` | `renhdrum_fx_*`, Xbox trigger kicks, two-motor converter (`DualShock 4` / `Xbox 360`), `ds4_enabled` / `ds4_strength` rows appended to `renhdrum_options` (indices 38–39; existing keys unchanged). | Optional: adopt new exports by name; look up option rows by `key`. |
+| `0.8.1` | Byte-safe `bool` decoding; `recomp-c` bridge `rh_vibration` keeps its "at least one pad handled" return value (`rh_vibration_for` for per-pad routing). | Multi-pad bridge hosts: switch to `rh_vibration_for()`. |
+| `0.9.0` | All items in the [0.8.x → 0.9.0 section](#upgrading-a-renhdrum-host-from-08x-to-090) below: `RenHdcConfig` byte 47, DualSense speaker path `0x38`, BT `0x32` default buffer `64`, `pro2` ceiling `1002`, 4 newly classified pads, 26 new functions, `RENHDRUM_CHECK_ABI()`. | **Zero-init `RenHdcConfig`** even on a DLL-only swap. |
+
+---
+
+# Upgrading a RenHDrum host from 0.8.x to 0.9.0
+
+For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.h`) directly or through the `integrations/recomp-c` bridge, and who built against `0.8.0` or `0.8.1` (`RENHDRUM_VERSION 0x000800` / `0x000801`).
+
+**How this was checked (2026-12-22, updated 2026-12-26).** The public `0.8.1` release header (`e23d0bb`) was diffed against the `0.9.0` header: 26 functions added, 0 removed, 0 prototype changes. Struct layouts re-verified by the crate's own tests (`RenHdcConfig` still 48 bytes, `RenHDrumSharedMemory` still 4096 bytes). Behaviour notes below come from the `[0.9.0]` section of `CHANGELOG.md` and the unit tests cited there.
+
+> **On this branch (`[Unreleased]` after `0.9.0`):** `include/renhdrum.h` also includes 5 newer functions (`renhdrum_dualsense_dsp_set_game_speaker`, `renhdrum_touch_look`, `renhdrum_dualsense_dsp_touch_hit`, `renhdrum_dualsense_dsp_touch_push`, `renhdrum_dualsense_dsp_touch_reset` — 31 added vs `tests/abi/renhdrum-0.8.1.h`, 159 total, 0 removed) and `src/options.rs` appends row 46 `flydigi_triggers` (47 rows total). See the `[Unreleased]` section of `CHANGELOG.md`.
+
+---
+
+## TL;DR
+
+1. **The ABI is additive**, like every 0.x bump: a `0.9.0` DLL is a drop-in for a host built with the `0.8.x` header (`RENHDRUM_ABI_COMPATIBLE`: same major, `DLL >= header`), and a host rebuilt with the `0.9.0` header rejects a `0.8.x` DLL. For `RENHDRUM_CHECK_ABI()`: `RenHdcConfig` and `RenHdcSettings` require an exact `sizeof` match; `RenHdcOption` and `RenHdcDeviceInfo` allow the DLL to be larger than or equal to the host header (smaller is rejected).
+2. **One struct byte changed meaning:** `RenHdcConfig` byte 47 was tail padding in 0.8.x; in 0.9.0 it is `bool xbox_trigger_rumble_off` (`0` = Xbox trigger rumble on, the default; any non-zero = off). **Zero-init the struct** (`RenHdcConfig cfg = {0};`) or a stale padding byte can silently disable Xbox trigger rumble. Section 1.
+3. **26 new C functions** (device table + capability query, Xbox trigger switches, named Xbox trigger effect shapes, kart racing inputs, ABI size check, privacy-safe report writer, trigger ownership, material sounds, Joy-Con 2 packets, Valve trackpad tones, Flydigi Apex 5 reports) plus `RenHdcSupportedDevice`. Section 2.
+4. **The options table grew from 40 to 46 rows**, appended at the end (indices 40–45); existing keys and indices are unchanged. Section 3.
+5. **DualSense Bluetooth report `0x32` default buffer lowered (`0xFF` → `64`):** `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT` is compiled into the host, so rebuild with the `0.9.0` header to pick up the lower latency (or pass `0xFF` explicitly to keep the old buffer). Report `0x36` is unchanged.
+6. **The `recomp-c` bridge's `rh_vibration()` keeps its 0.8.1 meaning** (returns `1` when at least one pad is handled) — deliberately not reverted; multi-pad hosts route per pad with `rh_vibration_for()`. Section 4.
+7. **`renhdrum_device_classify()` now claims four more pads:** Joy-Con 2 (`057E:2066`, `057E:2067`) returns `RENHDRUM_FAMILY_SWITCH2`, Steam Deck (`28DE:1205`) returns `RENHDRUM_FAMILY_STEAM` and Flydigi Apex 5 (`37D7:2501`) returns the new `RENHDRUM_FAMILY_FLYDIGI`; all were `RENHDRUM_FAMILY_NONE`. A host that picks its packet by family alone must check for them first. Section 5.
+
+---
+
+## 1. `RenHdcConfig` byte 47: `xbox_trigger_rumble_off` (zero-init required)
+
+`include/renhdrum.h` appends `bool xbox_trigger_rumble_off;` after `dualsense_hd_haptics_off`. On 64-bit the struct was already 48 bytes in 0.8.x (byte 47 was padding), so the size is unchanged and old hosts keep marshalling the same number of bytes.
+
+The semantics of that byte:
+
+| Byte 47 | Meaning in the 0.9.0 core |
+|---|---|
+| `0x00` | Xbox trigger rumble **on** (the default; `xbox_trigger_rumble` option = 1) |
+| `0x01` … `0xFF` | Xbox trigger rumble **off** (grip motors only) |
+
+- The core decodes the config byte by byte (the 0.8.1 fix), so a garbage byte is read as `true`, never as undefined behaviour — but the *behaviour* is "Xbox trigger rumble off", which a 0.8.x host did not expect from padding.
+- **A host built with the 0.8.x header is exposed:** it has no field for byte 47, so anything it leaves in that padding byte decides the flag. Zero-init (`= {0}` / `memset`) before filling fields, or rebuild with the `0.9.0` header and set `xbox_trigger_rumble_off` explicitly.
+- Covered by tests: `config_byte_47_is_xbox_trigger_rumble_off_and_resolve_safe` in `src/ffi.rs` (checks `0x00` / `0x01` / `0xFF` through `read_config_sanitized` and confirms `renhdrum_settings_resolve_pure` is unaffected) and the C99 field-by-field `RenHdcSettings` comparison in `tests/c/header_check.c`.
+- Related fix: on **two-motor pads** (DualShock 4, Xbox 360 — `renhdrum_xbox_rumble_create_motors(is_bt, 2)`), a saved `xbox_trigger_rumble_off` no longer auto-disables the trigger pulses folded into the grips; only an explicit `renhdrum_xbox_rumble_set_trigger_rumble(h, false)` does (section 2).
+
+## 2. New C ABI in 0.9.0 (26 functions, all optional)
+
+Verified by diffing the `0.8.1` and `0.9.0` headers: added below, removed **0**, prototypes of existing functions unchanged. Like the 0.8.0 additions, load them by name and degrade per feature when absent.
+
+| Function | What it does |
+|---|---|
+| `const RenHdcSupportedDevice *renhdrum_supported_devices(int32_t *out_count, int32_t *out_stride)` | Static table of every pad the core drives, with `RENHDRUM_ACTUATOR_*` type and `RENHDRUM_CAP_*` bitmask (USB / BT / HD Rumble / audio haptics / 2- or 4-motor ERM / adaptive triggers / speaker / experimental / hardware-verified). Same stride-table shape as `renhdrum_options`; `NULL` out-params are a no-op; never NULL, no allocation. The pad the core refuses (`057E:2073` GameCube) is not listed. |
+| `uint32_t renhdrum_device_capabilities(uint16_t vid, uint16_t pid)` | The `RENHDRUM_CAP_*` bitmask for one pad; `0` when the pad is not in the table. A row with `pid == 0` matches any PID of that VID (the Microsoft `045E` wildcard). |
+| `int32_t renhdrum_tri_trigger_set_xbox_enabled(RenHdcTriTrigger *h, bool enabled)` | Per-handle switch for the Xbox reactive trigger kicks (default on). Off: `renhdrum_tri_trigger_update_xbox` writes 0 (returning 1 once if it was previously non-zero). DualSense `renhdrum_tri_trigger_update` is unaffected. |
+| `int32_t renhdrum_xbox_rumble_set_trigger_rumble(RenHdcXboxRumble *rumble, bool enabled)` | Per-converter switch for LT/RT trigger rumble (default on). Off: `out_motors4[2..4]` stay 0 (not folded into the grips). |
+| `void renhdrum_trigger_director_racing(RenHdcTriggerDirector *d, float steer, int8_t accel, bool in_race, uint32_t now_ms)` | Kart racing inputs for the `RENHDRUM_ITEM_KART` profile (value 7): `steer` -1..1, `accel` -1 unknown / 0 off / 1 held, monotonic `now_ms`. Null-safe. On DualSense it drives L2 (item notch) and R2 (hop / drift tension, Mini/Super/Ultra tiers). |
+| `int32_t renhdrum_trigger_director_tick_xbox(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint16_t *out_level)` | Advances the kart Xbox impulse trigger level for `side` (0 = L2, 1 = R2). Returns 1 = new level written (multiple of 655, scaled by strength), 0 = unchanged or the side is not `RENHDRUM_ITEM_KART`, < 0 = error. |
+| `int32_t renhdrum_check_abi(uint32_t header_version, uint32_t sizeof_config, uint32_t sizeof_settings, uint32_t sizeof_option, uint32_t sizeof_device_info)` | Called via `RENHDRUM_CHECK_ABI()` right after loading the DLL. Requires the same major version, `DLL >= header`, exact `sizeof` for `RenHdcConfig` / `RenHdcSettings`, and DLL `sizeof >=` host for `RenHdcOption` / `RenHdcDeviceInfo`. Returns `RENHDRUM_OK` or `RENHDRUM_ERR_ABI_MISMATCH` (`-4`). |
+| `int32_t renhdrum_report_write(const char *path)` | Writes a privacy-safe plain-text bug report (DLL version, ABI sizes, supported pads, override flag names as set/unset) with no user name, machine name, serial or personal paths. |
+| `int32_t renhdrum_trigger_owner_set(RenHdcTriggerDirector *d, uint8_t side, int32_t owner)` | Sets who drives DualSense trigger `side` (`0` = L2, `1` = R2): `RENHDRUM_TRIGGER_OWNER_RENHDRUM` (`0`, default) or `RENHDRUM_TRIGGER_OWNER_EXTERNAL` (`1`, so a game can keep its own adaptive trigger while HD haptics and speaker stay on). |
+| `int32_t renhdrum_xbox_trigger_effect(int32_t effect, float pull01, uint32_t age_ms, uint16_t *out_level)` | Evaluates a named Xbox trigger-motor effect shape (`RENHDRUM_XTRG_*`, starting points for hand tuning, capped at 3 s; output is a multiple of 655). |
+| `int32_t renhdrum_dualsense_dsp_play_material(RenHdcDualSenseDsp *dsp, int32_t material, float level)` | Experimental: one short recorded sound (`RENHDRUM_MATERIAL_*`, `level` 0..1) on the DualSense speaker. Returns 1 = started, 0 = silent (option `dualsense_material_sounds` off, which is the default, speaker off, `level` 0 or a game sound playing), < 0 = error. |
+| `renhdrum_joycon2_create`, `_destroy`, `_set_solo`, `_push_half_sample`, `_build_report`, `_silent_report` | Experimental: the 33-byte Bluetooth packet of one Joy-Con 2 (handle `RenHdcJoyCon2`). The host owns the Bluetooth link. |
+| `renhdrum_valve_tone_create`, `_destroy`, `_push_half_sample`, `_build_report`, `_stop_report` | Experimental: trackpad tones for Steam Deck and Steam Controller (2026) (handle `RenHdcValveTone`). Push samples only when option `steam_pad_tones` is on. |
+| `renhdrum_flydigi_rumble_report`, `_trigger_report`, `_info_request`, `_is_apex5` | Experimental: stateless 32-byte HID reports for the Flydigi Apex 5 (grips and force triggers). Guide: [flydigi.md](docs/integration/flydigi.md). |
+
+New header symbols besides the functions: `RENHDRUM_DEVICE_JOYCON2`, `RENHDRUM_JOYCON2_*` (4), `RENHDRUM_VALVE_TONE_*` (3), `RENHDRUM_FAMILY_FLYDIGI 7`, `RENHDRUM_FLYDIGI_*` (4), the `RenHdcSupportedDevice` struct, `RENHDRUM_ACTUATOR_*` (6), `RENHDRUM_CAP_*` (10), `RENHDRUM_ERR_ABI_MISMATCH` (`-4`), `RENHDRUM_ERR_INTERNAL` (`-5`), `RENHDRUM_CHECK_ABI()`, `RENHDRUM_TRIGGER_OWNER_RENHDRUM` / `RENHDRUM_TRIGGER_OWNER_EXTERNAL`, `RENHDRUM_ITEM_KART 7`, six `RENHDRUM_XTRG_*` Xbox trigger effect shapes, `RENHDRUM_MATERIAL_*` (8 and `RENHDRUM_MATERIAL_COUNT`), nine `RENHDRUM_FX_STEP_*` surface kinds plus `RENHDRUM_FX_IMP_LIGHT_TAP` (`RENHDRUM_FX_KIND_COUNT` 25 → 35), and `RENHDRUM_FX_LOOP_ICE_SLIDE`, `RENHDRUM_FX_LOOP_WADE`, and `RENHDRUM_FX_LOOP_HAIL` (`RENHDRUM_FX_LOOP_COUNT` 6 → 9).
+
+Note on the device table: DualShock 4 v1/v2 (`054C:05C4`, `054C:09CC`) **are** listed there (2-motor ERM, USB + BT), but `renhdrum_device_classify()` keeps returning `FAMILY_NONE` for them until DualShock 4 gets its own family constant — use the device table for capabilities and `renhdrum_device_classify()` for claim decisions, as before. Xbox 360 (`045E:028E`, `028F`, `0291`, `02A0`, `02A1`, `02A9`, `0719`) and the original Xbox One (`045E:02D1`) now have explicit rows **before** the `045E` wildcard, so they no longer inherit 4-motor + Bluetooth capabilities they do not have; `RENHDRUM_CAP_HW_VERIFIED` is restricted to the hand-tested Xbox One S (1708) PIDs (`045E:02EA` USB, `045E:0B20` Bluetooth).
+
+## 3. Options table: 46 rows (was 40)
+
+`renhdrum_options` appends six rows at the end — index 40 `xbox_trigger_rumble` (Xbox LT/RT motors join the rumble on four-motor pads, default on), 41 `xbox_reactive_triggers` (LT/RT pulse in sync with game rumble while held, like DualSense HD Haptics+, default on), 42 `dualsense_speaker_taps` (short speaker clicks inferred from rumble; off plays real game audio only, default on), 43 `dualsense_speaker_taps_volume` (0–100 %, step 10, default 60 = earlier level, 0 drops the Bluetooth `0x36` speaker block). Indices 0–39 and all existing keys are unchanged. The 0.8 rule still applies: walk with `out_stride`, identify rows by `key`, never by index; `store_set` on a key the loaded DLL does not know returns `RENHDRUM_ERR_INVALID_ARG`, so keep persisted settings keyed and tolerant. Index 44 `dualsense_material_sounds` (experimental, default off, `RENHDRUM_OPT_NEEDS_GAME_LAYER`) enables `renhdrum_dualsense_dsp_play_material`; hide it unless the host reports surfaces. Index 45 `steam_pad_tones` (experimental, default off) turns on the trackpad tones of the Steam Deck and the Steam Controller (2026).
+
+## 4. `rh_vibration()` (recomp-c bridge): the 0.8.1 meaning stays
+
+`int rh_vibration(int side, float al, float fl, float ah, float fh)` returns `1` when **at least one** connected pad is handled by RenHDrum, `0` when none is. That meaning was introduced with the per-pad routing in 0.8.1 and 0.9.0 **keeps it** — a change back was considered and rejected, so hosts can rely on it staying put.
+
+Consequence for multi-pad hosts: `rh_vibration()` returning `1` does not mean *your* pad was handled. Route per pad with `rh_vibration_for(pad, ...)` and skip standard SDL rumble only for pads that return `1`; otherwise unclaimed pads lose standard rumble. Single-pad hosts may keep using `rh_vibration()` as before.
+
+New bridge functions in 0.9.0:
+
+| Function | What it does |
+|---|---|
+| `void rh_trigger_external(int side, int on)` | `on = 1`: the game drives the DualSense trigger of `side` (`0` = L2, `1` = R2) itself; RenHDrum releases any force it was holding and sends no more trigger effects there. `on = 0` gives it back. HD haptics and the speaker keep running. Needs a 0.9.0 library (`renhdrum_trigger_owner_set`); may be called before the pad is attached. |
+| `const char *rh_bridge_version(void)` | Bridge version as `"X.Y.Z"`, the same string as in the `MANIFEST.json` of `renhdrum-bridge-X.Y.Z.zip`. Log it next to the library version. |
+| `uint32_t rh_bridge_abi_major(void)` | Core ABI major version the bridge was built against. The bridge loads any library with the same major and a version at or above its header. |
+| `int rh_sdl_hints(void)` | Call before `SDL_Init()`. On SDL 3.4.x (`3004000`–`3004999`), when `renhdrum.dll` loads, `xbox_enabled` is on, and `SDL_JOYSTICK_RAWINPUT` is unset, sets `SDL_JOYSTICK_RAWINPUT="1"` and returns `1`; otherwise leaves all hints untouched and returns `0`. |
+
+Bridge additions in 0.9.0 (all loaded optionally, older DLLs keep working): `rh_material_play(material, level)` for the experimental material sounds (`rh_fx_play` adds the matching one to `RENHDRUM_FX_STEP_*`), `rh_trigger_racing(steer, accel, in_race)` for the kart profile, Xbox trigger levels from `renhdrum_trigger_director_tick_xbox` on Xbox-only setups, rumble-amp feeding into the trigger director, trigger-strength sync, and the 100 ms trigger keepalive on Xbox-only setups. Bluetooth fix: brief DualSense BT write failures no longer drop straight to standard rumble — the bridge falls back only after ≥ 3 failures spread over a ~500 ms window (counter resets on success), so short dropouts no longer leave silent idle gaps.
+
+## 5. Other host-visible changes
+
+- **New device families:** `057E:2066` / `057E:2067` now classify as `RENHDRUM_FAMILY_SWITCH2` with `RENHDRUM_DEVICE_JOYCON2`: use `renhdrum_joycon2_*`, never the 64-byte `renhdrum_pro2_*` report. `28DE:1205` now classifies as `RENHDRUM_FAMILY_STEAM` with `steam_grip_format` `0`: it has no grips, so do not open the grip path; keep the normal rumble and add `renhdrum_valve_tone_*` if you want the tones. `37D7:2501` now classifies as `RENHDRUM_FAMILY_FLYDIGI` (`7`): a two-motor pad with its own reports (`renhdrum_flydigi_*`), or keep the normal rumble.
+- **Internal error code:** panics caught at the FFI boundary in functions that previously returned `RENHDRUM_ERR_INVALID_ARG` (`-2`) now return `RENHDRUM_ERR_INTERNAL` (`-5`). Hosts that compare specifically against `-2` for an internal failure will see `-5` instead.
+- **DualSense Bluetooth report `0x32` default buffer:** `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT` changed from `0xFF` to `64` (matching report `0x36`), reducing rumble delay. Because the macro is compiled into the host, rebuild with the `0.9.0` header to pick it up, or pass `0xFF` explicitly to keep the older buffer. Report `0x36` is unchanged.
+- **Switch 2 Pro Controller (experimental):** sample encoding now matches console captures (low band first, frequency codes `0..=1023`, linear `0.98` amplitude scaling across all modes so light rumbles feel softer than before, combined `amp_ceiling` default `1002`, the console's limit; pass `450` to keep the old maximum).
+- **Xbox trigger rumble (four-motor pads):** `Impact` trigger pulses are stronger and longer (50 ms from send time, 15–40 % instead of 20 ms, 1.5–4 %); `Pulse` beats and two-motor pads keep the old values, and `xbox_trigger_rumble` disables trigger rumble.
+- **Xbox sustained rumble** re-emits keepalive refreshes (body every ~1 s, trigger every ~100 ms; Direct mode body every ~1 s): holds longer than ~2 s no longer go silent on SDL. Hosts that forward every guest update are unaffected.
+- **DualSense:** `nx2_mode` is snapshotted per side at target submission, so a mode-0 stop can no longer reshape an active Switch 2 mode-2 haptic on the other side (hosts can keep `crisp_notes` on).
+- **Synthesized effects:** 9 new surface-footstep kinds, 2 new continuous layers (ice slide, wade), and `RENHDRUM_FX_LOOP_RAIN` is now sparse random droplets instead of a steady high buzz.
+- **Docs / ops:** `docs/compatibility.json` is the single source of truth for controller and integration compatibility, validated in CI (`tests/check_compatibility_json.py`: two-way check against `src/device.rs`, `core_version` == `Cargo.toml`); `.github/release.yml` configures GitHub auto-generated release notes; PRs that touch `src/` or `include/` must update `CHANGELOG.md` (label `no-changelog` exempts).
+
+## 6. Upgrade checklist (0.8.x → 0.9.0)
+
+1. [ ] Replace `renhdrum.h` and the library **together**; call `RENHDRUM_CHECK_ABI()` on load (exact `sizeof` for `RenHdcConfig` / `RenHdcSettings`; DLL `>=` host for `RenHdcOption` / `RenHdcDeviceInfo`), and keep `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` (a `0.9.0` DLL passes an `0.8.x` header check; the reverse does not).
+2. [ ] Zero-init every `RenHdcConfig` you build (`= {0}` / `memset`) — byte 47 is now `xbox_trigger_rumble_off`, not padding.
+3. [ ] Rebuild against the `0.9.0` header if you want the new `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64` default for DualSense Bluetooth report `0x32` (or pass `0xFF` explicitly to keep the previous buffer).
+4. [ ] Bridge hosts: keep the `rh_vibration()` ≥ 1-pad meaning in mind; prefer `rh_vibration_for()` per pad; if the game has its own adaptive triggers, call `rh_trigger_external(side, 1)`; load the new exports by name and degrade per feature.
+5. [ ] Hosts with a settings UI: the options table has 46 rows now — identify by key, hide rows whose `flags` you cannot satisfy.
+6. [ ] Smoke test: an Xbox 360 or DualShock 4 pad (2-motor folding), the original Xbox One (`045E:02D1`, no BT), sustained rumble longer than 2 s, and — if you expose triggers — a kart title with `RENHDRUM_ITEM_KART`.

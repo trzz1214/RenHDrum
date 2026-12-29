@@ -18,8 +18,8 @@ pub const DS5_BT_HAPTICS_FRAMES: usize = 32;
 pub const DS5_BT_HAPTICS_DECIMATION: usize = 16;
 /// 32 frames at 3 kHz = 10.667 ms between reports.
 pub const DS5_BT_HAPTICS_PERIOD_NS: u64 = 1_000_000_000 * DS5_BT_HAPTICS_FRAMES as u64 / 3000;
-/// Packet 0x11 byte 5 (report byte 9). SAxense uses 0xFF; tune on hardware if latency shows.
-pub const DS5_BT_BUFFER_LENGTH_DEFAULT: u8 = 0xFF;
+/// Packet 0x11 byte 5 (report byte 9). Default 64 (matches report 0x36); SAxense uses 0xFF.
+pub const DS5_BT_BUFFER_LENGTH_DEFAULT: u8 = 64;
 
 /// Combined report 0x36: sub-packets 0x11 (state), 0x10 (63-byte SetState: triggers), 0x12 (haptics).
 /// Layout after Enhanced-PS5-DualSense-Haptics-Bridge (MIT, ragnarok179), `bluetooth_audio_packets.go`.
@@ -100,14 +100,15 @@ impl DualSenseBtPacker {
     }
 
     /// Pulls 10.667 ms from the DSP and writes one combined report 0x36 (rumble + triggers,
-    /// plus speaker Opus sub-packet `0x93` when `dsp.speaker_enabled()` or game audio is active).
+    /// plus speaker Opus sub-packet `0x93` when `dsp.speaker_taps_active()` or game audio is active).
     pub fn build36(
         &mut self,
         dsp: &mut DualSenseHapticsDsp,
         state47: Option<&[u8; DS5_EFFECTS_STATE_SIZE]>,
         out: &mut [u8; DS5_BT36_REPORT_SIZE],
     ) -> u8 {
-        let allow_speaker = dsp.speaker_enabled() || dsp.has_active_game_audio();
+        let allow_speaker =
+            dsp.speaker_taps_active() || dsp.has_active_game_audio() || dsp.material_active();
         self.build36_with_speaker(dsp, state47, allow_speaker, out)
     }
 
@@ -122,13 +123,13 @@ impl DualSenseBtPacker {
         allow_speaker: bool,
         out: &mut [u8; DS5_BT36_REPORT_SIZE],
     ) -> u8 {
-        let game_audio_pending = dsp.has_active_game_audio();
+        let game_audio_pending = dsp.has_active_game_audio() || dsp.material_active();
         dsp.fill_interleaved_f32(&mut self.pcm);
         let mut pcm64 = [0u8; DS5_BT_HAPTICS_FRAMES * 2];
         let signal = self.downsample(&mut pcm64);
 
         let speaker_on = allow_speaker
-            && (dsp.speaker_enabled() || game_audio_pending || dsp.has_active_game_audio());
+            && (dsp.speaker_taps_active() || game_audio_pending || dsp.has_active_game_audio());
         let mut opus200 = [0u8; BT_OPUS_PACKET_SIZE];
         let speaker_active = if speaker_on {
             let mut mono512 = [0.0f32; BT_SPEAKER_SOURCE_TICK_SAMPLES];
@@ -185,7 +186,7 @@ impl DualSenseBtPacker {
             out[13] |= 0xA0; // SPEAKER_VOLUME_ENABLE (0x20) | AUDIO_CONTROL_ENABLE (0x80)
             out[13 + 1] |= 0x80; // AUDIO_CONTROL2_ENABLE
             out[13 + 5] = 100; // internal speaker volume
-            out[13 + 7] = 0x30; // audio output path -> speaker
+            out[13 + 7] = super::haptics::DS5_SPEAKER_ROUTE; // audio output path -> speaker
             out[13 + 37] = 0x02; // speaker preamp config
         }
         out[76] = 0x12 | 0x80;
@@ -244,10 +245,11 @@ mod tests {
 
     #[test]
     fn test_silent_report_matches_known_crc() {
+        assert_eq!(DS5_BT_BUFFER_LENGTH_DEFAULT, 64);
         let mut dsp = DualSenseHapticsDsp::new(100, true);
         let mut packer = DualSenseBtPacker::default();
         let mut out = [0u8; DS5_BT_HAPTICS_REPORT_SIZE];
-        let signal = packer.build(&mut dsp, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut out);
+        let signal = packer.build(&mut dsp, 0xFF, &mut out);
         assert!(!signal);
         assert_eq!(out[0], DS5_BT_HAPTICS_REPORT_ID);
         assert_eq!(out[1], 0);
@@ -271,7 +273,7 @@ mod tests {
         let mut packer = DualSenseBtPacker::default();
         let mut out = [0u8; DS5_BT_HAPTICS_REPORT_SIZE];
         for k in 0..17u32 {
-            packer.build(&mut dsp, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut out);
+            packer.build(&mut dsp, 0xFF, &mut out);
             assert_eq!(out[1], ((k % 16) as u8) << 4);
             assert_eq!(out[10], k as u8);
         }
@@ -286,8 +288,8 @@ mod tests {
 
         let mut packer = DualSenseBtPacker::default();
         let mut reports = [[0u8; DS5_BT_HAPTICS_REPORT_SIZE]; 2];
-        packer.build(&mut dsp_a, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut reports[0]);
-        packer.build(&mut dsp_a, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut reports[1]);
+        packer.build(&mut dsp_a, 0xFF, &mut reports[0]);
+        packer.build(&mut dsp_a, 0xFF, &mut reports[1]);
 
         let mut b_pcm = [0.0f32; 1024 * DUALSENSE_CHANNELS];
         dsp_b.fill_interleaved_f32(&mut b_pcm);
@@ -321,7 +323,7 @@ mod tests {
         let mut out = [0u8; DS5_BT_HAPTICS_REPORT_SIZE];
         let mut had_signal = false;
         for _ in 0..20 {
-            let signal = packer.build(&mut dsp, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut out);
+            let signal = packer.build(&mut dsp, 0xFF, &mut out);
             had_signal |= signal;
             for &b in &out[PCM_OFFSET..PCM_OFFSET + DS5_BT_HAPTICS_FRAMES * 2] {
                 let s = b as i8;
@@ -341,7 +343,7 @@ mod tests {
         let mut pb = DualSenseBtPacker::default();
         let mut r32 = [0u8; DS5_BT_HAPTICS_REPORT_SIZE];
         let mut r36 = [0u8; DS5_BT36_REPORT_SIZE];
-        pa.build(&mut dsp_a, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut r32);
+        pa.build(&mut dsp_a, 0xFF, &mut r32);
         let mut state = [0u8; DS5_EFFECTS_STATE_SIZE];
         super::super::haptics::hd_haptics_trigger_block(
             true,
@@ -402,7 +404,7 @@ mod tests {
         dsp.set_target(1.0, 160.0, 1.0, 320.0, 1.0, 160.0, 1.0, 320.0);
         let mut packer = DualSenseBtPacker::default();
         let mut out = [0u8; DS5_BT_HAPTICS_REPORT_SIZE];
-        packer.build(&mut dsp, DS5_BT_BUFFER_LENGTH_DEFAULT, &mut out);
+        packer.build(&mut dsp, 0xFF, &mut out);
         let original_crc = u32::from_le_bytes(out[CRC_OFFSET..].try_into().unwrap());
         out[PCM_OFFSET] ^= 0x01;
         let modified_crc = ds5_bt_crc32(&out[..CRC_OFFSET]);
@@ -422,7 +424,7 @@ mod tests {
         assert_eq!(out[13], 0xA0);
         assert_eq!(out[14], 0x80);
         assert_eq!(out[18], 100);
-        assert_eq!(out[20], 0x30);
+        assert_eq!(out[20], 0x38);
         assert_eq!(out[50], 0x02);
         assert_eq!(&out[142..144], &[0x93, BT_OPUS_PACKET_SIZE as u8]);
         assert_eq!(&out[144..344], &SPEAKER_OPUS_SILENCE);
@@ -550,5 +552,47 @@ mod tests {
         assert_eq!(stats.error_frames, 0);
         assert!(stats.active_frames >= 90);
         assert!(total_energy > 10.0);
+    }
+
+    #[test]
+    fn test_bt36_speaker_taps_off_skips_0x93_without_game_audio_and_keeps_triggers_and_game_audio()
+    {
+        use super::super::game_audio::SoundClass;
+        use super::super::opus_codec::BT_OPUS_PACKET_SIZE;
+        use std::f64::consts::TAU;
+
+        let mut dsp = DualSenseHapticsDsp::new(100, true);
+        dsp.set_speaker(60);
+        dsp.set_speaker_taps(false);
+        dsp.set_target(0.5, 160.0, 0.5, 320.0, 0.5, 160.0, 0.5, 320.0);
+
+        let mut state = [0u8; DS5_EFFECTS_STATE_SIZE];
+        super::super::haptics::hd_haptics_trigger_block(
+            true,
+            Some(&[0x21, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            &mut state,
+        );
+
+        let mut packer = DualSenseBtPacker::default();
+        let mut out = [0u8; DS5_BT36_REPORT_SIZE];
+        assert_eq!(
+            packer.build36_with_speaker(&mut dsp, Some(&state), true, &mut out),
+            2
+        );
+        // Trigger stays enabled, speaker flags & 0x93 stay off.
+        assert_eq!(out[13], 0x04);
+        assert_eq!(out[142], 0x00);
+
+        // Once game audio is pushed, 0x93 activates even with speaker_taps off.
+        let tone: Vec<f32> = (0..BT_SPEAKER_SOURCE_TICK_SAMPLES)
+            .map(|i| 0.4 * (TAU * 1000.0 * (i as f64) / 48_000.0).sin() as f32)
+            .collect();
+        dsp.push_game_audio(1, SoundClass::Weapon, &tone, 1, 48_000);
+        assert_eq!(
+            packer.build36_with_speaker(&mut dsp, Some(&state), true, &mut out),
+            2
+        );
+        assert_eq!(out[13], 0xA4);
+        assert_eq!(&out[142..144], &[0x93, BT_OPUS_PACKET_SIZE as u8]);
     }
 }

@@ -2,6 +2,9 @@
 
 How to drive a Flydigi Apex 5 (`37D7:2501`, every edition) with RenHDrum: the two grip motors and the adaptive ("force") triggers. A complete Windows program is in [`examples/c/flydigi_apex5.c`](../../examples/c/flydigi_apex5.c).
 
+> [!NOTE]
+> **Status:** 🧪 **Experimental** ([supported controllers table](../../README.md#supported-controllers)). Tested on a real Apex 5 by contributor `victoria4dx` (PR #26), not by me. If you own an Apex 5, please [share how it feels](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml).
+
 Tested on an Apex 5 (device type 134, firmware 7.0.4.5), wired and over its 2.4 GHz receiver, with Flydigi Space Station running: grips measured with its accelerometer, the five trigger effects of the example confirmed by hand on the cable. The receiver has the same id, HID collection and commands. Bluetooth is not supported. The Apex 6, the Apex 4 and the Vader pads use other commands and are not covered.
 
 ## 1. Two ways to send
@@ -59,7 +62,7 @@ Each write delays input, so use the 20 ms pacing on a cable too. On the cable th
 
 **SDL limits Flydigi rumble to one write every 50 ms** from [commit 5bd067c](https://github.com/libsdl-org/SDL/commit/5bd067cf1f16f27db721d142d2fbb6fbcde85c78) on, because a [Vader 5 Pro stalls its input](https://github.com/libsdl-org/SDL/issues/17018) at higher rates. When that driver has the pad, the 20 ms pacing no longer reaches it: SDL keeps the strongest level of each 50 ms and sends that. The limit is only in SDL's own Flydigi driver. With SDL 3.4.18 on Windows our pad was opened through XInput, which has no such limit.
 
-Both motors turn from level 3 of 255 on, so the mapper's default levels need no floor. They are too weak, though: the mapper is tuned for Xbox pads and stops at 12 % motor power (level 31 of 255; steady rumble settles near 6 %). Multiply its two grip values by `RENHDRUM_FLYDIGI_GRIP_GAIN` (4) and clamp to 65535, so the strongest hits reach about half power. The recomp-c bridge does this itself; its `xbox_strength` setting scales on top, and 200 % reaches about 94 %. `flydigi_apex5.exe full` plays the whole range.
+Both motors turn from level 3 of 255 on, so the mapper's default levels need no floor. They are too weak, though: the mapper is tuned for Xbox pads and stops at 12 % motor power (level 31 of 255; steady rumble settles near 6 %). Multiply its two grip values by `RENHDRUM_FLYDIGI_GRIP_GAIN` (4) and clamp to 65535, so the strongest hits reach about half power. The recomp-c bridge does this itself at a fixed 100 % × `RENHDRUM_FLYDIGI_GRIP_GAIN` (still scaled by the master `gain`), independent of `xbox_enabled` and `xbox_strength`, and exposes `flydigi_triggers` (option row 46 on this branch, `[Unreleased]` after `0.9.0`; `Off|Rumble only|Light|Medium|Strong`, default `Strong`) separately from the DualSense rows. `flydigi_apex5.exe full` plays the whole range.
 
 ## 4. Triggers
 

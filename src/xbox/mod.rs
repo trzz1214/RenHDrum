@@ -18,6 +18,11 @@ use crate::trace::RumbleTrace;
 const USB_INTERVAL_US: i64 = 10_000;
 /// Clean over 3 cycles on BLE transport.
 const BT_INTERVAL_US: i64 = 20_000;
+/// SDL holds a body rumble packet for ~2 s, so a steady body rumble refreshes the same
+/// packet every 1 s instead of going silent while the game keeps playing.
+const KEEPALIVE_BODY_US: i64 = 1_000_000;
+/// SDL holds a trigger packet for ~200 ms, so an active trigger refreshes every 100 ms.
+const KEEPALIVE_TRIGGER_US: i64 = 100_000;
 /// Base kick duration at default pitch (`pitch = 0`).
 const BASE_KICK_US: f32 = 50_000.0;
 const MIN_KICK_US: i64 = 30_000;
@@ -34,11 +39,17 @@ const TEXTURE_TAU_US: f32 = 80_000.0;
 /// Adaptation (gradual fatigue) starts after 1 s of continuous Sustained or Texture and completes over 1 s.
 const ADAPT_START_US: i64 = 1_000_000;
 const ADAPT_SPAN_US: i64 = 1_000_000;
-/// Single trigger gate: 20 ms pulse width, >= 80 ms rest, max 4 %.
+/// Trigger pulse width for Pulse beats and two-motor pads: 20 ms.
 const TRIG_PULSE_US: i64 = 20_000;
+/// Trigger pulse width for four-motor Impact onsets: 50 ms.
+const TRIG_IMPACT_PULSE_US: i64 = 50_000;
 const TRIG_REST_US: i64 = 80_000;
-/// Trigger pulse on even Pulse (propeller) beats: 1.5 %.
+/// Trigger pulse on even Pulse (propeller) beats and two-motor floor: 1.5 %.
 const PULSE_TRIG_LEVEL: f32 = 0.015;
+/// Four-motor Impact trigger floor: 15 % (same 3:8 ratio to 40 % max as 1.5 % to 4 %).
+const IMPACT_TRIG_FLOOR: f32 = 0.15;
+/// Two-motor pads keep the original 4 % trigger cap before folding into grips.
+const TWO_MOTOR_TRIG_CAP: f32 = 0.04;
 const CURVE: f32 = 0.6;
 const MELODY_WINDOW: usize = 8;
 /// A band below this share of a melody's peak in the other band is noise under that melody.
@@ -105,7 +116,7 @@ impl Default for XboxRumbleTuning {
     fn default() -> Self {
         Self {
             grip_gain: 0.5,
-            trigger_gain: 0.04,
+            trigger_gain: 0.40,
             floor: 0.02,
             kick: 0.08,
             ceiling: 0.12,
@@ -124,7 +135,7 @@ impl Default for XboxRumbleTuning {
             texture_min: 0.02,
             texture_max: 0.04,
             impact: 0.12,
-            trigger_max: 0.04,
+            trigger_max: 0.40,
             hold_ms: 750,
         }
     }
@@ -251,20 +262,22 @@ struct TriggerGate {
     next_allowed_us: i64,
     level: [f32; 2],
     pending_trigger: bool,
+    pending_pulse_us: i64,
 }
 
 impl TriggerGate {
-    fn request(&mut self, now_us: i64, left: f32, right: f32, cap: f32) {
+    fn request(&mut self, now_us: i64, left: f32, right: f32, cap: f32, pulse_us: i64) {
         if cap <= 0.0 || (left <= 0.0 && right <= 0.0) {
             return;
         }
         if now_us < self.until_us || now_us < self.next_allowed_us {
             return;
         }
-        self.until_us = now_us + TRIG_PULSE_US;
+        self.until_us = now_us + pulse_us;
         self.next_allowed_us = self.until_us + TRIG_REST_US;
         self.level = [left.clamp(0.0, cap), right.clamp(0.0, cap)];
         self.pending_trigger = true;
+        self.pending_pulse_us = pulse_us;
     }
 
     fn eval(&self, now_us: i64, cap: f32) -> [f32; 2] {
@@ -277,7 +290,12 @@ impl TriggerGate {
 
     fn on_sent(&mut self, now_us: i64, interval_us: i64) {
         if self.pending_trigger {
-            self.until_us = self.until_us.max(now_us + interval_us);
+            let hold_us = if self.pending_pulse_us > TRIG_PULSE_US {
+                interval_us.max(self.pending_pulse_us)
+            } else {
+                interval_us
+            };
+            self.until_us = self.until_us.max(now_us + hold_us);
             self.next_allowed_us = self.until_us + TRIG_REST_US;
             self.pending_trigger = false;
         }
@@ -388,7 +406,9 @@ pub struct XboxRumbleMapper {
     last_eval_us: Option<i64>,
     next_send_us: i64,
     last_sent: Option<[u16; 4]>,
+    last_sent_us: Option<i64>,
     two_motor: bool,
+    trigger_rumble_enabled: bool,
     fold_level: [u16; 2],
     fold_until_us: [i64; 2],
     trace: Option<RumbleTrace>,
@@ -429,7 +449,9 @@ impl XboxRumbleMapper {
             last_eval_us: None,
             next_send_us: 0,
             last_sent: None,
+            last_sent_us: None,
             two_motor: false,
+            trigger_rumble_enabled: true,
             fold_level: [0; 2],
             fold_until_us: [0; 2],
             trace: RumbleTrace::open_in("xbox", base_dir),
@@ -439,6 +461,31 @@ impl XboxRumbleMapper {
     /// Pads without trigger motors: triggers are folded into the grips, `out[2..3]` stays 0.
     pub fn set_two_motor(&mut self, on: bool) {
         self.two_motor = on;
+    }
+
+    pub fn is_two_motor(&self) -> bool {
+        self.two_motor
+    }
+
+    /// Enables or disables LT/RT trigger rumble without folding into grips (default: `true`).
+    pub fn set_trigger_rumble(&mut self, enabled: bool) {
+        self.trigger_rumble_enabled = enabled;
+        if !enabled {
+            self.trig_gate = TriggerGate::default();
+        }
+    }
+
+    pub fn trigger_rumble_enabled(&self) -> bool {
+        self.trigger_rumble_enabled
+    }
+
+    fn trigger_cap(&self) -> f32 {
+        let cap = self.tuning.trigger_max.min(self.tuning.trigger_gain);
+        if self.two_motor {
+            cap.min(TWO_MOTOR_TRIG_CAP)
+        } else {
+            cap
+        }
     }
 
     /// Trigger pulse of a side raises the grip on the same side (left = heavy, right = light).
@@ -583,7 +630,7 @@ impl XboxRumbleMapper {
         for (band, is_new_hit) in [new_low, new_high].into_iter().enumerate() {
             let kind = self.classifiers[band].classify(now_us);
             let level = self.classifiers[band].level;
-            let cap = self.tuning.trigger_max.min(self.tuning.trigger_gain);
+            let cap = self.trigger_cap();
 
             if is_new_hit {
                 self.beats[band].push(now_us, level, self.classifiers[band].prev_gap_us);
@@ -632,7 +679,8 @@ impl XboxRumbleMapper {
                         let fast = self.classifiers[band]
                             .prev_gap_us
                             .is_some_and(|gap| gap < FAST_PULSE_GAP_US);
-                        if band == 0
+                        if self.trigger_rumble_enabled
+                            && band == 0
                             && !other_rhythm
                             && fast
                             && self.classifiers[band].hit_peak >= PROPELLER_MIN_LEVEL
@@ -642,27 +690,34 @@ impl XboxRumbleMapper {
                             let side = (tap_idx % 2) as usize;
                             let lvl = PULSE_TRIG_LEVEL.min(cap);
                             let (lt, rt) = if side == 0 { (lvl, 0.0) } else { (0.0, lvl) };
-                            self.trig_gate.request(now_us, lt, rt, cap);
+                            self.trig_gate.request(now_us, lt, rt, cap, TRIG_PULSE_US);
                         }
                     }
                     Some(RumbleKind::Impact) => {
                         self.kick_until_us[band] = now_us + IMPACT_HOLD_US;
-                        let l_amp = if band == 0 { left.low } else { left.high };
-                        let r_amp = if band == 0 { right.low } else { right.high };
-                        let peak = l_amp.max(r_amp);
-                        let weight = impact_weight(peak);
-                        let tick = (PULSE_TRIG_LEVEL + (cap - PULSE_TRIG_LEVEL) * weight).min(cap);
-                        let lt = if l_amp * 2.0 >= peak && l_amp > 0.0 {
-                            tick
-                        } else {
-                            0.0
-                        };
-                        let rt = if r_amp * 2.0 >= peak && r_amp > 0.0 {
-                            tick
-                        } else {
-                            0.0
-                        };
-                        self.trig_gate.request(now_us, lt, rt, cap);
+                        if self.trigger_rumble_enabled {
+                            let l_amp = if band == 0 { left.low } else { left.high };
+                            let r_amp = if band == 0 { right.low } else { right.high };
+                            let peak = l_amp.max(r_amp);
+                            let weight = impact_weight(peak);
+                            let (trig_floor, trig_pulse_us) = if self.two_motor {
+                                (PULSE_TRIG_LEVEL, TRIG_PULSE_US)
+                            } else {
+                                (IMPACT_TRIG_FLOOR, TRIG_IMPACT_PULSE_US)
+                            };
+                            let tick = (trig_floor + (cap - trig_floor) * weight).min(cap);
+                            let lt = if l_amp * 2.0 >= peak && l_amp > 0.0 {
+                                tick
+                            } else {
+                                0.0
+                            };
+                            let rt = if r_amp * 2.0 >= peak && r_amp > 0.0 {
+                                tick
+                            } else {
+                                0.0
+                            };
+                            self.trig_gate.request(now_us, lt, rt, cap, trig_pulse_us);
+                        }
                     }
                     _ => {}
                 }
@@ -712,7 +767,10 @@ impl XboxRumbleMapper {
         if now_us < self.next_send_us {
             return None;
         }
-        if self.trig_gate.pending_trigger && now_us >= self.trig_gate.until_us {
+        if self.trigger_rumble_enabled
+            && self.trig_gate.pending_trigger
+            && now_us >= self.trig_gate.until_us
+        {
             self.trig_gate.until_us = now_us + 1;
         }
         let mut out = self.output(now_us);
@@ -779,11 +837,12 @@ impl XboxRumbleMapper {
                     }
                 };
                 let mut flush_out = flush_out;
-                if self.two_motor {
+                if self.two_motor || !self.trigger_rumble_enabled {
                     flush_out[2] = 0;
                     flush_out[3] = 0;
                 }
                 self.last_sent = Some(flush_out);
+                self.last_sent_us = Some(now_us);
                 self.next_send_us = now_us + self.interval_us;
                 let [kl, kh] = self.current_kind_strs(now_us);
                 if let Some(trace) = &mut self.trace {
@@ -793,9 +852,26 @@ impl XboxRumbleMapper {
             }
         }
         if self.last_sent == Some(out) {
-            return None;
+            // SDL drops a rumble packet once its duration expires (~2 s body, ~200 ms
+            // trigger), so a steady rumble refreshes the same packet periodically instead
+            // of going silent while the game keeps playing. Zeros and post-timeout rumble
+            // are never refreshed.
+            let keepalive_due = out != [0, 0, 0, 0]
+                && !self.is_timed_out(now_us)
+                && self.last_sent_us.is_some_and(|sent_us| {
+                    let period = if out[2] > 0 || out[3] > 0 {
+                        KEEPALIVE_TRIGGER_US
+                    } else {
+                        KEEPALIVE_BODY_US
+                    };
+                    now_us - sent_us >= period
+                });
+            if !keepalive_due {
+                return None;
+            }
         }
         self.last_sent = Some(out);
+        self.last_sent_us = Some(now_us);
         self.next_send_us = now_us + self.interval_us;
         self.trig_gate.on_sent(now_us, self.interval_us);
         let [kl, kh] = self.current_kind_strs(now_us);
@@ -811,6 +887,7 @@ impl XboxRumbleMapper {
             trace.log_refused(self.last_sent);
         }
         self.last_sent = None;
+        self.last_sent_us = None;
     }
 
     /// Current classification of `[low_band, high_band]` at `now_us`.
@@ -1273,7 +1350,7 @@ impl XboxRumbleMapper {
         } else {
             (lg, rg)
         };
-        let trig_cap = self.tuning.trigger_max.min(self.tuning.trigger_gain);
+        let trig_cap = self.trigger_cap();
         let in_rhythm =
             low_kind == Some(RumbleKind::Rhythm) || high_kind == Some(RumbleKind::Rhythm);
         let (lg, rg) = if in_rhythm {
@@ -1295,7 +1372,7 @@ impl XboxRumbleMapper {
         } else {
             (lg, rg)
         };
-        let [lt, rt] = if in_rhythm {
+        let [lt, rt] = if in_rhythm || !self.trigger_rumble_enabled {
             [0.0, 0.0]
         } else {
             self.trig_gate.eval(now_us, trig_cap)
@@ -1591,10 +1668,10 @@ mod tests {
     fn close_onsets_do_not_merge_into_a_strong_tick() {
         let mut m = mapper();
         m.push_half_sample(0, false, 0.81, 160.0, 0.0, 320.0);
-        assert_eq!(m.trig_gate.until_us, 20_000);
+        assert_eq!(m.trig_gate.until_us, 50_000);
         m.push_half_sample(15_000, false, 0.0, 160.0, 0.0, 320.0);
         m.push_half_sample(25_000, false, 0.81, 160.0, 0.0, 320.0);
-        assert_eq!(m.trig_gate.until_us, 20_000);
+        assert_eq!(m.trig_gate.until_us, 50_000);
     }
 
     #[test]
@@ -1659,7 +1736,7 @@ mod tests {
         m.push_half_sample(0, false, 0.6, 160.0, 0.0, 320.0);
         let on = m.tick(0).unwrap();
         assert!(on[2] > 0 && on[3] == 0);
-        assert_eq!(m.tick(20_000).unwrap()[2], 0);
+        assert_eq!(m.tick(50_000).unwrap()[2], 0);
     }
 
     #[test]
@@ -1881,22 +1958,67 @@ mod tests {
     }
 
     #[test]
-    fn trigger_gate_enforces_20ms_width_80ms_rest_and_4pct_cap() {
+    fn trigger_gate_enforces_50ms_width_80ms_rest_and_40pct_cap() {
         let mut m = mapper();
         m.push_half_sample(0, false, 1.0, 160.0, 0.0, 320.0);
-        assert_eq!(m.output(0)[2], pct_to_u16(0.04));
-        assert_eq!(m.output(19_000)[2], pct_to_u16(0.04));
-        assert_eq!(m.output(20_000)[2], 0);
-
-        // Second Impact at 50 ms (only 30 ms of rest < 80 ms) is blocked by the gate
-        m.push_half_sample(30_000, false, 0.0, 160.0, 0.0, 320.0);
-        m.push_half_sample(50_000, false, 1.0, 160.0, 0.0, 320.0);
+        assert_eq!(m.output(0)[2], pct_to_u16(0.40));
+        assert_eq!(m.output(49_000)[2], pct_to_u16(0.40));
         assert_eq!(m.output(50_000)[2], 0);
 
-        // Third Impact at 100 ms (80 ms after the first 20 ms pulse ended) is allowed
-        m.push_half_sample(85_000, false, 0.0, 160.0, 0.0, 320.0);
-        m.push_half_sample(100_000, false, 1.0, 160.0, 0.0, 320.0);
-        assert_eq!(m.output(100_000)[2], pct_to_u16(0.04));
+        // Second Impact at 80 ms (only 30 ms of rest < 80 ms) is blocked by the gate
+        m.push_half_sample(60_000, false, 0.0, 160.0, 0.0, 320.0);
+        m.push_half_sample(80_000, false, 1.0, 160.0, 0.0, 320.0);
+        assert_eq!(m.output(80_000)[2], 0);
+
+        // Third Impact at 130 ms (80 ms after the first 50 ms pulse ended) is allowed
+        m.push_half_sample(115_000, false, 0.0, 160.0, 0.0, 320.0);
+        m.push_half_sample(130_000, false, 1.0, 160.0, 0.0, 320.0);
+        assert_eq!(m.output(130_000)[2], pct_to_u16(0.40));
+    }
+
+    #[test]
+    fn two_motor_keeps_original_4pct_15pct_20ms_numbers() {
+        let mut m = mapper();
+        m.set_two_motor(true);
+        // Same as the old four-motor trigger settings (cap 4 %, floor 1.5 %, width 20 ms).
+        let old_tuning = XboxRumbleTuning {
+            trigger_gain: 0.04,
+            trigger_max: 0.04,
+            ..XboxRumbleTuning::default()
+        };
+        let mut legacy_ref = XboxRumbleMapper::new(false, old_tuning);
+        legacy_ref.set_two_motor(true);
+
+        for &amp in &[0.60, 0.80, 1.00] {
+            let mut a = mapper();
+            a.set_two_motor(true);
+            let mut b = XboxRumbleMapper::new(false, old_tuning);
+            b.set_two_motor(true);
+            a.push_half_sample(0, false, amp, 160.0, 0.0, 320.0);
+            b.push_half_sample(0, false, amp, 160.0, 0.0, 320.0);
+            assert_eq!(a.trig_gate.until_us, 20_000);
+            assert_eq!(a.trig_gate.level, b.trig_gate.level);
+            assert_eq!(a.tick(0), b.tick(0));
+            a.push_half_sample(10_000, false, 0.0, 160.0, 0.0, 320.0);
+            b.push_half_sample(10_000, false, 0.0, 160.0, 0.0, 320.0);
+            for t in (10_000..=60_000).step_by(10_000) {
+                assert_eq!(a.tick(t), b.tick(t), "amp={amp} t={t}");
+            }
+        }
+
+        // Delayed Bluetooth send keeps Impact 50 ms on four-motor pads, while two-motor stays 20 ms.
+        let mut bt4 = XboxRumbleMapper::new(true, XboxRumbleTuning::default());
+        assert_eq!(bt4.tick(0), Some([0; 4]));
+        bt4.push_half_sample(10_000, false, 0.9, 160.0, 0.0, 320.0);
+        assert_eq!(bt4.trig_gate.until_us, 60_000);
+        let sent = bt4.tick(20_000).unwrap();
+        assert!(sent[2] > pct_to_u16(0.15));
+        assert_eq!(bt4.trig_gate.until_us, 70_000);
+
+        m.push_half_sample(0, false, 0.9, 160.0, 0.0, 320.0);
+        legacy_ref.push_half_sample(0, false, 0.9, 160.0, 0.0, 320.0);
+        assert_eq!(m.trig_gate.level, legacy_ref.trig_gate.level);
+        assert!(m.trig_gate.level[0] <= 0.04);
     }
 
     #[test]
@@ -2431,5 +2553,190 @@ mod tests {
             "i64::MAX gap catchup took {:?}",
             started_max.elapsed()
         );
+    }
+
+    #[test]
+    fn trigger_rumble_disabled_silences_triggers_without_folding_grips() {
+        let mut enabled_mapper = mapper();
+        let mut disabled_mapper = mapper();
+        disabled_mapper.set_trigger_rumble(false);
+        assert!(!disabled_mapper.trigger_rumble_enabled());
+
+        // Impact hit: trigger fires when enabled, stays 0 when disabled, grips remain identical (not folded).
+        enabled_mapper.push_half_sample(0, false, 0.90, 160.0, 0.0, 320.0);
+        disabled_mapper.push_half_sample(0, false, 0.90, 160.0, 0.0, 320.0);
+        let on_out = enabled_mapper.tick(0).unwrap();
+        let off_out = disabled_mapper.tick(0).unwrap();
+        assert!(on_out[2] > 0, "expected active LT when enabled");
+        assert_eq!((off_out[2], off_out[3]), (0, 0));
+        assert_eq!((off_out[0], off_out[1]), (on_out[0], on_out[1]));
+
+        // Fast propeller pulses: trigger never fires when disabled.
+        let mut pulse_off = mapper();
+        pulse_off.set_trigger_rumble(false);
+        for step in 0..8 {
+            let t = step * 100_000;
+            pulse_off.push_half_sample(t, false, 0.15, 160.0, 0.0, 320.0);
+            if let Some(out) = pulse_off.tick(t) {
+                assert_eq!((out[2], out[3]), (0, 0));
+            }
+            pulse_off.push_half_sample(t + 50_000, false, 0.0, 160.0, 0.0, 320.0);
+            if let Some(out) = pulse_off.tick(t + 50_000) {
+                assert_eq!((out[2], out[3]), (0, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn trigger_rumble_disabled_mid_pulse_zeroes_triggers_and_flush() {
+        let mut m = mapper();
+        m.push_half_sample(0, false, 0.90, 160.0, 0.0, 320.0);
+        let first = m.tick(0).unwrap();
+        assert!(first[2] > 0);
+
+        // Disable mid-pulse: next tick immediately sends [lg, rg, 0, 0].
+        m.set_trigger_rumble(false);
+        let cleared = m.tick(10_000).expect("must emit trigger zero update");
+        assert_eq!((cleared[2], cleared[3]), (0, 0));
+        assert!(cleared[0] > 0 || cleared[1] > 0);
+
+        // Stop and wait for dirty flush + idle watchdog: trigger bytes stay 0.
+        m.push_half_sample(60_000, false, 0.0, 160.0, 0.0, 320.0);
+        assert_eq!(m.tick(60_000), Some([0, 0, 0, 0]));
+        for step in 7..=40 {
+            if let Some(out) = m.tick(step * 10_000) {
+                assert_eq!((out[2], out[3]), (0, 0), "flush step at t={}ms", step * 10);
+            }
+        }
+        if let Some(out) = m.tick(3_300_000) {
+            assert_eq!((out[2], out[3]), (0, 0), "watchdog flush zeroes triggers");
+        }
+    }
+
+    #[test]
+    fn sustained_body_rumble_refreshes_every_second() {
+        let mut m = mapper();
+        let mut emissions: Vec<(i64, [u16; 4])> = Vec::new();
+        let mut t = 0_i64;
+        while t <= 4_500_000 {
+            m.push_half_sample(t, false, 0.6, 120.0, 0.0, 320.0);
+            if let Some(out) = m.tick(t) {
+                emissions.push((t, out));
+            }
+            t += 15_000;
+        }
+        assert!(!emissions.is_empty(), "steady rumble must emit");
+        let steady = emissions.last().unwrap().1;
+        assert!(steady[0] > 0, "steady body rumble keeps the heavy motor on");
+        // After adaptation completes (~2 s) the packet is constant: take the final run of
+        // identical emissions; each one after the first is a keepalive refresh ~1 s apart.
+        let mut start = emissions.len() - 1;
+        while start > 0 && emissions[start - 1].1 == steady {
+            start -= 1;
+        }
+        let stable = &emissions[start..];
+        assert!(
+            stable.len() >= 3,
+            "expected the stable packet + >= 2 keepalive refreshes, got {}",
+            stable.len() - 1
+        );
+        for w in stable.windows(2) {
+            let gap = w[1].0 - w[0].0;
+            assert!(
+                (900_000..=1_100_000).contains(&gap),
+                "keepalive refresh gap {gap} us is not ~1 s"
+            );
+        }
+        assert!(
+            stable.last().unwrap().0 >= 2_500_000,
+            "rumble must not go silent around the 2 s SDL cutoff"
+        );
+    }
+
+    #[test]
+    fn sustained_trigger_rumble_refreshes_every_100ms() {
+        let mut m = mapper();
+        // Hold one identical trigger packet open (no body rumble): SDL drops a trigger
+        // packet after ~200 ms, so the mapper must refresh it every ~100 ms.
+        m.trig_gate.until_us = 1_000_000;
+        m.trig_gate.level = [0.04, 0.0];
+        let mut emissions: Vec<i64> = Vec::new();
+        let mut t = 0_i64;
+        while t <= 550_000 {
+            m.push_half_sample(t, false, 0.0, 160.0, 0.0, 320.0);
+            if let Some(out) = m.tick(t) {
+                assert!(out[2] > 0, "held trigger packet must stay positive");
+                emissions.push(t);
+            }
+            t += 5_000;
+        }
+        assert!(
+            emissions.len() >= 5,
+            "expected >= 4 trigger refreshes over 550 ms, got {}",
+            emissions.len().saturating_sub(1)
+        );
+        for w in emissions.windows(2) {
+            let gap = w[1] - w[0];
+            assert!(
+                (90_000..=115_000).contains(&gap),
+                "trigger refresh gap {gap} us is not ~100 ms"
+            );
+        }
+    }
+
+    #[test]
+    fn stopped_or_idle_rumble_does_not_keepalive_spam() {
+        // Game goes silent but keeps feeding zero samples: at most one stop packet, and
+        // the old rumble value is never refreshed again. Amplitude stays under IMPACT_MIN
+        // so no trigger ever fires (the dirty-grip flush has its own test).
+        let mut m = mapper();
+        let mut steady = [0_u16; 4];
+        for t in (0..2_500_000).step_by(15_000) {
+            m.push_half_sample(t, false, 0.5, 160.0, 0.0, 320.0);
+            if let Some(out) = m.tick(t) {
+                steady = out;
+            }
+        }
+        assert!(steady[0] > 0, "steady rumble must keep a motor on");
+        let mut stale = 0;
+        let mut zeros = 0;
+        for t in (2_500_000..7_500_000).step_by(15_000) {
+            m.push_half_sample(t, false, 0.0, 160.0, 0.0, 320.0);
+            if let Some(out) = m.tick(t) {
+                if out == steady {
+                    stale += 1;
+                }
+                if out == [0, 0, 0, 0] {
+                    zeros += 1;
+                }
+            }
+        }
+        assert_eq!(
+            stale, 0,
+            "old rumble must not be refreshed after the game stopped"
+        );
+        assert!(
+            zeros <= 1,
+            "at most one stop packet in 5 s of silence, got {zeros}"
+        );
+
+        // Samples stop entirely: past the hold timeout the old packet is never refreshed.
+        let mut m = mapper();
+        let mut steady2 = [0_u16; 4];
+        for t in (0..2_000_000).step_by(15_000) {
+            m.push_half_sample(t, false, 0.5, 160.0, 0.0, 320.0);
+            if let Some(out) = m.tick(t) {
+                steady2 = out;
+            }
+        }
+        let mut stale2 = 0;
+        for t in (2_000_000..7_000_000).step_by(15_000) {
+            if let Some(out) = m.tick(t) {
+                if t > 2_800_000 && out == steady2 {
+                    stale2 += 1;
+                }
+            }
+        }
+        assert_eq!(stale2, 0, "timed-out rumble must not be refreshed");
     }
 }

@@ -4,12 +4,12 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.8.x   | :white_check_mark: |
-| < 0.8   | :x:                |
+| 0.9.x   | :white_check_mark: |
+| < 0.9   | :x:                |
 
 ## Reporting a Vulnerability
 
-RenHDrum is written in safe Rust with bounded `unsafe` code contained in nine files: C ABI entry points and raw-pointer boundaries (`src/ffi.rs`, `src/options.rs`, `src/device.rs`, `src/demo.rs`, `src/test_meter.rs`, `src/xbox/direct.rs`, `src/flydigi/mod.rs`), Windows shared memory (`src/ipc.rs`), and vendored libopus FFI (`src/dualsense/opus_codec.rs`).
+RenHDrum is written in safe Rust with bounded `unsafe` code contained in ten files: C ABI entry points and raw-pointer boundaries (`src/ffi.rs`, `src/options.rs`, `src/device.rs`, `src/demo.rs`, `src/report.rs`, `src/test_meter.rs`, `src/xbox/direct.rs`, `src/flydigi/mod.rs`), Windows shared memory (`src/ipc.rs`), and vendored libopus FFI (`src/dualsense/opus_codec.rs`).
 
 If you discover a security vulnerability—specifically memory corruption, buffer overruns, race conditions, or undefined behavior across the `extern "C"` boundary—please report it responsibly.
 

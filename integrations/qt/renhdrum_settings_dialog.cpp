@@ -444,6 +444,9 @@ bool SettingsWidget::RowVisibleForHost(int index) const {
         stride >= static_cast<int>(offsetof(RenHdcOption, flags) + sizeof(uint32_t))
             ? o.flags
             : 0u;
+    if (flags & RENHDRUM_OPT_LEGACY) {
+        return false;
+    }
     return !(flags & RENHDRUM_OPT_NEEDS_GAME_LAYER) || host.has_game_layer;
 }
 

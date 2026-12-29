@@ -116,6 +116,66 @@ impl DualSenseTriggerEffect {
     pub fn data(&self) -> &[u8; Self::SIZE] {
         &self.data
     }
+
+    /// Scales only the force encoded in an 11-byte DualSense trigger effect.
+    /// `percent` is clamped to `0..=125`; `0` returns Off, `100` returns `*data` unchanged.
+    /// For `MODE_FEEDBACK` (`0x21`) and `MODE_VIBRATION` (`0x26`), only enabled zones in
+    /// `data[1..=2]` are scaled; for `MODE_WEAPON` (`0x25`), only `data[3]` force is scaled.
+    pub fn scale_force(data: &[u8; Self::SIZE], percent: i32) -> [u8; Self::SIZE] {
+        let pct = percent.clamp(0, 125);
+        if pct == 0 {
+            return Self::off().data;
+        }
+        if pct == 100 {
+            return *data;
+        }
+        match data[0] {
+            Self::MODE_FEEDBACK | Self::MODE_VIBRATION => {
+                let active = u16::from(data[1]) | (u16::from(data[2]) << 8);
+                let values = u32::from_le_bytes([data[3], data[4], data[5], data[6]]);
+                let mut out_values = values;
+                for zone in 0..Self::ZONES {
+                    if (active & (1 << zone)) != 0 {
+                        let shift = 3 * zone;
+                        let f = ((values >> shift) & 7) as i32 + 1;
+                        let scaled = ((f * pct + 50) / 100).clamp(1, 8);
+                        out_values &= !(7u32 << shift);
+                        out_values |= ((scaled - 1) as u32) << shift;
+                    }
+                }
+                let mut out = *data;
+                Self::write_zones(&mut out, active, out_values);
+                out
+            }
+            Self::MODE_WEAPON => {
+                let f = (data[3] & 7) as i32 + 1;
+                let scaled = ((f * pct + 50) / 100).clamp(1, 8);
+                let mut out = *data;
+                out[3] = (out[3] & !7) | ((scaled - 1) as u8);
+                out
+            }
+            _ => *data,
+        }
+    }
+
+    /// Scales an Xbox trigger rumble motor level by `percent` (clamped to `0..=125`).
+    /// Multiples of `655` stay on the `655` percent grid (`0..=100`).
+    pub fn scale_xbox_level(level: u16, percent: i32) -> u16 {
+        let pct = percent.clamp(0, 125);
+        if pct == 0 || level == 0 {
+            return 0;
+        }
+        if pct == 100 {
+            return level;
+        }
+        if level.is_multiple_of(655) {
+            let base_pct = (level / 655) as i32;
+            let scaled_pct = ((base_pct * pct + 50) / 100).clamp(0, 100);
+            (scaled_pct as u16) * 655
+        } else {
+            ((u32::from(level) * pct as u32 + 50) / 100).min(u32::from(u16::MAX)) as u16
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 //! Controller identification table (VID/PID) and claim-status texts shared by all hosts.
 
-use crate::ffi::{ffi_guard, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR, RENHDRUM_OK};
+use crate::ffi::{
+    ffi_guard, RENHDRUM_ERR_INTERNAL, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR, RENHDRUM_OK,
+};
 
 pub const FAMILY_NONE: i32 = 0;
 pub const FAMILY_SWITCH1: i32 = 1;
@@ -14,9 +16,36 @@ pub const FAMILY_FLYDIGI: i32 = 7;
 pub const DEVICE_EXPERIMENTAL: u32 = 1;
 pub const DEVICE_NO_HD_WRITE: u32 = 2;
 pub const DEVICE_COMBINED_JOYCON: u32 = 4;
+/// One Joy-Con 2: use the 33-byte `renhdrum_joycon2_*` packet, not the Pro 2 report.
+pub const DEVICE_JOYCON2: u32 = 8;
 
 pub const CLAIM_OK: i32 = 0;
 pub const CLAIM_UNSUPPORTED_DEVICE: i32 = 1;
+
+/// Actuator types of the supported pads (`RENHDRUM_ACTUATOR_*` in C).
+pub const ACTUATOR_NONE: i32 = 0;
+/// Switch 1 HD Rumble (linear resonant actuator).
+pub const ACTUATOR_LRA_HD: i32 = 1;
+/// Switch 2 HD Rumble 2.
+pub const ACTUATOR_LRA_HD2: i32 = 2;
+/// DualSense voice-coil.
+pub const ACTUATOR_VCM: i32 = 3;
+/// Xbox / DS4 / X360 eccentric rotating mass.
+pub const ACTUATOR_ERM: i32 = 4;
+/// Steam 2026 grip LRA.
+pub const ACTUATOR_VALVE_LRA: i32 = 5;
+
+/// Capability bitmask of the supported pads (`RENHDRUM_CAP_*` in C).
+pub const CAP_USB: u32 = 1 << 0;
+pub const CAP_BT: u32 = 1 << 1;
+pub const CAP_HD_RUMBLE: u32 = 1 << 2;
+pub const CAP_AUDIO_HAPTICS: u32 = 1 << 3;
+pub const CAP_ERM_4MOTOR: u32 = 1 << 4;
+pub const CAP_ERM_2MOTOR: u32 = 1 << 5;
+pub const CAP_ADAPTIVE_TRIGGERS: u32 = 1 << 6;
+pub const CAP_SPEAKER: u32 = 1 << 7;
+pub const CAP_EXPERIMENTAL: u32 = 1 << 8;
+pub const CAP_HW_VERIFIED: u32 = 1 << 9;
 
 /// Size of `RenHdcDeviceInfo` in C (four 32-bit fields).
 const INFO_SIZE: u32 = 16;
@@ -45,12 +74,25 @@ const TABLE: &[Row] = &[
     ),
     (0x057E, Some(0x2069), FAMILY_SWITCH2, DEVICE_EXPERIMENTAL, 0),
     (0x057E, Some(0x2073), FAMILY_NONE, DEVICE_NO_HD_WRITE, 0),
-    (0x057E, Some(0x2066), FAMILY_NONE, 0, 0),
-    (0x057E, Some(0x2067), FAMILY_NONE, 0, 0),
+    (
+        0x057E,
+        Some(0x2066),
+        FAMILY_SWITCH2,
+        DEVICE_EXPERIMENTAL | DEVICE_JOYCON2,
+        0,
+    ),
+    (
+        0x057E,
+        Some(0x2067),
+        FAMILY_SWITCH2,
+        DEVICE_EXPERIMENTAL | DEVICE_JOYCON2,
+        0,
+    ),
     (0x054C, Some(0x0CE6), FAMILY_DUALSENSE, 0, 0),
     (0x054C, Some(0x0DF2), FAMILY_DUALSENSE_EDGE, 0, 0),
     // Same rule as the recomp bridge: any Microsoft device.
     (0x045E, None, FAMILY_XBOX, 0, 0),
+    (0x28DE, Some(0x1205), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 0),
     (0x28DE, Some(0x1302), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 8),
     (0x28DE, Some(0x1303), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 9),
     (0x28DE, Some(0x1304), FAMILY_STEAM, DEVICE_EXPERIMENTAL, 9),
@@ -73,7 +115,7 @@ pub unsafe extern "C" fn renhdrum_device_classify(
     pid: u16,
     out: *mut RenHdcDeviceInfo,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -111,6 +153,295 @@ pub fn claim_text(code: i32) -> &'static str {
 pub extern "C" fn renhdrum_claim_status_text(code: i32) -> *const std::os::raw::c_char {
     ffi_guard(c"Unknown status.".as_ptr(), || {
         claim_text(code).as_ptr().cast()
+    })
+}
+
+/// One row of the supported-device table (`RenHdcSupportedDevice` in C).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct RenHdcSupportedDevice {
+    pub vid: u16,
+    /// 0 = any PID for this VID (e.g. Microsoft Xbox 0x045E).
+    pub pid: u16,
+    /// One of the `FAMILY_*` constants.
+    pub family: i32,
+    /// One of the `ACTUATOR_*` constants.
+    pub actuator: i32,
+    /// Bitmask of the `CAP_*` constants.
+    pub capabilities: u32,
+    /// Static NUL-terminated English name.
+    pub name: *const std::os::raw::c_char,
+}
+
+// Only ever points at 'static NUL-terminated literals.
+unsafe impl Sync for RenHdcSupportedDevice {}
+
+macro_rules! dev_name {
+    ($s:expr) => {
+        concat!($s, "\0").as_ptr() as *const std::os::raw::c_char
+    };
+}
+
+/// Every pad the core drives: same set as `classify` accepts, minus the row it
+/// refuses (`FAMILY_NONE`: 057E:2073 GameCube), plus DualShock 4
+/// v1/v2 (kept `FAMILY_NONE` in `classify()` until DS4 gets its own family constant).
+/// Static, never freed.
+static SUPPORTED_DEVICES: &[RenHdcSupportedDevice] = &[
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2009,
+        family: FAMILY_SWITCH1,
+        actuator: ACTUATOR_LRA_HD,
+        capabilities: CAP_USB | CAP_BT | CAP_HD_RUMBLE | CAP_HW_VERIFIED,
+        name: dev_name!("Nintendo Switch Pro Controller"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2006,
+        family: FAMILY_SWITCH1,
+        actuator: ACTUATOR_LRA_HD,
+        capabilities: CAP_BT | CAP_HD_RUMBLE,
+        name: dev_name!("Nintendo Switch Joy-Con (L)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2007,
+        family: FAMILY_SWITCH1,
+        actuator: ACTUATOR_LRA_HD,
+        capabilities: CAP_BT | CAP_HD_RUMBLE,
+        name: dev_name!("Nintendo Switch Joy-Con (R)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2008,
+        family: FAMILY_SWITCH1,
+        actuator: ACTUATOR_LRA_HD,
+        capabilities: CAP_BT | CAP_HD_RUMBLE,
+        name: dev_name!("Nintendo Switch Joy-Con Pair (Combined)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2069,
+        family: FAMILY_SWITCH2,
+        actuator: ACTUATOR_LRA_HD2,
+        capabilities: CAP_USB | CAP_BT | CAP_HD_RUMBLE | CAP_EXPERIMENTAL,
+        name: dev_name!("Nintendo Switch 2 Pro Controller"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2066,
+        family: FAMILY_SWITCH2,
+        actuator: ACTUATOR_LRA_HD2,
+        capabilities: CAP_BT | CAP_HD_RUMBLE | CAP_EXPERIMENTAL,
+        name: dev_name!("Nintendo Joy-Con 2 (R)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x057E,
+        pid: 0x2067,
+        family: FAMILY_SWITCH2,
+        actuator: ACTUATOR_LRA_HD2,
+        capabilities: CAP_BT | CAP_HD_RUMBLE | CAP_EXPERIMENTAL,
+        name: dev_name!("Nintendo Joy-Con 2 (L)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x054C,
+        pid: 0x0CE6,
+        family: FAMILY_DUALSENSE,
+        actuator: ACTUATOR_VCM,
+        capabilities: CAP_USB
+            | CAP_BT
+            | CAP_AUDIO_HAPTICS
+            | CAP_ADAPTIVE_TRIGGERS
+            | CAP_SPEAKER
+            | CAP_HW_VERIFIED,
+        name: dev_name!("Sony DualSense"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x054C,
+        pid: 0x0DF2,
+        family: FAMILY_DUALSENSE_EDGE,
+        actuator: ACTUATOR_VCM,
+        capabilities: CAP_USB | CAP_BT | CAP_AUDIO_HAPTICS | CAP_ADAPTIVE_TRIGGERS | CAP_SPEAKER,
+        name: dev_name!("Sony DualSense Edge"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x028E,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Controller (ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x028F,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Wireless Controller (Play & Charge, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x0291,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Wireless Receiver (ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x02A0,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Controller (02A0, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x02A1,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Wireless Controller (Receiver, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x02A9,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Wireless Receiver (02A9, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x0719,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR,
+        name: dev_name!("Xbox 360 Wireless Receiver for Windows (ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x02D1,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_4MOTOR,
+        name: dev_name!("Xbox One Controller (original, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x02EA,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_4MOTOR | CAP_HW_VERIFIED,
+        name: dev_name!("Xbox One S Controller (1708, USB, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x0B20,
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_BT | CAP_ERM_4MOTOR | CAP_HW_VERIFIED,
+        name: dev_name!("Xbox One S Controller (1708, Bluetooth, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x054C,
+        pid: 0x05C4,
+        family: FAMILY_NONE,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_BT | CAP_ERM_2MOTOR,
+        name: dev_name!("Sony DualShock 4 (v1, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x054C,
+        pid: 0x09CC,
+        family: FAMILY_NONE,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_BT | CAP_ERM_2MOTOR,
+        name: dev_name!("Sony DualShock 4 (v2, ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x045E,
+        pid: 0x0000, // any PID for this VID
+        family: FAMILY_XBOX,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_BT | CAP_ERM_4MOTOR,
+        name: dev_name!("Xbox One / Series Controller (ERM)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x28DE,
+        pid: 0x1205,
+        family: FAMILY_STEAM,
+        actuator: ACTUATOR_VALVE_LRA,
+        capabilities: CAP_USB | CAP_EXPERIMENTAL,
+        name: dev_name!("Steam Deck (trackpad tones)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x28DE,
+        pid: 0x1302,
+        family: FAMILY_STEAM,
+        actuator: ACTUATOR_VALVE_LRA,
+        capabilities: CAP_USB | CAP_AUDIO_HAPTICS | CAP_EXPERIMENTAL,
+        name: dev_name!("Steam Controller 2026 (USB)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x28DE,
+        pid: 0x1303,
+        family: FAMILY_STEAM,
+        actuator: ACTUATOR_VALVE_LRA,
+        capabilities: CAP_BT | CAP_AUDIO_HAPTICS | CAP_EXPERIMENTAL,
+        name: dev_name!("Steam Controller 2026 (Bluetooth)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x28DE,
+        pid: 0x1304,
+        family: FAMILY_STEAM,
+        actuator: ACTUATOR_VALVE_LRA,
+        capabilities: CAP_USB | CAP_AUDIO_HAPTICS | CAP_EXPERIMENTAL,
+        name: dev_name!("Steam Controller 2026 (Wireless Dongle)"),
+    },
+    RenHdcSupportedDevice {
+        vid: 0x37D7,
+        pid: 0x2501,
+        family: FAMILY_FLYDIGI,
+        actuator: ACTUATOR_ERM,
+        capabilities: CAP_USB | CAP_ERM_2MOTOR | CAP_ADAPTIVE_TRIGGERS | CAP_EXPERIMENTAL,
+        name: dev_name!("Flydigi Apex 5"),
+    },
+];
+
+/// Static table of every supported pad, same stride-table shape as the options
+/// table. `out_count` / `out_stride` are optional (NULL is a no-op); the
+/// returned pointer is never NULL and stays valid for the life of the process.
+///
+/// # Safety
+/// `out_count` and `out_stride` must be NULL or point to valid `i32`s.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_supported_devices(
+    out_count: *mut i32,
+    out_stride: *mut i32,
+) -> *const RenHdcSupportedDevice {
+    ffi_guard(std::ptr::null(), || {
+        if !out_count.is_null() {
+            *out_count = SUPPORTED_DEVICES.len() as i32;
+        }
+        if !out_stride.is_null() {
+            *out_stride = std::mem::size_of::<RenHdcSupportedDevice>() as i32;
+        }
+        SUPPORTED_DEVICES.as_ptr()
+    })
+}
+
+/// `CAP_*` bitmask for `(vid, pid)`; 0 when the pad is not in the supported
+/// table (e.g. 057E:2073 GameCube). A row with `pid == 0` matches any PID of
+/// its VID (Microsoft Xbox).
+#[no_mangle]
+pub extern "C" fn renhdrum_device_capabilities(vid: u16, pid: u16) -> u32 {
+    ffi_guard(0, || {
+        SUPPORTED_DEVICES
+            .iter()
+            .find(|d| d.vid == vid && (d.pid == 0 || d.pid == pid))
+            .map_or(0, |d| d.capabilities)
     })
 }
 
@@ -168,7 +499,10 @@ mod tests {
         unsafe { renhdrum_device_classify(0x37D7, 0x2401, &mut i) };
         assert_eq!(i.family, FAMILY_NONE, "Vader 5 uses other reports");
         unsafe { renhdrum_device_classify(0x057E, 0x2066, &mut i) };
-        assert_eq!((i.family, i.flags), (FAMILY_NONE, 0));
+        assert_eq!(
+            (i.family, i.flags),
+            (FAMILY_SWITCH2, DEVICE_EXPERIMENTAL | DEVICE_JOYCON2)
+        );
     }
 
     #[test]
@@ -210,5 +544,105 @@ mod tests {
                 .unwrap(),
             "Unknown status."
         );
+    }
+
+    #[test]
+    fn supported_devices_match_classify_table() {
+        assert!(!SUPPORTED_DEVICES.is_empty());
+        for d in SUPPORTED_DEVICES {
+            assert!(!d.name.is_null());
+            let name = unsafe { CStr::from_ptr(d.name) }.to_str().unwrap();
+            assert!(!name.is_empty());
+            let (family, flags, _) = classify(d.vid, if d.pid == 0 { 0x0B13 } else { d.pid });
+            // DS4 rows (054C:05C4, 054C:09CC) are listed in SUPPORTED_DEVICES only and
+            // intentionally keep FAMILY_NONE in classify() until a DS4 family is added.
+            let is_ds4 = d.vid == 0x054C && matches!(d.pid, 0x05C4 | 0x09CC);
+            if !is_ds4 {
+                assert_eq!(
+                    family, d.family,
+                    "{:04X}:{:04X} family mismatch",
+                    d.vid, d.pid
+                );
+            }
+            assert_eq!(
+                flags & DEVICE_EXPERIMENTAL != 0,
+                d.capabilities & CAP_EXPERIMENTAL != 0,
+                "{:04X}:{:04X} experimental flag mismatch",
+                d.vid,
+                d.pid
+            );
+        }
+    }
+
+    #[test]
+    fn supported_devices_stride_table_api() {
+        let p = unsafe { renhdrum_supported_devices(std::ptr::null_mut(), std::ptr::null_mut()) };
+        assert!(!p.is_null());
+        let mut count = 0;
+        let mut stride = 0;
+        let p2 = unsafe { renhdrum_supported_devices(&mut count, &mut stride) };
+        assert!(!p2.is_null());
+        assert_eq!(count as usize, SUPPORTED_DEVICES.len());
+        assert_eq!(
+            stride as usize,
+            std::mem::size_of::<RenHdcSupportedDevice>()
+        );
+        assert_eq!(p, p2);
+    }
+
+    #[test]
+    fn device_capabilities_lookup() {
+        assert_eq!(renhdrum_device_capabilities(0x057E, 0x2073), 0);
+        assert_ne!(
+            renhdrum_device_capabilities(0x045E, 0x0B13) & CAP_ERM_4MOTOR,
+            0
+        );
+        let ds = renhdrum_device_capabilities(0x054C, 0x0CE6);
+        assert_ne!(ds & CAP_AUDIO_HAPTICS, 0);
+        assert_ne!(ds & CAP_SPEAKER, 0);
+        assert_ne!(ds & CAP_ADAPTIVE_TRIGGERS, 0);
+    }
+
+    #[test]
+    fn xbox_360_capabilities_are_usb_2motor_only() {
+        for pid in [0x028Eu16, 0x028F, 0x0291, 0x02A0, 0x02A1, 0x02A9, 0x0719] {
+            let caps = renhdrum_device_capabilities(0x045E, pid);
+            assert_eq!(caps, CAP_USB | CAP_ERM_2MOTOR, "045E:{pid:04X}");
+        }
+    }
+
+    #[test]
+    fn xbox_hw_verified_is_only_on_model_1708_not_wildcard() {
+        assert_eq!(
+            renhdrum_device_capabilities(0x045E, 0x02EA),
+            CAP_USB | CAP_ERM_4MOTOR | CAP_HW_VERIFIED
+        );
+        assert_eq!(
+            renhdrum_device_capabilities(0x045E, 0x0B20),
+            CAP_BT | CAP_ERM_4MOTOR | CAP_HW_VERIFIED
+        );
+        let wildcard = renhdrum_device_capabilities(0x045E, 0x0B13);
+        assert_eq!(wildcard, CAP_USB | CAP_BT | CAP_ERM_4MOTOR);
+        assert_eq!(wildcard & CAP_HW_VERIFIED, 0);
+    }
+
+    #[test]
+    fn ds4_capabilities_are_usb_bt_2motor_and_classify_none() {
+        for pid in [0x05C4, 0x09CC] {
+            let caps = renhdrum_device_capabilities(0x054C, pid);
+            assert_eq!(caps, CAP_USB | CAP_BT | CAP_ERM_2MOTOR);
+            let (family, _, _) = classify(0x054C, pid);
+            assert_eq!(family, FAMILY_NONE);
+        }
+    }
+
+    #[test]
+    fn early_xbox_one_has_no_bt_cap() {
+        let orig = renhdrum_device_capabilities(0x045E, 0x02D1);
+        assert_eq!(orig, CAP_USB | CAP_ERM_4MOTOR);
+        assert_eq!(orig & CAP_BT, 0);
+        let newer = renhdrum_device_capabilities(0x045E, 0x0B13);
+        assert_ne!(newer & CAP_BT, 0);
+        assert_ne!(newer & CAP_ERM_4MOTOR, 0);
     }
 }

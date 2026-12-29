@@ -1,4 +1,4 @@
-/* DualSense FX tour (plan 186): plays RENHDRUM_DEMO_FX_TOUR (all 24 RENHDRUM_FX_* kinds, pan left / centre /
+/* DualSense FX tour: plays RENHDRUM_DEMO_FX_TOUR (all 24 RENHDRUM_FX_* kinds, pan left / centre /
    right by index % 3) through the DualSense DSP every 5 ms. Prints the slot number and name on each change.
    Usage: ds_fx_tour.exe        wired USB (haptics via 4-channel audio, same as ds_loa_thu.c)
           ds_fx_tour.exe bt     Bluetooth, report 0x36 (same as ds_bt36_thu.c) */
@@ -18,10 +18,12 @@
 static const char *const k_names[KINDS] = {
     "THUD", "TAP", "DOUBLE_TAP", "HIT_TAKEN", "HIT_DEALT", "SWEEP", "SLAM", "LAND", "STEP_LIGHT", "STEP_HEAVY",
     "GRIT", "CHAIN_PULL", "SNAP", "DRY", "PICKUP", "FANFARE", "HEAL", "HEARTBEAT", "SPLASH", "RUMBLE_DEEP",
-    "SHIMMER", "CRACK", "COLLAPSE", "BUZZ"};
+    "SHIMMER", "CRACK", "COLLAPSE", "BUZZ", "LAND_SOFT", "STEP_GRASS", "STEP_SAND", "STEP_WATER", "STEP_METAL",
+    "STEP_WOOD", "STEP_ICE", "STEP_SNOW", "STEP_MUD", "STEP_STONE", "IMP_LIGHT_TAP"};
 /* Slot length = max(800, kind duration) + 200 ms, as in src/demo.rs fx_tour. Copy: re-check if kinds.rs changes. */
 static const uint32_t k_slot_ms[KINDS] = {1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
-                                          1000, 1000, 1000, 1350, 1000, 1000, 1000, 1800, 1000, 1000, 2000, 1400};
+                                          1000, 1000, 1000, 1350, 1000, 1000, 1000, 1800, 1000, 1000, 2000, 1400,
+                                          1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
 static const char *const k_pan[3] = {"left", "centre", "right"};
 
 static SDL_hid_device *g_hid[MAX_HID];
@@ -76,7 +78,7 @@ static int run_usb(RenHdcDualSenseDsp *dsp) {
     on[0] = 0xA0;
     on[1] = 0x80;
     on[5] = 100;
-    on[7] = 0x30;
+    on[7] = 0x38;
     on[37] = 0x02;
     if (!SDL_SendGamepadEffect(pad, on, sizeof(on))) {
         fprintf(stderr, "Speaker enable failed: %s\n", SDL_GetError());

@@ -339,6 +339,27 @@ static void check_container_id_3_tiers(void) {
     two_ds[0].already_claimed = 1;
     idx = rh_ds_pick_audio_candidate(two_ds, 2, NULL, NULL, NULL, 0, &tier);
     assert(idx == 1 && tier == 3);
+
+    /* (e) Known pad Container ID with only another controller's speaker: must return -1 (retry), not steal */
+    RhAudioCandidate other_only[1] = {
+        {102, "Speakers (2- DualSense Wireless Controller)", 4, "{22222222-2222-2222-2222-222222222222}", 0}
+    };
+    idx = rh_ds_pick_audio_candidate(
+        other_only, 1, "{11111111-1111-1111-1111-111111111111}", NULL, NULL, 0, &tier);
+    assert(idx == -1 && tier == 0);
+
+    /* Known differing SDL container IDs also reject a matching Windows FriendlyName */
+    char other_win[1][256] = {"Speakers (2- DualSense Wireless Controller)"};
+    int other_uniq[1] = {1};
+    idx = rh_ds_pick_audio_candidate(
+        other_only, 1, "{11111111-1111-1111-1111-111111111111}", other_win, other_uniq, 1, &tier);
+    assert(idx == -1 && tier == 0);
+
+    /* Unique Windows FriendlyName not present yet in SDL audio list: return -1 instead of Tier 3 fallback */
+    char missing_win[1][256] = {"Speakers (DualSense Wireless Controller)"};
+    int missing_uniq[1] = {1};
+    idx = rh_ds_pick_audio_candidate(other_only, 1, NULL, missing_win, missing_uniq, 1, &tier);
+    assert(idx == -1 && tier == 0);
 }
 
 static void check_win_lookup_trigger(void) {
@@ -351,12 +372,445 @@ static void check_win_lookup_trigger(void) {
     assert(rh_ds_need_win_lookup(3, NULL) == 0);
 }
 
+/* ---- Concurrent audio open stress test (200 rounds) ---- */
+static const uint32_t race_dev_ids[2] = {101, 102};
+static const char *race_dev_names[2] = {
+    "Speakers (DualSense Wireless Controller)",
+    "Speakers (2- DualSense Wireless Controller)"
+};
+static const char *race_dev_cids[2] = {
+    "{11111111-1111-1111-1111-111111111111}",
+    "{22222222-2222-2222-2222-222222222222}"
+};
+static volatile LONG race_slot_inflight[2];
+static volatile LONG race_slot_overlap[2];
+static volatile LONG race_open_calls[2];
+static volatile LONG race_go;
+
+static uint32_t *race_get_playback_devs(int *count) {
+    uint32_t *out = (uint32_t *)malloc(sizeof(uint32_t) * 2);
+    out[0] = race_dev_ids[0];
+    out[1] = race_dev_ids[1];
+    *count = 2;
+    return out;
+}
+static const char *race_get_dev_name(uint32_t id) {
+    if (id == 101) return race_dev_names[0];
+    if (id == 102) return race_dev_names[1];
+    return NULL;
+}
+static int race_get_dev_format(uint32_t id, void *sp, int *n) {
+    (void)id;
+    int *q = (int *)sp;
+    q[0] = 0x8120;
+    q[1] = 4;
+    q[2] = 48000;
+    *n = 512;
+    return 1;
+}
+static uint32_t race_get_audio_props(uint32_t id) { return 2000u + id; }
+static const char *race_get_string_prop(uint32_t props, const char *key, const char *def) {
+    (void)key;
+    if (props == 2101u) return race_dev_cids[0];
+    if (props == 2102u) return race_dev_cids[1];
+    return def;
+}
+static void (*race_during_open)(void);  /* runs once, while the device is being opened */
+static void *race_destroyed;
+static void *race_open_stream(uint32_t dev_id, const void *spec,
+                              void (SDLCALL *cb)(void *, void *, int, int), void *userdata) {
+    (void)spec; (void)cb;
+    int slot = (int)(intptr_t)userdata;
+    if (slot >= 0 && slot < 2) {
+        LONG cur = InterlockedIncrement(&race_slot_inflight[slot]);
+        if (cur > 1) InterlockedIncrement(&race_slot_overlap[slot]);
+        InterlockedIncrement(&race_open_calls[slot]);
+    }
+    if (race_during_open) {
+        void (*f)(void) = race_during_open;
+        race_during_open = NULL;
+        f();
+    }
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    int spins = (int)((c.QuadPart >> 3) & 31);
+    for (int i = 0; i < spins; i++) SwitchToThread();
+    if (slot >= 0 && slot < 2) {
+        InterlockedDecrement(&race_slot_inflight[slot]);
+    }
+    return (void *)(uintptr_t)(0x5000u + dev_id);
+}
+static int race_stream_ok(void *st) { (void)st; return 1; }
+static void race_stream_destroy(void *st) { race_destroyed = st; }
+static void race_free(void *p) { free(p); }
+
+static DWORD WINAPI race_open_thread(void *arg) {
+    int slot = (int)(intptr_t)arg;
+    while (InterlockedCompareExchange(&race_go, 0, 0) == 0) SwitchToThread();
+    rh_ds_try_open_audio(slot);
+    return 0;
+}
+
+static void race_claim_slot0(void) {
+    rh_ds_slots[0].active = 1;
+    rh_ds_slots[0].pad = (void *)0xC001;
+    rh_ds_slots[0].dsp = (RenHdcDualSenseDsp *)(uintptr_t)0x2000u;
+    snprintf(rh_ds_slots[0].sdl_container_id, sizeof(rh_ds_slots[0].sdl_container_id), "%s", race_dev_cids[0]);
+}
+/* The same pad is unplugged and plugged back in, and its new open has already started. */
+static void race_replug(void) {
+    rh_ds_detach_slot(0, 1);
+    race_claim_slot0();
+    rh_ds_slots[0].audio_opening = 1;
+    rh_ds_slots[0].audio_open_gen++;
+}
+
+/* An open that outlives its pad must drop its stream and leave the newer open alone. */
+static void check_stale_audio_open(void) {
+    reset_bridge_state();
+    rh_pads_track((void *)0xC001);
+    race_claim_slot0();
+    race_destroyed = NULL;
+    race_during_open = race_replug;
+    rh_ds_try_open_audio(0);
+    assert(race_during_open == NULL);
+    assert(rh_ds_slots[0].audio_stream == NULL);
+    assert(race_destroyed == (void *)(uintptr_t)(0x5000u + 101u));
+    assert(rh_ds_slots[0].audio_opening == 1);
+    rh_ds_detach_slot(0, 1);
+}
+
+static void check_concurrent_audio_open_200(void) {
+    reset_bridge_state();
+    sdl.tried = 1;
+    sdl.is_sdl3 = 1;
+    sdl.get_playback_devs = race_get_playback_devs;
+    sdl.get_dev_name = race_get_dev_name;
+    sdl.get_dev_format = race_get_dev_format;
+    sdl.get_audio_dev_props = race_get_audio_props;
+    sdl.get_string_prop = race_get_string_prop;
+    sdl.open_audio_stream = race_open_stream;
+    sdl.resume_audio_stream = race_stream_ok;
+    sdl.pause_audio_stream = race_stream_ok;
+    sdl.clear_audio_stream = race_stream_ok;
+    sdl.destroy_audio_stream = race_stream_destroy;
+    sdl.free_mem = race_free;
+    sdl.rumble_pad = NULL;
+
+    void *pad1 = (void *)0xC001;
+    void *pad2 = (void *)0xC002;
+    int cross = 0, missing = 0;
+
+    for (int round = 0; round < 200; round++) {
+        reset_bridge_state();
+        rh_pads_track(pad1);
+        rh_pads_track(pad2);
+
+        rh_ds_slots[0].active = 1;
+        rh_ds_slots[0].pad = pad1;
+        rh_ds_slots[0].dsp = (RenHdcDualSenseDsp *)(uintptr_t)0x2000u;
+        snprintf(rh_ds_slots[0].sdl_container_id, sizeof(rh_ds_slots[0].sdl_container_id), "%s", race_dev_cids[0]);
+
+        rh_ds_slots[1].active = 1;
+        rh_ds_slots[1].pad = pad2;
+        rh_ds_slots[1].dsp = (RenHdcDualSenseDsp *)(uintptr_t)0x2001u;
+        snprintf(rh_ds_slots[1].sdl_container_id, sizeof(rh_ds_slots[1].sdl_container_id), "%s", race_dev_cids[1]);
+
+        InterlockedExchange(&race_slot_inflight[0], 0);
+        InterlockedExchange(&race_slot_inflight[1], 0);
+        InterlockedExchange(&race_slot_overlap[0], 0);
+        InterlockedExchange(&race_slot_overlap[1], 0);
+        InterlockedExchange(&race_open_calls[0], 0);
+        InterlockedExchange(&race_open_calls[1], 0);
+        InterlockedExchange(&race_go, 0);
+
+        /* Two competing threads per slot race against each other while both pads open simultaneously. */
+        HANDLE th[4];
+        th[0] = CreateThread(NULL, 0, race_open_thread, (void *)(intptr_t)0, 0, NULL);
+        th[1] = CreateThread(NULL, 0, race_open_thread, (void *)(intptr_t)0, 0, NULL);
+        th[2] = CreateThread(NULL, 0, race_open_thread, (void *)(intptr_t)1, 0, NULL);
+        th[3] = CreateThread(NULL, 0, race_open_thread, (void *)(intptr_t)1, 0, NULL);
+        InterlockedExchange(&race_go, 1);
+        WaitForMultipleObjects(4, th, TRUE, 5000);
+        for (int i = 0; i < 4; i++) CloseHandle(th[i]);
+
+        assert(race_slot_overlap[0] == 0 && race_slot_overlap[1] == 0);
+        assert(race_open_calls[0] == 1 && race_open_calls[1] == 1);
+        if (!rh_is_active(pad1) || !rh_is_active(pad2)) missing++;
+        if (rh_ds_slots[0].audio_device != 101 || rh_ds_slots[1].audio_device != 102) cross++;
+
+        /* Audio-loss re-open on slot 0 also serializes concurrent callers. */
+        if (round == 0) {
+            rh_ds_slots[0].audio_stream = NULL;
+            rh_ds_release_audio_dev(rh_ds_slots[0].audio_device);
+            rh_ds_slots[0].audio_device = 0;
+            InterlockedExchange(&race_open_calls[0], 0);
+            InterlockedExchange(&race_go, 0);
+            HANDLE rth[2];
+            rth[0] = CreateThread(NULL, 0, race_open_thread, (void *)(intptr_t)0, 0, NULL);
+            rth[1] = CreateThread(NULL, 0, race_open_thread, (void *)(intptr_t)0, 0, NULL);
+            InterlockedExchange(&race_go, 1);
+            WaitForMultipleObjects(2, rth, TRUE, 5000);
+            CloseHandle(rth[0]);
+            CloseHandle(rth[1]);
+            assert(race_slot_overlap[0] == 0);
+            assert(race_open_calls[0] == 1);
+            assert(rh_ds_slots[0].audio_device == 101);
+        }
+
+        rh_ds_detach_slot(0, 1);
+        rh_ds_detach_slot(1, 1);
+    }
+    assert(cross == 0 && missing == 0);
+    check_stale_audio_open();
+}
+
+/* ---- Detach promotes waiting unclaimed singleton pad (2 Xbox, 2 Pro) ---- */
+typedef struct FakePad { uint16_t vid, pid; int type; } FakePad;
+static uint16_t fake_vid(void *p) { return ((FakePad *)p)->vid; }
+static uint16_t fake_pid(void *p) { return ((FakePad *)p)->pid; }
+static int fake_conn(void *p) { (void)p; return 1; }
+static int fake_type(void *p) { return ((FakePad *)p)->type; }
+static void *fake_joy(void *p) { return p; }
+static int fake_rumble_joy(void *p, uint16_t a, uint16_t b, uint32_t d) { (void)p; (void)a; (void)b; (void)d; return 1; }
+static int fake_send_effect(void *p, const void *d, int n) { (void)p; (void)d; (void)n; return 1; }
+
+static RenHdcEngine *fake_pro_create(bool bt, bool auto_trace) { (void)bt; (void)auto_trace; return (RenHdcEngine *)malloc(1); }
+static void fake_pro_destroy(RenHdcEngine *e) { free(e); }
+static int32_t fake_pro_defaults(RenHdcSettings *s) { memset(s, 0, sizeof(*s)); s->enabled = true; return RENHDRUM_OK; }
+static int32_t fake_pro_apply(RenHdcEngine *e, const RenHdcSettings *s) { (void)e; (void)s; return RENHDRUM_OK; }
+static int32_t fake_pro_tick(RenHdcEngine *e, int64_t t, uint8_t p[10]) { (void)e; (void)t; (void)p; return 0; }
+static RenHdcXboxRumble *fake_xb_create(bool bt) { (void)bt; return (RenHdcXboxRumble *)malloc(1); }
+static void fake_xb_destroy(RenHdcXboxRumble *x) { free(x); }
+static int32_t fake_xb_push(RenHdcXboxRumble *x, int64_t t, bool r, float al, float fl, float ah, float fh) {
+    (void)x; (void)t; (void)r; (void)al; (void)fl; (void)ah; (void)fh; return RENHDRUM_OK;
+}
+static int32_t fake_xb_tick(RenHdcXboxRumble *x, int64_t t, uint16_t m[4]) { (void)x; (void)t; (void)m; return 0; }
+
+static void check_detach_reattach_unclaimed(void) {
+    reset_bridge_state();
+    memset(&sdl, 0, sizeof(sdl));
+    sdl.tried = 1;
+    sdl.is_sdl3 = 1;
+    sdl.get_vid = fake_vid;
+    sdl.get_pid = fake_pid;
+    sdl.get_conn = fake_conn;
+    sdl.get_type = fake_type;
+    sdl.get_joy = fake_joy;
+    sdl.rumble_joy = fake_rumble_joy;
+    sdl.send_effect = fake_send_effect;
+
+    memset(&rh, 0, sizeof(rh));
+    rh.tried = 1;
+    rh.create = fake_pro_create;
+    rh.destroy = fake_pro_destroy;
+    rh.defaults = fake_pro_defaults;
+    rh.apply = fake_pro_apply;
+    rh.tick = fake_pro_tick;
+    rh.xb_create = fake_xb_create;
+    rh.xb_destroy = fake_xb_destroy;
+    rh.xb_push = fake_xb_push;
+    rh.xb_tick = fake_xb_tick;
+
+    FakePad xb1 = {0x045E, 0x02EA, 3};
+    FakePad xb2 = {0x045E, 0x02EA, 3};
+    rh_attach(&xb1);
+    rh_attach(&xb2);
+    assert(rh_is_active(&xb1) == 1 && rh_is_active(&xb2) == 0);
+    rh_detach(&xb1);
+    assert(rh_is_active(&xb1) == 0 && rh_is_active(&xb2) == 1);
+    rh_detach(&xb2);
+    assert(rh_is_active(&xb2) == 0);
+
+    FakePad pro1 = {0x057E, 0x2009, 7};
+    FakePad pro2 = {0x057E, 0x2009, 7};
+    rh_attach(&pro1);
+    rh_attach(&pro2);
+    assert(rh_is_active(&pro1) == 1 && rh_is_active(&pro2) == 0);
+    rh_detach(&pro1);
+    assert(rh_is_active(&pro1) == 0 && rh_is_active(&pro2) == 1);
+    rh_detach(&pro2);
+    assert(rh_is_active(&pro2) == 0);
+
+    /* rh_shutdown detaches everything and does not re-attach waiting pads. */
+    rh_attach(&xb1);
+    rh_attach(&xb2);
+    rh_shutdown();
+    assert(rh_is_active(&xb1) == 0 && rh_is_active(&xb2) == 0);
+}
+
+static int stub_sdl_ver = 3004018;
+static const char *stub_rawinput_hint = NULL;
+static int stub_set_hint_calls = 0;
+static char stub_set_hint_name[64];
+static char stub_set_hint_val[64];
+static int stub_xbox_enabled_opt = 1;
+
+static int SDLCALL stub_get_version(void) { return stub_sdl_ver; }
+static const char *SDLCALL stub_get_hint(const char *name) {
+    if (name && strcmp(name, "SDL_JOYSTICK_RAWINPUT") == 0) return stub_rawinput_hint;
+    return NULL;
+}
+static bool SDLCALL stub_set_hint(const char *name, const char *val) {
+    stub_set_hint_calls++;
+    snprintf(stub_set_hint_name, sizeof(stub_set_hint_name), "%s", name ? name : "");
+    snprintf(stub_set_hint_val, sizeof(stub_set_hint_val), "%s", val ? val : "");
+    if (name && strcmp(name, "SDL_JOYSTICK_RAWINPUT") == 0) stub_rawinput_hint = stub_set_hint_val;
+    return true;
+}
+static int32_t stub_store_get(const RenHdcStore *s, const char *key, int32_t *out) {
+    (void)s;
+    if (key && strcmp(key, "xbox_enabled") == 0) {
+        *out = stub_xbox_enabled_opt;
+        return RENHDRUM_OK;
+    }
+    return RENHDRUM_ERR_INVALID_ARG;
+}
+
+static void check_sdl_hints(void) {
+    reset_bridge_state();
+    memset(&rh, 0, sizeof(rh));
+    rh.tried = 1;
+    rh.create = fake_pro_create;
+    rh.store_get = stub_store_get;
+    rh_store = (RenHdcStore *)(uintptr_t)0x3000u;
+
+    memset(&sdl, 0, sizeof(sdl));
+    sdl.tried = 1;
+    sdl.is_sdl3 = 1;
+    sdl.get_version = stub_get_version;
+    sdl.get_hint = stub_get_hint;
+    sdl.set_hint = stub_set_hint;
+
+    /* 1. SDL 3.4.18, unset, xbox_enabled on -> sets RAWINPUT=1, returns 1 */
+    stub_sdl_ver = 3004018;
+    stub_rawinput_hint = NULL;
+    stub_set_hint_calls = 0;
+    stub_set_hint_name[0] = stub_set_hint_val[0] = '\0';
+    stub_xbox_enabled_opt = 1;
+    assert(rh_sdl_hints() == 1);
+    assert(stub_set_hint_calls == 1);
+    assert(strcmp(stub_set_hint_name, "SDL_JOYSTICK_RAWINPUT") == 0);
+    assert(strcmp(stub_set_hint_val, "1") == 0);
+
+    /* 2. SDL 3.4.18, game already set "0" -> keep "0", return 0 */
+    stub_rawinput_hint = "0";
+    stub_set_hint_calls = 0;
+    assert(rh_sdl_hints() == 0);
+    assert(stub_set_hint_calls == 0);
+    assert(strcmp(stub_rawinput_hint, "0") == 0);
+
+    /* 3. SDL 3.5.2 -> do not set, return 0 */
+    stub_sdl_ver = 3005002;
+    stub_rawinput_hint = NULL;
+    stub_set_hint_calls = 0;
+    assert(rh_sdl_hints() == 0);
+    assert(stub_set_hint_calls == 0);
+
+    /* 4. SDL 3.2.x -> do not set, return 0 */
+    stub_sdl_ver = 3002010;
+    stub_rawinput_hint = NULL;
+    stub_set_hint_calls = 0;
+    assert(rh_sdl_hints() == 0);
+    assert(stub_set_hint_calls == 0);
+
+    /* 5. SDL2 -> do not set, return 0 */
+    sdl.is_sdl3 = 0;
+    stub_sdl_ver = 3004018;
+    stub_rawinput_hint = NULL;
+    stub_set_hint_calls = 0;
+    assert(rh_sdl_hints() == 0);
+    assert(stub_set_hint_calls == 0);
+    sdl.is_sdl3 = 1;
+
+    /* 6. SDL 3.4.18, xbox_enabled off -> do not set, return 0 */
+    stub_sdl_ver = 3004018;
+    stub_rawinput_hint = NULL;
+    stub_set_hint_calls = 0;
+    stub_xbox_enabled_opt = 0;
+    assert(rh_sdl_hints() == 0);
+    assert(stub_set_hint_calls == 0);
+
+    /* 7. SDL 3.4.18, DLL load failed (rh.create == NULL) -> do not set, return 0 */
+    stub_xbox_enabled_opt = 1;
+    rh.create = NULL;
+    assert(rh_sdl_hints() == 0);
+    assert(stub_set_hint_calls == 0);
+
+    rh_store = NULL;
+}
+
+#ifdef RENHDRUM_LAB_BENCH
+static int stub_xb_body_calls = 0;
+static int stub_xb_trig_calls = 0;
+static int stub_xb_rumble_joy(void *p, uint16_t a, uint16_t b, uint32_t d) {
+    (void)p; (void)a; (void)b; (void)d;
+    stub_xb_body_calls++;
+    return 1;
+}
+static int stub_xb_rumble_trig(void *p, uint16_t a, uint16_t b, uint32_t d) {
+    (void)p; (void)a; (void)b; (void)d;
+    stub_xb_trig_calls++;
+    return 1;
+}
+static int32_t stub_xb_direct_push(RenHdcXboxDirect *xd, const RenHdcStore *s, int64_t t,
+                                   bool r, float al, float ah, bool trig, uint16_t out[4]) {
+    (void)xd; (void)s; (void)t; (void)r; (void)al; (void)ah; (void)trig;
+    out[0] = 6554; out[1] = 6554; out[2] = 13107; out[3] = 13107;
+    return 3;
+}
+static void check_lab_xbox_hold(void) {
+    reset_bridge_state();
+    memset(&sdl, 0, sizeof(sdl));
+    sdl.tried = 1;
+    sdl.is_sdl3 = 1;
+    sdl.rumble_joy = stub_xb_rumble_joy;
+    sdl.rumble_joy_trig = stub_xb_rumble_trig;
+
+    memset(&rh, 0, sizeof(rh));
+    rh.tried = 1;
+    rh.xb_direct_push = stub_xb_direct_push;
+
+    void *pad = (void *)0xD001;
+    rh_xb = (RenHdcXboxRumble *)(uintptr_t)0x4001u;
+    rh_xb_direct = (RenHdcXboxDirect *)(uintptr_t)0x4002u;
+    rh_xb_pad = pad;
+    rh_xb_joy = pad;
+    rh_xb_triggers = 1;
+    rh_xb_direct_mode = 1;
+    rh_store = (RenHdcStore *)(uintptr_t)0x4003u;
+    stub_xb_body_calls = 0;
+    stub_xb_trig_calls = 0;
+
+    rh_lab_xbox_hold(1);
+    assert(rh_vibration_for(pad, 0, 0.5f, 160.0f, 0.5f, 320.0f) == 1);
+    assert(stub_xb_body_calls == 0 && stub_xb_trig_calls == 0);
+
+    rh_lab_xbox_hold(0);
+    assert(rh_vibration_for(pad, 0, 0.5f, 160.0f, 0.5f, 320.0f) == 1);
+    assert(stub_xb_body_calls == 1 && stub_xb_trig_calls == 1);
+
+    rh_xb = NULL;
+    rh_xb_direct = NULL;
+    rh_xb_pad = NULL;
+    rh_xb_joy = NULL;
+    rh_xb_direct_mode = 0;
+    rh_store = NULL;
+}
+#endif
+
 int main(void) {
     check_error_a_strict_bt_hid();
     check_error_b_and_usb_readiness();
     check_error_c_routing_and_sdl2_claim();
     check_container_id_3_tiers();
     check_win_lookup_trigger();
+    check_concurrent_audio_open_200();
+    check_detach_reattach_unclaimed();
+    check_sdl_hints();
+#ifdef RENHDRUM_LAB_BENCH
+    check_lab_xbox_hold();
+#endif
     puts("multi_pad_bridge_check: passed");
     return 0;
 }
@@ -388,12 +842,22 @@ def main():
         harness.write_text(HARNESS, encoding='utf-8')
         exe = folder / 'check.exe'
         subprocess.run(
-            [args.cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror',
+            [args.cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-D_CRT_SECURE_NO_WARNINGS',
              '-I', str(bridge_dir), '-I', str(ROOT.parents[1] / 'include'),
              str(harness), '-o', str(exe)],
             check=True,
         )
         subprocess.run([str(exe)], check=True, cwd=folder)
+
+        exe_lab = folder / 'check_lab.exe'
+        subprocess.run(
+            [args.cc, '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-D_CRT_SECURE_NO_WARNINGS',
+             '-DRENHDRUM_LAB_BENCH',
+             '-I', str(bridge_dir), '-I', str(ROOT.parents[1] / 'include'),
+             str(harness), '-o', str(exe_lab)],
+            check=True,
+        )
+        subprocess.run([str(exe_lab)], check=True, cwd=folder)
 
 
 if __name__ == '__main__':

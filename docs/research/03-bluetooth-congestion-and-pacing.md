@@ -135,3 +135,22 @@ pub const HD_BT_LEVELS: [HdBtLevel; 4] = [
 
 - The old rule "5 ms envelope on Bluetooth only at level 3" (B027, 08/11) has no counterpart in Ryuhdr: `HdApplyBtFast` needs only card B1. The congestion it was meant to avoid was never measured. The core now follows Ryuhdr: `bt_fast` alone enables the envelope; the level then only matters for the fallback path.
 - Level 4 "Compatible" is the fallback (5 ms off, or SDL unpatched): newest sample instead of the held peak, one value per packet, at least 32 ms apart, a still-rumbling packet is resent every 40 ms, no note accent. Idea from Hookshot PR #1213 (idea only, own code). Outside the core, Bluetooth now exposes only two modes: **Detailed (5 ms)** (default on patched SDL) and **Compatible**; levels 1–3 remain in `HD_BT_LEVELS` only to match Ryuhdr.
+
+### Silence Watchdog (`0.6.1`–`0.9.0`)
+
+In `src/backend/nintendo_hd.rs`, `SILENCE_WATCHDOG_MS` is `1000` (1 s). If the game stops submitting new samples while the last sent packet was non-silent, the engine pushes silence itself so a single stop packet goes out instead of leaving a controller buzzing indefinitely.
+
+### Scope & Related Monographs
+
+- **Dropped approach:** Locking the 5 ms Bluetooth envelope to level 3 only had no counterpart in Ryuhdr, and the congestion it was meant to prevent was never measured. It was removed in favor of `bt_fast` alone.
+- **Other Bluetooth transports:** DualSense Bluetooth audio haptics (`0x36` / `0x32`, 10.667 ms cadence) are covered in [Monograph 05](05-dualsense-audio-haptics.md). Switch 2 Pro Controller and Joy-Con 2 Bluetooth packet formats (15 ms cadence, 7 ms dual-half staggering) are covered in [Monograph 12](12-switch-2-pro-and-joy-con-2-packets.md) and [Monograph 15](15-connecting-switch-2-controllers.md).
+
+---
+
+## Sources
+
+- `src/encoding/standard.rs` (`HD_BT_LEVELS`, `HdBtLevel`) and `tests/guardrails.rs` in this repository.
+- `src/backend/nintendo_hd.rs` (`KEEP_ALIVE_TIMEOUT_MS`, `SILENCE_WATCHDOG_MS`) in this repository.
+- `integrations/sdl3/sdl3-patches/0001-hdrumble.patch` and `0002-hdrumble-idle-write.patch` (`HD_RUMBLE_BT_REFRESH_MS`, Write-After-Input gating).
+- Ryuhdr reference implementation (`Ryujinx.Input.SDL2/Rumble/`, `HdApplyBtFast`).
+- Hookshot PR #1213 (idea reference for level 4 `send_latest` fallback; implemented independently).

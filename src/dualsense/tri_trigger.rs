@@ -125,6 +125,8 @@ pub struct TriTrigger {
     off_reminders: u8,
     action_start_ms: Option<u32>,
     action_last_ms: Option<u32>,
+    force_set: u8,
+    sensitivity: u8,
 }
 
 impl Default for TriTrigger {
@@ -155,7 +157,20 @@ impl TriTrigger {
             off_reminders: 0,
             action_start_ms: None,
             action_last_ms: None,
+            force_set: 0,
+            sensitivity: 1,
         }
+    }
+
+    /// Selects the pulse force table: `0` = standard (`2/3`, `3`, `4`), `1` = firm (`5/6`, `6`, `7`).
+    pub fn set_force_set(&mut self, set: i32) {
+        self.force_set = set.clamp(0, 1) as u8;
+    }
+
+    /// Selects detection sensitivity (clamped to `0..=2`): `0` = Low (`1.4x`), `1` = Normal (`1.0x`),
+    /// `2` = High (`0.7x`). Only scales the five sharp/impact/heavy thresholds.
+    pub fn set_sensitivity(&mut self, level: i32) {
+        self.sensitivity = level.clamp(0, 2) as u8;
     }
 
     /// Current pulse kind and the `now_ms` it started at (cleared when the trigger is released).
@@ -315,6 +330,41 @@ impl TriTrigger {
             };
             let is_booming = matches!(self.active_pulse, Some((PulseKind::Boom, _)));
 
+            let (sharp_amp_low, sharp_amp_high, heavy_amp, boom_amp) = if self.force_set != 0 {
+                (5, 6, 6, 7)
+            } else {
+                (
+                    TRI_SHARP_AMP_LOW,
+                    TRI_SHARP_AMP_HIGH,
+                    TRI_HEAVY_AMP,
+                    TRI_BOOM_AMP,
+                )
+            };
+            let (sharp_level, sharp_step, impact_thr, heavy_al, heavy_rise) = match self.sensitivity
+            {
+                0 => (
+                    TRI_SHARP_LEVEL * 1.4,
+                    TRI_SHARP_STEP * 1.4,
+                    TRI_IMPACT_THRESHOLD * 1.4,
+                    TRI_HEAVY_AL * 1.4,
+                    TRI_HEAVY_RISE * 1.4,
+                ),
+                2 => (
+                    TRI_SHARP_LEVEL * 0.7,
+                    TRI_SHARP_STEP * 0.7,
+                    TRI_IMPACT_THRESHOLD * 0.7,
+                    TRI_HEAVY_AL * 0.7,
+                    TRI_HEAVY_RISE * 0.7,
+                ),
+                _ => (
+                    TRI_SHARP_LEVEL,
+                    TRI_SHARP_STEP,
+                    TRI_IMPACT_THRESHOLD,
+                    TRI_HEAVY_AL,
+                    TRI_HEAVY_RISE,
+                ),
+            };
+
             // 4. Priority 1: boom (not blocked by TRI_MIN_GAP_MS, but respects TRI_ACTION_MUTE_MS).
             if want.is_none()
                 && !is_booming
@@ -326,7 +376,7 @@ impl TriTrigger {
                 let eff = DualSenseTriggerEffect::vibration(
                     "boom",
                     TRI_START_ZONE,
-                    TRI_BOOM_AMP,
+                    boom_amp,
                     TRI_BOOM_FREQ,
                 );
                 self.active_pulse = Some((PulseKind::Boom, now_ms));
@@ -343,23 +393,22 @@ impl TriTrigger {
             let is_music = (fl > TRI_MUSIC_FL && al >= ah) || (ah > al && fh > TRI_MUSIC_FH);
 
             if want.is_none() && !is_booming && self.held && !muted && gap_ok && !is_music {
-                let heavy = al >= TRI_HEAVY_AL
-                    && rise_10ms >= TRI_HEAVY_RISE
+                let heavy = al >= heavy_al
+                    && rise_10ms >= heavy_rise
                     && fl <= TRI_HEAVY_MAX_FL
                     && intensity > 0.0
                     && (ah / intensity) < TRI_HEAVY_HIGH_RATIO;
                 let prev = self.prev_intensity;
-                let sharp_edge = prev < TRI_SHARP_LEVEL
-                    && intensity >= TRI_SHARP_LEVEL
-                    && intensity - prev >= TRI_SHARP_STEP;
-                let rising = sharp_edge
-                    || (prev < TRI_IMPACT_THRESHOLD && intensity >= TRI_IMPACT_THRESHOLD);
+                let sharp_edge = prev < sharp_level
+                    && intensity >= sharp_level
+                    && intensity - prev >= sharp_step;
+                let rising = sharp_edge || (prev < impact_thr && intensity >= impact_thr);
 
                 if heavy {
                     let eff = DualSenseTriggerEffect::vibration(
                         "heavy",
                         TRI_START_ZONE,
-                        TRI_HEAVY_AMP,
+                        heavy_amp,
                         TRI_HEAVY_FREQ,
                     );
                     self.active_pulse = Some((PulseKind::Heavy, now_ms));
@@ -367,9 +416,9 @@ impl TriTrigger {
                     want = Some(eff.data);
                 } else if rising {
                     let amp = if intensity >= TRI_SHARP_STRONG_INTENSITY {
-                        TRI_SHARP_AMP_HIGH
+                        sharp_amp_high
                     } else {
-                        TRI_SHARP_AMP_LOW
+                        sharp_amp_low
                     };
                     let freq = (fl * TRI_SHARP_FREQ_SCALE)
                         .clamp(TRI_SHARP_FREQ_MIN, TRI_SHARP_FREQ_MAX)
@@ -432,8 +481,12 @@ impl TriTrigger {
     }
 
     /// Back to the initial state (host should send Off itself on shutdown).
+    /// Preserves `force_set` and `sensitivity`.
     pub fn reset(&mut self) {
+        let (force_set, sensitivity) = (self.force_set, self.sensitivity);
         *self = Self::new();
+        self.force_set = force_set;
+        self.sensitivity = sensitivity;
     }
 }
 

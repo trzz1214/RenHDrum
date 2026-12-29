@@ -94,7 +94,7 @@ Attributions & Third-Party Credits
     providing the reference static recompilation testbed for integrations/recomp-c/
     (see integrations/recomp-c/reference/).
     Licensed under the GNU General Public License, version 3 (GPL-3.0).
-    https://github.com/NotRexed/Hookshot
+    https://github.com/ItsNotRexed/Hookshot
 
 15. iafx, LiveHaptics, and hckrman101 (Hookshot PR #1213)
     Steam Controller (2026) grip HID report 0x86 / 0x88 protocol and hardware
@@ -117,8 +117,70 @@ Attributions & Third-Party Credits
     Licensed under the 3-Clause BSD License (see vendor/opus/COPYING).
     https://opus-codec.org/ · https://github.com/xiph/opus
 
-18. mkaliaha (OpenFlydigi) and SDL Contributors
+18. OpenGameArt.org Contributors (material sound recordings)
+    Edited excerpts of CC0-licensed sound recordings bundled in
+    src/dualsense/material_sounds.bin for the optional dualsense_material_sounds
+    feature (grass, water, wood, metal, stone, sand, gravel, snow).
+    Licensed under Creative Commons Zero (CC0 1.0 Universal Public Domain Dedication).
+    https://opengameart.org/content/20-rustles-dry-leaves
+    https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud
+    https://opengameart.org/content/fantozzis-footsteps-grasssand-stone
+    https://opengameart.org/content/40-cc0-water-splash-slime-sfx
+    https://opengameart.org/content/100-cc0-metal-and-wood-sfx
+    https://opengameart.org/content/50-rpg-sound-effects
+    https://opengameart.org/content/33-metal-clang-sounds-cast-iron-pans
+    https://opengameart.org/content/42-snow-and-gravel-footsteps
+    https://opengameart.org/content/9-wet-snow-steps
+
+19. Lucas-blip-png, EdiBOI25 & dkb-pc-recomp Contributors
+    Win32 calls on pthreads and dlfcn for Linux (renhdrum_posix.h, originally from
+    dkb-pc-recomp PR #699), extended here with the calls the current bridge needs.
+    Dual-licensed MIT OR Apache-2.0 (SPDX line kept).
+    https://github.com/Lucas-blip-png/dkb-pc-recomp
+    https://github.com/Lucas-blip-png/dkb-pc-recomp/pull/699
+
+20. mkaliaha (OpenFlydigi) and SDL Contributors
     Flydigi Apex 5 command framing, rumble command 0x12 and force-trigger command 0x51
     (OpenFlydigi PROTOCOL.md, CC0-1.0; SDL SDL_hidapi_flydigi.c, zlib).
     Protocol facts only; no code copied.
     https://github.com/mkaliaha/openflydigi
+
+21. victoria4dx (RenHDrum PR #26)
+    Flydigi Apex 5 support (grips, force triggers, guide and example) and DualSense
+    trigger preset fix. Contributed under the repository license (MIT OR Apache-2.0).
+    https://github.com/trzz1214/RenHDrum/pull/26
+
+22. JakePre & nxnative Contributors
+    Switch 2 Pro and Joy-Con 2 rumble code law and strength limit (nxnative PR #1349).
+    Referenced only; no code copied. Licensed under the MIT License.
+    https://github.com/seedds/nxnative/pull/1349
+
+23. ndeadly (switch2_controller_research)
+    Public Switch 2 console-to-controller recordings used as test values with credit.
+    No license file in source repository.
+    https://github.com/ndeadly/switch2_controller_research
+
+24. Jacques Gagnon (BlueRetro)
+    Public description of the Switch 2 Pro Controller rumble report.
+    Referenced only; no code copied. Licensed under the Apache License, Version 2.0.
+    https://github.com/darthcloud/BlueRetro
+
+25. DanielZhangyc (smbw-mobile)
+    Microphone measurements of Switch 2 controller vibration pitches.
+    Referenced only; no code copied. Licensed under the MIT License.
+    https://github.com/DanielZhangyc/smbw-mobile
+
+26. TohruUehera (NS2Pro-Bridge-Windows)
+    Switch 2 Pro Controller Bluetooth timing reference.
+    Referenced only; no code copied. Licensed under the MIT License.
+    https://github.com/TohruUehera/NS2Pro-Bridge-Windows
+
+27. 101Leafy
+    First measured Switch 2 Pro Controller vibration pitches (Fritchii PR #6).
+    Referenced only; no code copied.
+    https://github.com/Frizti/Fritchii/pull/6
+
+28. Balemuni (Pulse of Time)
+    Inspiration for layering small synthesized effects on top of a game's own rumble.
+    Idea only; no code copied. Licensed under the GNU General Public License, version 3 (GPL-3.0).
+    https://github.com/Balemuni/pulse-of-time

@@ -1,6 +1,6 @@
 # Brontide-NS2 Reference Integration Patches (Switch 2 titles)
 
-This directory contains a 6-part reference patch series that adds HD Rumble for Switch 2 titles (IPC command 214 and 213) to a PokeDinner / Eglantine style emulator and routes it into `renhdrum.dll`. It represents the hook implementation of Brontide-NS2 1.1.0.
+This directory contains a 6-part reference patch series that adds HD Rumble for Switch 2 titles (IPC command 214 and 213) to a PokeDinner / Eglantine style emulator and routes it into `renhdrum.dll`. It represents the historical hook implementation of Brontide-NS2 `1.1.0` (RenHDrum `0.3.0`). For newer Lichii-based builds and current `0.9.0` core guidance, see [`brontide-ns2-1.7.0-changes.md`](../../docs/integration/brontide-ns2-1.7.0-changes.md) and [`UPGRADING.md`](../../UPGRADING.md).
 
 Background: [research/11: Switch 2 HD Rumble](../../docs/research/11-switch2-hd-rumble.md) and the walkthrough in [switch2-games.md](../../docs/integration/switch2-games.md).
 

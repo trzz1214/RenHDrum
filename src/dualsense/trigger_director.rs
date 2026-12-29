@@ -9,6 +9,7 @@
 //!   silence timeout, rumble hysteresis with a 30% floor, and single-shot Off release
 //!   back to Tier 1 (`TriTrigger`).
 
+use super::kart_trigger::KartTrigger;
 use super::trigger_effect::DualSenseTriggerEffect;
 use super::trigger_preset::{
     TriggerPreset, KNOCK_MS, PRESET_BRAKE, PRESET_EMPTY_SOFT, PRESET_ENGINE_ROUGH,
@@ -40,6 +41,7 @@ pub const ITEM_SPELL: u8 = 3;
 pub const ITEM_HEAVY: u8 = 4;
 pub const ITEM_GUN: u8 = 5;
 pub const ITEM_VEHICLE: u8 = 6;
+pub const ITEM_KART: u8 = 7;
 
 /// New item must be held at least this long before switching (`oot_trigger.h:54` `OOT_TRIG_SEL_HOLD_NS`).
 pub const ITEM_HOLD_MS: u32 = 80;
@@ -114,6 +116,7 @@ struct TriggerSide {
     cand_item: u8,
     cand_item_since_ms: Option<u32>,
     ammo: i32,
+    pull_depth: f32,
     item_pulled: bool,
     last_pull_ms: Option<u32>,
     deep_latched: bool,
@@ -139,6 +142,7 @@ impl Default for TriggerSide {
             cand_item: ITEM_NONE,
             cand_item_since_ms: None,
             ammo: -1,
+            pull_depth: 0.0,
             item_pulled: false,
             last_pull_ms: None,
             deep_latched: false,
@@ -296,6 +300,14 @@ fn intent_to_preset(intent: u8) -> Option<u8> {
 }
 
 #[inline]
+fn depth_to_u8(depth01: f32) -> u8 {
+    if !depth01.is_finite() {
+        return 0;
+    }
+    (depth01.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[inline]
 fn sanitize_event_level(level: f32, default: f32) -> f32 {
     if level.is_finite() && level > 0.0 {
         level.clamp(0.0, 1.0)
@@ -322,6 +334,7 @@ fn parse_item_kind(raw: &str) -> Option<u8> {
         "HEAVY" | "4" => Some(ITEM_HEAVY),
         "GUN" | "5" => Some(ITEM_GUN),
         "VEHICLE" | "6" => Some(ITEM_VEHICLE),
+        "KART" | "7" => Some(ITEM_KART),
         _ => None,
     }
 }
@@ -330,6 +343,7 @@ fn parse_item_kind(raw: &str) -> Option<u8> {
 #[derive(Debug, Clone, Default)]
 pub struct TriggerDirector {
     sides: [TriggerSide; 2],
+    kart: KartTrigger,
     item_rules: Vec<(i32, u8)>,
     rumble_amp: f32,
     rumble_active: bool,
@@ -337,9 +351,33 @@ pub struct TriggerDirector {
     rumble_peak: f32,
     quiet_mode: bool,
     last_seen_ms: Option<u32>,
+    /// Per-side owner: `false` = RenHDrum drives the trigger, `true` = the host game does.
+    external: [bool; 2],
 }
 
 impl TriggerDirector {
+    /// Chooses who drives the DualSense trigger effect of `side` (`0 = L2`, `1 = R2`).
+    /// While `external` is `true`, [`Self::tick`] never produces a trigger payload for that
+    /// side (HD haptics and speaker are unaffected). Returns `false` for an invalid side.
+    pub fn set_trigger_external(&mut self, side: u8, external: bool) -> bool {
+        if side > SIDE_RIGHT {
+            return false;
+        }
+        let idx = side as usize;
+        let was_external = self.external[idx];
+        self.external[idx] = external;
+        if was_external && !external {
+            self.kart.forget_last_sent(side);
+            self.sides[idx].preset.reset();
+        }
+        true
+    }
+
+    /// Whether the host game owns the trigger of `side`.
+    pub fn is_trigger_external(&self, side: u8) -> bool {
+        side <= SIDE_RIGHT && self.external[side as usize]
+    }
+
     /// Creates a new director with both triggers idle.
     pub fn new() -> Self {
         Self::default()
@@ -350,6 +388,7 @@ impl TriggerDirector {
         for s in &mut self.sides {
             s.preset.set_strength_percent(percent);
         }
+        self.kart.set_strength_percent(percent);
     }
 
     fn tick_clock(&mut self, now_ms: u32) -> u32 {
@@ -374,11 +413,12 @@ impl TriggerDirector {
     }
 
     fn advance_item_holds(&mut self, now_ms: u32) {
-        for side in &mut self.sides {
+        for (idx, side) in self.sides.iter_mut().enumerate() {
             if side.cand_item != side.active_item {
                 match side.cand_item_since_ms {
                     None => side.cand_item_since_ms = Some(now_ms),
                     Some(since) if now_ms.wrapping_sub(since) >= ITEM_HOLD_MS => {
+                        let prev_item = side.active_item;
                         side.active_item = side.cand_item;
                         side.cand_item_since_ms = None;
                         side.deep_latched = false;
@@ -387,7 +427,18 @@ impl TriggerDirector {
                         side.heavy_struck_at = 0;
                         side.spell_rumbled = false;
                         side.gun_empty_fired = false;
-                        if !side.direct_override && side.active_item == ITEM_NONE {
+                        if side.active_item == ITEM_KART && prev_item != ITEM_KART {
+                            side.active_sustained = None;
+                            side.last_sustained_ms = None;
+                            side.pending_sustained = None;
+                            side.active_event = None;
+                            side.preset.reset();
+                        } else if prev_item == ITEM_KART && side.active_item != ITEM_KART {
+                            self.kart.mark_sent_off(idx as u8);
+                            if !side.direct_override {
+                                side.release_to_off();
+                            }
+                        } else if !side.direct_override && side.active_item == ITEM_NONE {
                             side.release_to_off();
                         }
                     }
@@ -540,11 +591,7 @@ impl TriggerDirector {
         if side > SIDE_RIGHT {
             return;
         }
-        let kind = if kind <= ITEM_VEHICLE {
-            kind
-        } else {
-            ITEM_NONE
-        };
+        let kind = if kind <= ITEM_KART { kind } else { ITEM_NONE };
         let s = &mut self.sides[side as usize];
         if kind == s.active_item || kind != s.cand_item {
             s.cand_item = kind;
@@ -611,6 +658,7 @@ impl TriggerDirector {
         s.advance_timers(now_ms);
 
         let was_pulled = s.item_pulled;
+        s.pull_depth = depth;
         s.item_pulled = pulled;
         s.last_pull_ms = Some(now_ms);
 
@@ -716,6 +764,7 @@ impl TriggerDirector {
                     s.report_sustained(intent, depth, now_ms);
                 }
             }
+            ITEM_KART => {}
             _ => {}
         }
     }
@@ -777,6 +826,37 @@ impl TriggerDirector {
         self.update_rumble_driven_items(now_ms);
     }
 
+    /// Reports kart racing inputs (`steer` in `-1.0..=1.0`, `accel`: `-1 = unknown, 0 = off, 1 = held`,
+    /// `in_race`, timestamp). Trigger depths come from `pull()` and rumble amplitude from `game_rumble()`.
+    pub fn racing(&mut self, steer: f32, accel: i8, in_race: bool, now_ms: u32) {
+        let now_ms = self.tick_clock(now_ms);
+        self.advance_rumble(now_ms);
+        self.advance_item_holds(now_ms);
+
+        let l2 = depth_to_u8(self.sides[SIDE_LEFT as usize].pull_depth);
+        let r2 = depth_to_u8(self.sides[SIDE_RIGHT as usize].pull_depth);
+        self.kart
+            .update(l2, r2, steer, accel, in_race, self.rumble_amp, now_ms);
+    }
+
+    /// Advances kart Xbox trigger output for `side` (`0 = L2`, `1 = R2`).
+    /// Returns `Some(level)` (multiple of 655, scaled by strength percent) when an `ITEM_KART`
+    /// side changes level, `Some(0)` once when leaving `ITEM_KART` / entering a direct override
+    /// or quiet mode after emitting a non-zero level, or `None` when unchanged.
+    pub fn tick_xbox(&mut self, side: u8, now_ms: u32) -> Option<u16> {
+        if side > SIDE_RIGHT {
+            return None;
+        }
+        let now_ms = self.tick_clock(now_ms);
+        self.advance_item_holds(now_ms);
+
+        let s = &self.sides[side as usize];
+        if self.quiet_mode || s.active_item != ITEM_KART || s.direct_override {
+            return self.kart.force_xbox_off(side);
+        }
+        self.kart.tick_xbox(side, now_ms)
+    }
+
     /// Advances timers for `side` and writes an 11-byte DualSense trigger payload when needed.
     /// Returns `true` when `out` was written (active preset change or one-shot Off), `false` otherwise.
     pub fn tick(
@@ -792,8 +872,31 @@ impl TriggerDirector {
         self.advance_rumble(now_ms);
         self.advance_item_holds(now_ms);
         self.update_rumble_driven_items(now_ms);
+        if self.external[side as usize] {
+            return false;
+        }
 
         let idx = side as usize;
+        if self.sides[idx].active_item == ITEM_KART && !self.sides[idx].direct_override {
+            if self.quiet_mode {
+                let s = &mut self.sides[idx];
+                if s.pending_off || s.emitted_non_off {
+                    s.pending_off = false;
+                    s.emitted_non_off = false;
+                    self.kart.mark_sent_off(side);
+                    *out = OFF_BYTES;
+                    return true;
+                }
+                return false;
+            }
+            if self.kart.tick_bytes(side, now_ms, out) {
+                self.sides[idx].emitted_non_off = *out != OFF_BYTES;
+                self.sides[idx].pending_off = false;
+                return true;
+            }
+            return false;
+        }
+
         self.sides[idx].advance_timers(now_ms);
 
         // Extract modulation parameters before mutably borrowing `self.sides[idx]`.
@@ -807,6 +910,7 @@ impl TriggerDirector {
             s.preset.set(ev.preset_id, ev.level, now_ms);
             if s.preset.tick(now_ms, out) {
                 s.emitted_non_off = *out != OFF_BYTES;
+                self.kart.forget_last_sent(side);
                 return true;
             }
             return false;
@@ -817,6 +921,7 @@ impl TriggerDirector {
                 s.preset.set(preset_id, level, now_ms);
                 if s.preset.tick(now_ms, out) {
                     s.emitted_non_off = *out != OFF_BYTES;
+                    self.kart.forget_last_sent(side);
                     return true;
                 }
                 return false;
@@ -827,6 +932,7 @@ impl TriggerDirector {
             s.pending_off = false;
             s.emitted_non_off = false;
             *out = OFF_BYTES;
+            self.kart.forget_last_sent(side);
             return true;
         }
 
@@ -1337,5 +1443,219 @@ mod tests {
         d.intent(SIDE_LEFT, INTENT_QUIET, 0.0, 290);
         d.intent(SIDE_LEFT, INTENT_KNOCK, 1.0, 300);
         assert_eq!(tick_opt(&mut d, SIDE_LEFT, 300), None);
+    }
+
+    #[test]
+    fn kart_item_drives_dualsense_and_xbox_with_strength_and_exit_off() {
+        let mut d = TriggerDirector::new();
+        assert_eq!(d.set_item_rules("0x99 = KART\n100 = 7\n"), 2);
+
+        d.item_by_code(SIDE_LEFT, 0x99);
+        d.item_by_code(SIDE_RIGHT, 100);
+        d.pull(SIDE_LEFT, 0.0, 0);
+        d.pull(SIDE_RIGHT, 0.0, 0);
+        d.racing(0.0, 1, true, 0);
+        assert_eq!(tick_opt(&mut d, SIDE_LEFT, 50), None);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 50), None);
+
+        // After 80 ms hold, ITEM_KART becomes active on both sides.
+        d.pull(SIDE_LEFT, 0.0, 80);
+        d.pull(SIDE_RIGHT, 0.0, 80);
+        d.racing(0.0, 1, true, 80);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_LEFT, 80),
+            Some(DualSenseTriggerEffect::weapon("l2", 3, 5, 4).data)
+        );
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 80),
+            Some(DualSenseTriggerEffect::weapon("r2", 3, 5, 5).data)
+        );
+        assert_eq!(d.tick_xbox(SIDE_LEFT, 80), None);
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 80), None);
+
+        // Hold R2 with full steer + accel=1 -> drift strength 3, Xbox = 25 * 655.
+        d.pull(SIDE_RIGHT, 1.0, 120);
+        d.racing(1.0, 1, true, 120);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 120),
+            Some(DualSenseTriggerEffect::feedback("drift", 4, 3).data)
+        );
+        let x1 = d.tick_xbox(SIDE_RIGHT, 120).unwrap();
+        assert_eq!(x1 % 655, 0);
+        assert_eq!(x1, 25 * 655);
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 130), None);
+
+        // Advance 0.8 s -> tier 1 bumps strength to 4, Xbox = 30 * 655.
+        for step in 1..=8 {
+            d.racing(1.0, 1, true, 120 + step * 100);
+        }
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 920),
+            Some(DualSenseTriggerEffect::feedback("drift", 4, 4).data)
+        );
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 920), Some(30 * 655));
+
+        // 50 % strength scales both DualSense and Xbox.
+        d.set_strength_percent(50);
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 960),
+            Some(DualSenseTriggerEffect::feedback("drift", 4, 2).data)
+        );
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 960), Some(15 * 655));
+
+        // Leaving race emits Off immediately (even < 33 ms) and Xbox returns to 0.
+        d.racing(1.0, 1, false, 965);
+        assert_eq!(tick_opt(&mut d, SIDE_LEFT, 965), Some(OFF_BYTES));
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 965), Some(OFF_BYTES));
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 965), Some(0));
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 980), None);
+    }
+
+    #[test]
+    fn kart_side_does_not_affect_non_kart_side() {
+        let mut d = TriggerDirector::new();
+        d.item(SIDE_LEFT, ITEM_BOW);
+        d.item(SIDE_RIGHT, ITEM_KART);
+        d.pull(SIDE_LEFT, 0.6, 0);
+        d.pull(SIDE_RIGHT, 0.0, 0);
+        d.racing(0.0, 1, true, 0);
+
+        d.pull(SIDE_LEFT, 0.6, 80);
+        d.pull(SIDE_RIGHT, 0.0, 80);
+        d.racing(0.0, 1, true, 80);
+
+        // Left side keeps existing ITEM_BOW preset behavior and never outputs Xbox kart levels.
+        assert_eq!(
+            tick_opt(&mut d, SIDE_LEFT, 80),
+            Some(expected_preset(PRESET_TENSION, 0.6))
+        );
+        assert_eq!(d.tick_xbox(SIDE_LEFT, 80), None);
+
+        // Right side runs KartTrigger.
+        assert_eq!(
+            tick_opt(&mut d, SIDE_RIGHT, 80),
+            Some(DualSenseTriggerEffect::weapon("r2", 3, 5, 5).data)
+        );
+
+        // Switching right side back to ITEM_NONE emits one-shot OFF after 80 ms hold.
+        d.item(SIDE_RIGHT, ITEM_NONE);
+        d.pull(SIDE_RIGHT, 0.0, 100);
+        d.pull(SIDE_RIGHT, 0.0, 180);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 180), Some(OFF_BYTES));
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 200), None);
+    }
+
+    #[test]
+    fn kart_steady_without_override_emits_no_extra_packets() {
+        let mut d = TriggerDirector::new();
+        d.item(SIDE_LEFT, ITEM_KART);
+        d.item(SIDE_RIGHT, ITEM_KART);
+
+        let mut t = 0u32;
+        let mut init_l = 0usize;
+        let mut init_r = 0usize;
+        while t < 200 {
+            d.pull(SIDE_LEFT, 0.0, t);
+            d.pull(SIDE_RIGHT, 0.0, t);
+            d.racing(0.0, 1, true, t);
+            init_l += tick_opt(&mut d, SIDE_LEFT, t).is_some() as usize;
+            init_r += tick_opt(&mut d, SIDE_RIGHT, t).is_some() as usize;
+            t += 5;
+        }
+        assert_eq!(init_l, 1);
+        assert_eq!(init_r, 1);
+
+        // No override and redundant non-external owner call: zero extra packets over 5 s.
+        assert!(d.set_trigger_external(SIDE_LEFT, false));
+        assert!(d.set_trigger_external(SIDE_RIGHT, false));
+        let mut extra_l = 0usize;
+        let mut extra_r = 0usize;
+        while t < 5200 {
+            d.pull(SIDE_LEFT, 0.0, t);
+            d.pull(SIDE_RIGHT, 0.0, t);
+            d.racing(0.0, 1, true, t);
+            extra_l += tick_opt(&mut d, SIDE_LEFT, t).is_some() as usize;
+            extra_r += tick_opt(&mut d, SIDE_RIGHT, t).is_some() as usize;
+            t += 5;
+        }
+        assert_eq!(extra_l, 0);
+        assert_eq!(extra_r, 0);
+
+        // Overriding L2 only re-emits L2 once afterwards and sends zero packets on R2.
+        d.intent(SIDE_LEFT, INTENT_BRAKE, 0.9, t);
+        assert!(tick_opt(&mut d, SIDE_LEFT, t).is_some());
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, t), None);
+        t += 50;
+        d.intent(SIDE_LEFT, INTENT_NONE, 0.0, t);
+        let mut restore_l = 0usize;
+        let mut restore_r = 0usize;
+        for _ in 0..100 {
+            d.pull(SIDE_LEFT, 0.0, t);
+            d.pull(SIDE_RIGHT, 0.0, t);
+            d.racing(0.0, 1, true, t);
+            restore_l += tick_opt(&mut d, SIDE_LEFT, t).is_some() as usize;
+            restore_r += tick_opt(&mut d, SIDE_RIGHT, t).is_some() as usize;
+            t += 5;
+        }
+        assert_eq!(restore_l, 1);
+        assert_eq!(restore_r, 0);
+    }
+
+    #[test]
+    fn kart_xbox_emits_zero_once_on_item_exit_and_direct_override() {
+        // 1. Leaving ITEM_KART emits Some(0) once, then None.
+        let mut d = TriggerDirector::new();
+        d.item(SIDE_RIGHT, ITEM_KART);
+        d.pull(SIDE_RIGHT, 1.0, 0);
+        d.racing(1.0, 1, true, 0);
+        d.pull(SIDE_RIGHT, 1.0, 80);
+        d.racing(1.0, 1, true, 80);
+        assert!(d.tick_xbox(SIDE_RIGHT, 80).unwrap() > 0);
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 85), None);
+
+        d.item(SIDE_RIGHT, ITEM_BOW);
+        d.pull(SIDE_RIGHT, 1.0, 100);
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 100), None);
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 180), Some(0));
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 185), None);
+        assert_eq!(d.tick_xbox(SIDE_RIGHT, 300), None);
+
+        // 2. Direct intent override while in ITEM_KART emits Some(0) once, then None.
+        let mut d2 = TriggerDirector::new();
+        d2.item(SIDE_RIGHT, ITEM_KART);
+        d2.pull(SIDE_RIGHT, 1.0, 0);
+        d2.racing(1.0, 1, true, 0);
+        d2.pull(SIDE_RIGHT, 1.0, 80);
+        d2.racing(1.0, 1, true, 80);
+        assert!(d2.tick_xbox(SIDE_RIGHT, 80).unwrap() > 0);
+
+        d2.intent(SIDE_RIGHT, INTENT_BRAKE, 0.8, 100);
+        assert_eq!(d2.tick_xbox(SIDE_RIGHT, 100), Some(0));
+        assert_eq!(d2.tick_xbox(SIDE_RIGHT, 105), None);
+        assert_eq!(d2.tick_xbox(SIDE_RIGHT, 200), None);
+    }
+
+    #[test]
+    fn leaving_kart_for_bow_releases_kart_force_once() {
+        let mut d = TriggerDirector::new();
+        d.item(SIDE_RIGHT, ITEM_KART);
+        d.pull(SIDE_RIGHT, 0.0, 0);
+        d.racing(0.0, 1, true, 0);
+        d.pull(SIDE_RIGHT, 0.0, 80);
+        d.racing(0.0, 1, true, 80);
+        let kart_out = tick_opt(&mut d, SIDE_RIGHT, 80).unwrap();
+        assert_ne!(kart_out, OFF_BYTES);
+
+        // Switch from kart to bow without pulling: releases with OFF_BYTES exactly once.
+        d.item(SIDE_RIGHT, ITEM_BOW);
+        d.pull(SIDE_RIGHT, 0.0, 100);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 100), None);
+        d.pull(SIDE_RIGHT, 0.0, 180);
+        assert_eq!(tick_opt(&mut d, SIDE_RIGHT, 180), Some(OFF_BYTES));
+        for step in 1..=20 {
+            let t = 180 + step * 50;
+            d.pull(SIDE_RIGHT, 0.0, t);
+            assert_eq!(tick_opt(&mut d, SIDE_RIGHT, t), None);
+        }
     }
 }

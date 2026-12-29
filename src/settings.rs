@@ -67,6 +67,7 @@ pub struct RumbleConfigController {
     pub dualsense_crisp_notes: bool,
     pub dualsense_bt_crisp_notes: bool,
     pub dualsense_hd_haptics_off: bool,
+    pub xbox_trigger_rumble_off: bool,
 }
 
 impl RumbleConfigController {
@@ -107,6 +108,7 @@ impl Default for RumbleConfigController {
             // Over Bluetooth the 3 kHz s8 stream over-drives the accent: off by default
             dualsense_bt_crisp_notes: false,
             dualsense_hd_haptics_off: false,
+            xbox_trigger_rumble_off: false,
         }
     }
 }
@@ -424,7 +426,7 @@ impl HdRumbleSettings {
         }
     }
 
-    fn flag_file_exists_in(name: &str, base_dir: Option<&Path>) -> bool {
+    pub(crate) fn flag_file_exists_in(name: &str, base_dir: Option<&Path>) -> bool {
         Self::flag_path(name, base_dir).is_file()
     }
 

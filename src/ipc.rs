@@ -262,6 +262,7 @@ mod win {
     use super::*;
     use std::ffi::c_void;
     use std::sync::atomic::AtomicPtr;
+    use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const FILE_MAP_ALL_ACCESS: u32 = 0xF001F;
@@ -281,6 +282,20 @@ mod win {
 
     static SHARED: AtomicPtr<RenHDrumSharedMemory> = AtomicPtr::new(std::ptr::null_mut());
     static LAST_TRY_MS: AtomicU64 = AtomicU64::new(0);
+    static CONTROLLER_OWNER: Mutex<Option<usize>> = Mutex::new(None);
+
+    unsafe fn clear_player1_status(p: *mut RenHDrumSharedMemory) {
+        let dst = std::ptr::addr_of_mut!((*p).player1_status_utf8).cast::<u8>();
+        for i in 0..256 {
+            dst.add(i).write_volatile(0);
+        }
+    }
+
+    fn lock_controller_owner() -> std::sync::MutexGuard<'static, Option<usize>> {
+        CONTROLLER_OWNER
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     fn now_ms() -> u64 {
         SystemTime::now()
@@ -329,9 +344,13 @@ mod win {
         }
         LAST_TRY_MS.store(now, Ordering::Relaxed);
         let p = open_named(SHMEM_NAME)?;
+        let _owner_guard = lock_controller_owner();
         match SHARED.compare_exchange(std::ptr::null_mut(), p, Ordering::AcqRel, Ordering::Acquire)
         {
             Ok(_) => {
+                unsafe {
+                    clear_player1_status(p);
+                }
                 let r = unsafe { &*p };
                 r.active_emulator_pid
                     .store(std::process::id(), Ordering::Relaxed);
@@ -380,12 +399,14 @@ mod win {
             .store(now_ms(), Ordering::Relaxed);
     }
 
-    pub fn note_controller(is_bluetooth: bool, is_pro: bool) {
-        if shared().is_none() {
-            return;
-        }
-        let p = SHARED.load(Ordering::Acquire);
-        if p.is_null() {
+    pub(super) unsafe fn note_controller_owned_in(
+        p: *mut RenHDrumSharedMemory,
+        owner: &mut Option<usize>,
+        owner_id: usize,
+        is_bluetooth: bool,
+        is_pro: bool,
+    ) {
+        if p.is_null() || owner.is_some() {
             return;
         }
         let status = match (is_pro, is_bluetooth) {
@@ -394,18 +415,59 @@ mod win {
             (false, true) => "Joy-Con · Bluetooth",
             (false, false) => "Joy-Con · USB",
         };
-        unsafe {
-            let dst = std::ptr::addr_of_mut!((*p).player1_status_utf8).cast::<u8>();
-            // First writer wins: with several pads connected, a controller that
-            // initialises later must not overwrite the status already published
-            // for pad 1 (single-pad behaviour in the App stays identical).
-            if dst.read_volatile() != 0 {
-                return;
-            }
-            let n = status.len().min(255);
-            std::ptr::copy_nonoverlapping(status.as_ptr(), dst, n);
-            dst.add(n).write_volatile(0);
+        let dst = std::ptr::addr_of_mut!((*p).player1_status_utf8).cast::<u8>();
+        // First writer wins: with several pads connected, a controller that
+        // initialises later must not overwrite the status already published
+        // for pad 1 (single-pad behaviour in the App stays identical).
+        if dst.read_volatile() != 0 {
+            return;
         }
+        let n = status.len().min(255);
+        std::ptr::copy_nonoverlapping(status.as_ptr(), dst, n);
+        dst.add(n).write_volatile(0);
+        if owner_id != 0 {
+            *owner = Some(owner_id);
+        }
+    }
+
+    pub(super) unsafe fn clear_controller_owned_in(
+        p: *mut RenHDrumSharedMemory,
+        owner: &mut Option<usize>,
+        owner_id: usize,
+    ) {
+        if owner_id == 0 || *owner != Some(owner_id) {
+            return;
+        }
+        if !p.is_null() {
+            clear_player1_status(p);
+        }
+        *owner = None;
+    }
+
+    pub fn note_controller_owned(owner_id: usize, is_bluetooth: bool, is_pro: bool) {
+        if shared().is_none() {
+            return;
+        }
+        let mut owner = lock_controller_owner();
+        let p = SHARED.load(Ordering::Acquire);
+        unsafe {
+            note_controller_owned_in(p, &mut owner, owner_id, is_bluetooth, is_pro);
+        }
+    }
+
+    pub fn clear_controller_owned(owner_id: usize) {
+        if owner_id == 0 || shared().is_none() {
+            return;
+        }
+        let mut owner = lock_controller_owner();
+        let p = SHARED.load(Ordering::Acquire);
+        unsafe {
+            clear_controller_owned_in(p, &mut owner, owner_id);
+        }
+    }
+
+    pub fn note_controller(is_bluetooth: bool, is_pro: bool) {
+        note_controller_owned(0, is_bluetooth, is_pro);
     }
 }
 
@@ -463,7 +525,7 @@ fn settings_dir_unix(
     Some(base.join("RenHDrum"))
 }
 
-/// Serializes all 25 fields of `RenHdcConfig` to simple `key=value` text format.
+/// Serializes all 26 fields of `RenHdcConfig` to simple `key=value` text format.
 pub fn write_settings_text(c: &RenHdcConfig) -> String {
     let mut s = String::new();
     s.push_str("# Brontide-App settings, read by renhdrum.dll when the App is closed\n");
@@ -554,6 +616,10 @@ pub fn write_settings_text(c: &RenHdcConfig) -> String {
     s.push_str(&format!(
         "dualsense_hd_haptics_off={}\n",
         c.dualsense_hd_haptics_off
+    ));
+    s.push_str(&format!(
+        "xbox_trigger_rumble_off={}\n",
+        c.xbox_trigger_rumble_off
     ));
     s
 }
@@ -667,6 +733,10 @@ pub fn parse_settings_text(text: &str) -> Option<RenHdcConfig> {
                 .parse::<bool>()
                 .map(|v| cfg.dualsense_hd_haptics_off = v)
                 .is_ok(),
+            "xbox_trigger_rumble_off" => val
+                .parse::<bool>()
+                .map(|v| cfg.xbox_trigger_rumble_off = v)
+                .is_ok(),
             _ => false,
         };
 
@@ -742,6 +812,23 @@ pub fn note_controller(is_bluetooth: bool, is_pro: bool) {
     win::note_controller(is_bluetooth, is_pro);
     #[cfg(not(windows))]
     let _ = (is_bluetooth, is_pro);
+}
+
+/// Telemetry: notes the active controller type owned by `owner_id` (engine address) so
+/// destroying that engine clears the status slot while other engines cannot overwrite it.
+pub fn note_controller_owned(owner_id: usize, is_bluetooth: bool, is_pro: bool) {
+    #[cfg(windows)]
+    win::note_controller_owned(owner_id, is_bluetooth, is_pro);
+    #[cfg(not(windows))]
+    let _ = (owner_id, is_bluetooth, is_pro);
+}
+
+/// Telemetry: clears the shared-memory controller status slot if `owner_id` wrote it.
+pub fn clear_controller_owned(owner_id: usize) {
+    #[cfg(windows)]
+    win::clear_controller_owned(owner_id);
+    #[cfg(not(windows))]
+    let _ = owner_id;
 }
 
 #[cfg(all(test, windows))]
@@ -854,6 +941,42 @@ mod tests {
         note_controller(false, false);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn note_controller_owner_lifecycle_clears_slot_without_overwriting() {
+        let mut shmem: Box<RenHDrumSharedMemory> = unsafe {
+            let layout = std::alloc::Layout::new::<RenHDrumSharedMemory>();
+            let raw = std::alloc::alloc_zeroed(layout).cast::<RenHDrumSharedMemory>();
+            assert!(!raw.is_null());
+            Box::from_raw(raw)
+        };
+        let p = &mut *shmem as *mut RenHDrumSharedMemory;
+        let mut owner = None;
+
+        unsafe {
+            win::note_controller_owned_in(p, &mut owner, 1, false, true);
+            assert_eq!(shmem.get_status(), "Pro Controller · USB");
+            assert_eq!(owner, Some(1));
+
+            // Second engine must not overwrite or clear the first engine's slot.
+            win::note_controller_owned_in(p, &mut owner, 2, true, false);
+            assert_eq!(shmem.get_status(), "Pro Controller · USB");
+            win::clear_controller_owned_in(p, &mut owner, 2);
+            assert_eq!(shmem.get_status(), "Pro Controller · USB");
+
+            // Destroying the owning engine clears the slot (all 256 bytes zeroed).
+            win::clear_controller_owned_in(p, &mut owner, 1);
+            assert_eq!(shmem.get_status(), "");
+            assert!(shmem.player1_status_utf8.iter().all(|&b| b == 0));
+            assert_eq!(owner, None);
+
+            // A subsequent engine can now publish its status.
+            win::note_controller_owned_in(p, &mut owner, 3, true, false);
+            assert_eq!(shmem.get_status(), "Joy-Con · Bluetooth");
+            assert_eq!(owner, Some(3));
+        }
+    }
+
     #[test]
     fn settings_file_hd_haptics_off_roundtrip_and_legacy_default() {
         let dir = std::env::temp_dir().join(format!("renhdrum_ipc_119_{}", std::process::id()));
@@ -864,19 +987,22 @@ mod tests {
         for expected in [true, false] {
             let mut cfg = RenHdcConfig::from(&RumbleConfigController::default());
             cfg.dualsense_hd_haptics_off = expected;
+            cfg.xbox_trigger_rumble_off = expected;
             std::fs::write(&path, write_settings_text(&cfg)).unwrap();
             let text = std::fs::read_to_string(&path).unwrap();
             let parsed = parse_settings_text(&text).expect("roundtrip parse failed");
             assert_eq!(parsed.dualsense_hd_haptics_off, expected);
+            assert_eq!(parsed.xbox_trigger_rumble_off, expected);
         }
 
-        // (d) legacy settings file without dualsense_hd_haptics_off defaults to false
+        // (d) legacy settings file without dualsense_hd_haptics_off / xbox_trigger_rumble_off defaults to false
         let legacy_text =
             "enable_hd_rumble=true\ndualsense_crisp_notes=true\ndualsense_bt_crisp_notes=false\n";
         std::fs::write(&path, legacy_text).unwrap();
         let read_legacy = std::fs::read_to_string(&path).unwrap();
         let parsed_legacy = parse_settings_text(&read_legacy).expect("legacy parse failed");
         assert!(!parsed_legacy.dualsense_hd_haptics_off);
+        assert!(!parsed_legacy.xbox_trigger_rumble_off);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

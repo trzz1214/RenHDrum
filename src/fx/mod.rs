@@ -866,10 +866,19 @@ impl Fx {
 
 /// Soft limit: game + fx * (1 - 0.5 * game), capped at 1; frequency follows the louder source.
 fn blend(game_a: f32, game_f: f32, fx: Band) -> (f32, f32) {
-    let g = game_a.clamp(0.0, 1.0);
+    let g = if game_a.is_finite() {
+        game_a.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let gf = if game_f.is_finite() {
+        game_f.max(0.0)
+    } else {
+        0.0
+    };
     let fa = fx.sum.min(1.0);
     let a = (g + fa * (1.0 - 0.5 * g)).min(1.0);
-    (a, if fa > g { fx.f } else { game_f })
+    (a, if fa > g { fx.f } else { gf })
 }
 
 #[cfg(test)]
@@ -1234,6 +1243,28 @@ mod tests {
     }
 
     #[test]
+    fn rain_loop_is_sparse_droplets() {
+        let k = LOOP_RAIN as usize;
+        let (mut drops, mut run_ms, mut prev) = (0, 0, false);
+        for t in 0..10_000u32 {
+            let (la, _, ha, _) = loop_wave(k, 1.0, t);
+            assert_eq!(la, 0.0, "rain low band must stay 0");
+            let on = ha > 0.0;
+            if on && !prev {
+                drops += 1;
+            }
+            run_ms = if on { run_ms + 1 } else { 0 };
+            assert!(run_ms <= 20, "droplet longer than 20 ms at {t}");
+            prev = on;
+            assert_eq!(loop_wave(k, 0.0, t), (0.0, 0.0, 0.0, 0.0));
+        }
+        assert!(
+            (40..=140).contains(&drops),
+            "drops in 10 s at level 1: {drops}"
+        );
+    }
+
+    #[test]
     fn hit_dealt_is_crisp_60ms() {
         assert!(kind_duration_ms(FX_HIT_DEALT as usize) <= 65);
         let mut fx = Fx::new(0);
@@ -1354,5 +1385,219 @@ mod tests {
             Err(FxErr::Dropped)
         );
         assert_eq!(peak(&mut fx, 60, 120), 0.0);
+    }
+
+    #[test]
+    fn surface_kinds_energy_dominant_freq_and_duration() {
+        assert_eq!(FX_KIND_COUNT, 35);
+        assert_eq!(LOOP_COUNT, 9);
+        // (kind, expected_dominant_is_hi, freq_min_hz, freq_max_hz) expected bands per surface kind.
+        let cases: [(u32, bool, f32, f32); 9] = [
+            (FX_STEP_GRASS, true, 215.0, 245.0),
+            (FX_STEP_SAND, true, 180.0, 210.0),
+            (FX_STEP_WATER, false, 62.0, 70.0),
+            (FX_STEP_METAL, true, 140.0, 320.0),
+            (FX_STEP_WOOD, false, 80.0, 86.0),
+            (FX_STEP_ICE, true, 170.0, 480.0),
+            (FX_STEP_SNOW, false, 58.0, 62.0),
+            (FX_STEP_MUD, false, 48.0, 52.0),
+            (FX_STEP_STONE, true, 140.0, 147.0),
+        ];
+        for (kind, expect_hi, fmin, fmax) in cases {
+            let dur = kind_duration_ms(kind as usize);
+            assert!(dur > 0 && dur <= 250, "kind {kind} dur={dur}");
+            assert_eq!(KINDS[kind as usize].tier, Tier::T1, "kind {kind} not T1");
+            assert_eq!(kind_cooldown(kind as usize), 0, "kind {kind} cooldown");
+            let mut energy = 0.0f32;
+            let mut best_amp = 0.0f32;
+            let mut dom_hz = 0.0f32;
+            let mut dom_is_hi = false;
+            for t in 0..dur {
+                let (la, lf, ha, hf) = eval(kind as usize, t as f32);
+                energy += la * la + ha * ha;
+                if la > best_amp {
+                    best_amp = la;
+                    dom_hz = lf;
+                    dom_is_hi = false;
+                }
+                if ha > best_amp {
+                    best_amp = ha;
+                    dom_hz = hf;
+                    dom_is_hi = true;
+                }
+            }
+            assert!(energy > 0.01, "kind {kind} energy={energy}");
+            assert_eq!(dom_is_hi, expect_hi, "kind {kind} band mismatch");
+            assert!(
+                dom_hz >= fmin * 0.95 && dom_hz <= fmax * 1.05,
+                "kind {kind} dom_hz={dom_hz} outside [{}, {}]",
+                fmin * 0.95,
+                fmax * 1.05
+            );
+        }
+    }
+
+    #[test]
+    fn ice_slide_and_wade_loops_behave_and_yield_to_t3() {
+        assert_eq!(loop_tier(LOOP_ICE_SLIDE as usize), Tier::T1);
+        assert_eq!(loop_tier(LOOP_WADE as usize), Tier::T1);
+
+        // ICE_SLIDE: hi 177 Hz base + 480 Hz scrape every 400 ms for 20 ms.
+        assert_eq!(
+            loop_wave(LOOP_ICE_SLIDE as usize, 0.0, 50),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        let (la, _, ha, hf) = loop_wave(LOOP_ICE_SLIDE as usize, 1.0, 50);
+        assert_eq!(la, 0.0);
+        assert!((hf - 177.0).abs() < 1e-3 && (0.13..=0.21).contains(&ha));
+        let (la_s, _, ha_s, hf_s) = loop_wave(LOOP_ICE_SLIDE as usize, 1.0, 405);
+        assert_eq!(la_s, 0.0);
+        assert!((hf_s - 480.0).abs() < 1e-3 && ha_s > ha);
+
+        // WADE: lo 62 Hz oscillating at 700 ms period.
+        assert_eq!(loop_wave(LOOP_WADE as usize, 0.0, 50), (0.0, 0.0, 0.0, 0.0));
+        let (w_la, w_lf, w_ha, _) = loop_wave(LOOP_WADE as usize, 1.0, 175);
+        assert_eq!(w_ha, 0.0);
+        assert!((w_lf - 62.0).abs() < 1e-3 && (0.14..=0.26).contains(&w_la));
+
+        // T3 SLAM cuts both T1 loops to 0.
+        for lk in [LOOP_ICE_SLIDE, LOOP_WADE] {
+            let mut with_loop = Fx::new(0);
+            with_loop.loop_set(lk, 1.0, 0.0, 0).unwrap();
+            run(&mut with_loop, 0, 100);
+            with_loop.play(FX_SLAM, 1.0, 0.0, -1.0, 100).unwrap();
+            let mut slam_only = Fx::new(0);
+            slam_only.play(FX_SLAM, 1.0, 0.0, -1.0, 100).unwrap();
+            assert_eq!(
+                with_loop.mix(120, None, None),
+                slam_only.mix(120, None, None),
+                "loop {lk} not cut by SLAM"
+            );
+        }
+    }
+
+    #[test]
+    fn surface_steps_are_t1_cut_by_slam_t3() {
+        for kind in FX_STEP_GRASS..=FX_STEP_STONE {
+            let mut both = Fx::new(0);
+            both.play(FX_SLAM, 1.0, 0.0, -1.0, 0).unwrap();
+            both.play(kind, 1.0, 0.0, -1.0, 0).unwrap();
+            let mut slam = Fx::new(0);
+            slam.play(FX_SLAM, 1.0, 0.0, -1.0, 0).unwrap();
+            for t in (0..=150).step_by(5) {
+                assert_eq!(
+                    both.mix(t, None, None),
+                    slam.mix(t, None, None),
+                    "surface kind {kind} leaked past SLAM at t={t}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn surface_steps_mix_nonzero_across_all_families() {
+        use crate::device::{
+            FAMILY_DUALSENSE, FAMILY_DUALSENSE_EDGE, FAMILY_STEAM, FAMILY_SWITCH1, FAMILY_SWITCH2,
+            FAMILY_XBOX,
+        };
+        use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
+
+        let families = [
+            FAMILY_SWITCH1,
+            FAMILY_SWITCH2,
+            FAMILY_DUALSENSE,
+            FAMILY_DUALSENSE_EDGE,
+            FAMILY_XBOX,
+            FAMILY_STEAM,
+        ];
+        for fam in families {
+            for kind in FX_STEP_GRASS..=FX_STEP_STONE {
+                let mut fx = Fx::new(fam);
+                fx.play(kind, 1.0, 0.0, -1.0, 0).unwrap();
+                let dur = kind_duration_ms(kind as usize);
+                let mut peak_lo = 0.0f32;
+                let mut peak_hi = 0.0f32;
+                let mut ds4 = XboxRumbleMapper::new(false, XboxRumbleTuning::default());
+                ds4.set_two_motor(true);
+                let mut ds4_peak = 0u16;
+                for t in (0..dur).step_by(5) {
+                    let (l, r) = fx.mix(t, None, None);
+                    peak_lo = peak_lo.max(l.amp_low).max(r.amp_low);
+                    peak_hi = peak_hi.max(l.amp_high).max(r.amp_high);
+                    if fam == FAMILY_XBOX {
+                        assert_eq!(l.amp_high, 0.0, "xbox kind {kind} leaked high band");
+                        assert_eq!(r.amp_high, 0.0, "xbox kind {kind} leaked high band");
+                        let us = t as i64 * 1000;
+                        ds4.push_half_sample(
+                            us,
+                            false,
+                            l.amp_low,
+                            l.freq_low,
+                            l.amp_high,
+                            l.freq_high,
+                        );
+                        ds4.push_half_sample(
+                            us,
+                            true,
+                            r.amp_low,
+                            r.freq_low,
+                            r.amp_high,
+                            r.freq_high,
+                        );
+                        if let Some(m) = ds4.tick(us) {
+                            ds4_peak = ds4_peak.max(m[0]).max(m[1]);
+                        }
+                    }
+                }
+                if fam == FAMILY_XBOX {
+                    // Shared Xbox rule drops the high band; hi-only steps (like TAP) stay silent.
+                    let hi_only = matches!(kind, FX_STEP_GRASS | FX_STEP_METAL | FX_STEP_ICE);
+                    if hi_only {
+                        assert_eq!(
+                            peak_lo.max(peak_hi),
+                            0.0,
+                            "xbox hi-only step kind {kind} expected zero mix"
+                        );
+                    } else {
+                        assert!(peak_lo > 0.0, "xbox lo step kind {kind} produced zero mix");
+                        assert!(ds4_peak > 0, "DS4 two-motor kind {kind} produced zero grip");
+                    }
+                } else {
+                    assert!(
+                        peak_lo.max(peak_hi) > 0.0,
+                        "family {fam} kind {kind} produced zero mix"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn light_tap_is_short_t2_not_impact() {
+        assert_eq!(KINDS[FX_IMP_LIGHT_TAP as usize].tier, Tier::T2);
+        assert!(!is_impact(FX_IMP_LIGHT_TAP));
+        let dur = kind_duration_ms(FX_IMP_LIGHT_TAP as usize);
+        assert!((60..=250).contains(&dur), "dur={dur}");
+        let mut fx = Fx::new(0);
+        fx.play(FX_IMP_LIGHT_TAP, 1.0, 0.0, 0.0, 0).unwrap();
+        let (l, _) = fx.mix(0, None, None);
+        assert!(l.amp_low > 0.1 && l.amp_high == 0.0);
+        assert!((92.8..=102.6).contains(&l.freq_low));
+    }
+
+    #[test]
+    fn hail_loop_is_t1_high_band_sparse_and_pure() {
+        assert_eq!(loop_tier(LOOP_HAIL as usize), Tier::T1);
+        assert_eq!(loop_wave(LOOP_HAIL as usize, 0.0, 12), (0.0, 0.0, 0.0, 0.0));
+        let mut active_ms = 0u32;
+        for t in 0..20_000 {
+            let (la, _, ha, hf) = loop_wave(LOOP_HAIL as usize, 1.0, t);
+            assert_eq!(la, 0.0);
+            if ha > 0.0 {
+                active_ms += 1;
+                assert!((200.0..=450.0).contains(&hf), "hz={hf}");
+            }
+        }
+        assert!(active_ms > 100 && active_ms < 5000, "active_ms={active_ms}");
     }
 }

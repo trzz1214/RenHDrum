@@ -1,0 +1,813 @@
+{
+  "schema_version": 1,
+  "updated": "2026-12-29",
+  "core_version": "0.9.0",
+  "controllers": [
+    {
+      "id": "switch_pro",
+      "name": "Nintendo Switch Pro Controller",
+      "vid_pid": "057E:2009",
+      "family": "switch",
+      "actuator_type": "LRA_HD",
+      "usb_status": "verified",
+      "bt_status": "verified",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "hardware_verified",
+      "notes": "HD Rumble LRA over USB and Bluetooth; flagged CAP_HW_VERIFIED in the core device table."
+    },
+    {
+      "id": "joycon_l",
+      "name": "Nintendo Switch Joy-Con (L)",
+      "vid_pid": "057E:2006",
+      "family": "switch",
+      "actuator_type": "LRA_HD",
+      "usb_status": "unsupported",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental, Bluetooth-only HD Rumble LRA (the core table lists no USB path for it); single left Joy-Con. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "joycon_r",
+      "name": "Nintendo Switch Joy-Con (R)",
+      "vid_pid": "057E:2007",
+      "family": "switch",
+      "actuator_type": "LRA_HD",
+      "usb_status": "unsupported",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental, Bluetooth-only HD Rumble LRA (the core table lists no USB path for it); single right Joy-Con. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "joycon_pair",
+      "name": "Nintendo Switch Joy-Con Pair (Combined)",
+      "vid_pid": "057E:2008",
+      "family": "switch",
+      "actuator_type": "LRA_HD",
+      "usb_status": "unsupported",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental combined Joy-Con pair PID (DEVICE_COMBINED_JOYCON); same Bluetooth HD Rumble LRA path as the individual Joy-Cons. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "switch2_pro",
+      "name": "Nintendo Switch 2 Pro Controller",
+      "vid_pid": "057E:2069",
+      "family": "switch2",
+      "actuator_type": "LRA_HD2",
+      "usb_status": "experimental",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Core encodes HD Rumble 2 (0x70, 15 ms 3-sample) identically for USB and Bluetooth; transport (patched SDL3 USB or host BLE) is owned by the host. Flagged DEVICE_EXPERIMENTAL in the core table."
+    },
+    {
+      "id": "joycon2_right",
+      "name": "Nintendo Joy-Con 2 (right)",
+      "vid_pid": "057E:2066",
+      "family": "switch2",
+      "actuator_type": "LRA_HD2",
+      "usb_status": "unsupported",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Same HD Rumble 2 encoding as the Switch 2 Pro Controller in a 33-byte Bluetooth packet; the host owns the Bluetooth link. No USB path. Flagged DEVICE_EXPERIMENTAL; feedback from real hardware is welcome."
+    },
+    {
+      "id": "joycon2_left",
+      "name": "Nintendo Joy-Con 2 (left)",
+      "vid_pid": "057E:2067",
+      "family": "switch2",
+      "actuator_type": "LRA_HD2",
+      "usb_status": "unsupported",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Same HD Rumble 2 encoding as the Switch 2 Pro Controller in a 33-byte Bluetooth packet; the host owns the Bluetooth link. No USB path. Flagged DEVICE_EXPERIMENTAL; feedback from real hardware is welcome."
+    },
+    {
+      "id": "dualsense",
+      "name": "Sony DualSense",
+      "vid_pid": "054C:0CE6",
+      "family": "dualsense",
+      "actuator_type": "VCM",
+      "usb_status": "verified",
+      "bt_status": "verified",
+      "adaptive_triggers": true,
+      "speaker_audio": true,
+      "verification_level": "hardware_verified",
+      "notes": "Voice-coil haptics, adaptive triggers and speaker game audio over USB and Bluetooth; flagged CAP_HW_VERIFIED in the core device table."
+    },
+    {
+      "id": "dualsense_edge",
+      "name": "Sony DualSense Edge",
+      "vid_pid": "054C:0DF2",
+      "family": "dualsense",
+      "actuator_type": "VCM",
+      "usb_status": "verified",
+      "bt_status": "verified",
+      "adaptive_triggers": true,
+      "speaker_audio": true,
+      "verification_level": "ci_only",
+      "notes": "Same DualSense voice-coil, adaptive trigger and speaker path; the core table does not flag it CAP_HW_VERIFIED, so it is listed as ci_only."
+    },
+    {
+      "id": "xbox",
+      "name": "Xbox One / Series Controller (ERM)",
+      "vid_pid": "045E:*",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "verified",
+      "bt_status": "verified",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Standard ERM motor translation (not HD Rumble). Wildcard fallback for other Microsoft VID 045E PIDs; 4-motor ERM (CAP_ERM_4MOTOR) over USB and Bluetooth. Hardware verification (CAP_HW_VERIFIED) is restricted to the hand-tested Xbox One S model 1708 PIDs (045E:02EA USB, 045E:0B20 Bluetooth). Explicit rows for Xbox 360 (028E, 028F, 0291, 02A0, 02A1, 02A9, 0719) and original Xbox One (02D1) take precedence."
+    },
+    {
+      "id": "xbox_one_s_1708_usb",
+      "name": "Xbox One S Controller (1708, USB, ERM)",
+      "vid_pid": "045E:02EA",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "verified",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "hardware_verified",
+      "notes": "Standard ERM motor translation (not HD Rumble). Hand-tested Xbox One S model 1708 over USB (CAP_USB | CAP_ERM_4MOTOR | CAP_HW_VERIFIED)."
+    },
+    {
+      "id": "xbox_one_s_1708_bt",
+      "name": "Xbox One S Controller (1708, Bluetooth, ERM)",
+      "vid_pid": "045E:0B20",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "unsupported",
+      "bt_status": "verified",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "hardware_verified",
+      "notes": "Standard ERM motor translation (not HD Rumble). Hand-tested Xbox One S model 1708 over Bluetooth (CAP_BT | CAP_ERM_4MOTOR | CAP_HW_VERIFIED)."
+    },
+    {
+      "id": "xbox_360",
+      "name": "Xbox 360 Controller (ERM)",
+      "vid_pid": "045E:028E",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR; no CAP_BT, no CAP_ERM_4MOTOR); the explicit row precedes the 045E:* wildcard in the core device table; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_360_play_charge",
+      "name": "Xbox 360 Wireless Controller (Play & Charge, ERM)",
+      "vid_pid": "045E:028F",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR); matches Microsoft Xbox 360 PID list in SDL; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_360_wireless_receiver",
+      "name": "Xbox 360 Wireless Receiver (ERM)",
+      "vid_pid": "045E:0291",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR); matches Microsoft Xbox 360 PID list in SDL; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_360_02a0",
+      "name": "Xbox 360 Controller (02A0, ERM)",
+      "vid_pid": "045E:02A0",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR); matches Microsoft Xbox 360 PID list in SDL; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_360_wireless_controller",
+      "name": "Xbox 360 Wireless Controller (Receiver, ERM)",
+      "vid_pid": "045E:02A1",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR); matches Microsoft Xbox 360 PID list in SDL; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_360_wireless_receiver_02a9",
+      "name": "Xbox 360 Wireless Receiver (02A9, ERM)",
+      "vid_pid": "045E:02A9",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR); matches Microsoft Xbox 360 PID list in SDL; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_360_wireless_receiver_windows",
+      "name": "Xbox 360 Wireless Receiver for Windows (ERM)",
+      "vid_pid": "045E:0719",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB only (CAP_USB | CAP_ERM_2MOTOR); matches Microsoft Xbox 360 PID list in SDL; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "xbox_one_original",
+      "name": "Xbox One Controller (original, ERM)",
+      "vid_pid": "045E:02D1",
+      "family": "xbox",
+      "actuator_type": "ERM",
+      "usb_status": "verified",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Standard ERM motor translation (not HD Rumble). Original 2013 Xbox One pad (no Bluetooth): four-motor ERM over USB only (CAP_USB | CAP_ERM_4MOTOR); the explicit row precedes the 045E:* wildcard in the core device table; covered by CI unit tests."
+    },
+    {
+      "id": "dualshock4_x360",
+      "name": "DualShock 4 / Xbox 360 Controller (ERM)",
+      "vid_pid": "host-mapped",
+      "family": "host_mapped",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Since 0.9.0 the core device table lists Xbox 360 (045E:028E) and DualShock 4 v1/v2 (054C:05C4, 054C:09CC) explicitly; this row still covers hosts that map DualShock 4 / Xbox 360 pads onto the two-motor ERM translation path (XboxRumbleMapper two-motor mode) without their own VID/PID row, covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "dualshock4_v1",
+      "name": "Sony DualShock 4 (v1, ERM)",
+      "vid_pid": "054C:05C4",
+      "family": "ds4",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB and Bluetooth (CAP_USB | CAP_BT | CAP_ERM_2MOTOR); listed in the core supported-device table but classify() keeps FAMILY_NONE for it until DualShock 4 gets its own family constant; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "dualshock4_v2",
+      "name": "Sony DualShock 4 (v2, ERM)",
+      "vid_pid": "054C:09CC",
+      "family": "ds4",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental standard ERM motor translation (not HD Rumble). Two-motor ERM over USB and Bluetooth (CAP_USB | CAP_BT | CAP_ERM_2MOTOR); listed in the core supported-device table but classify() keeps FAMILY_NONE for it until DualShock 4 gets its own family constant; covered by CI unit tests. Feedback from real hardware is welcome."
+    },
+    {
+      "id": "steam_controller_2026_usb",
+      "name": "Steam Controller 2026 (USB)",
+      "vid_pid": "28DE:1302",
+      "family": "steam",
+      "actuator_type": "VALVE_LRA",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental (DEVICE_EXPERIMENTAL) grip LRA with audio haptics (CAP_AUDIO_HAPTICS); USB transport only in the core table; grip format 8."
+    },
+    {
+      "id": "steam_controller_2026_bt",
+      "name": "Steam Controller 2026 (Bluetooth)",
+      "vid_pid": "28DE:1303",
+      "family": "steam",
+      "actuator_type": "VALVE_LRA",
+      "usb_status": "unsupported",
+      "bt_status": "experimental",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental (DEVICE_EXPERIMENTAL) grip LRA with audio haptics (CAP_AUDIO_HAPTICS); Bluetooth transport only in the core table; grip format 9."
+    },
+    {
+      "id": "steam_controller_2026_dongle",
+      "name": "Steam Controller 2026 (Wireless Dongle)",
+      "vid_pid": "28DE:1304",
+      "family": "steam",
+      "actuator_type": "VALVE_LRA",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Experimental (DEVICE_EXPERIMENTAL) grip LRA with audio haptics (CAP_AUDIO_HAPTICS); wireless dongle path, listed with USB transport only in the core table; grip format 9."
+    },
+    {
+      "id": "steam_deck",
+      "name": "Steam Deck (trackpad tones)",
+      "vid_pid": "28DE:1205",
+      "family": "steam",
+      "actuator_type": "VALVE_LRA",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": false,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Tones on the trackpads (feature report 0xEA) in place of the normal rumble (same actuators), off by default in the recomp bridge; SDL accepts the report from preview-3.5.2 on. Flagged DEVICE_EXPERIMENTAL; feedback from real hardware is welcome."
+    },
+    {
+      "id": "flydigi_apex5",
+      "name": "Flydigi Apex 5 series",
+      "vid_pid": "37D7:2501",
+      "family": "flydigi",
+      "actuator_type": "ERM",
+      "usb_status": "experimental",
+      "bt_status": "unsupported",
+      "adaptive_triggers": true,
+      "speaker_audio": false,
+      "verification_level": "ci_only",
+      "notes": "Two grip motors and force triggers, by cable or 2.4 GHz receiver; the triggers need Windows. Flagged DEVICE_EXPERIMENTAL; tried on hardware by the contributor (victoria4dx), waiting for further feedback."
+    }
+  ],
+  "integrations": [
+    {
+      "id": "lichii",
+      "project": "Lichii",
+      "game": "Switch 2 emulator",
+      "type": "emulator",
+      "repo_url": "https://github.com/zortos293/Lichii/releases",
+      "renhdrum_version": "0.8.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "pro2",
+        "xbox",
+        "steam"
+      ],
+      "checked": "2026-12-25",
+      "notes": "RenHDrum merged in PR #3487 (2026-12-13): builds the 0.8.0 library from source and loads it beside the executable (Windows x64, Linux x86_64). Off by default: Settings > Controls > Player > Vibration > Rumble mode. DualSense USB and Bluetooth, no speaker or adaptive triggers; Switch 2 Pro, Xbox One S and Steam Controller (2026) are experimental; the PR reports no physical-controller confirmation. Lichii also has its own C++ DualSense haptics (USB from PR #1497, crediting RenHDrum; Bluetooth from PR #3162), which do not load the library. Brontide-NS2 is built on Lichii and ships the full RenHDrum core."
+    },
+    {
+      "id": "longshot",
+      "project": "Longshot",
+      "game": "The Legend of Zelda: Ocarina of Time (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://git.magicbean.dev/MagicBeanDev/Longshot/releases",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "speaker"
+      ],
+      "checked": "2026-12-02",
+      "link": "docs/integration/longshot-4.1.0-changes.md",
+      "notes": "Integrated on Windows (v3.2.0 / nightly-981; bundles renhdrum.dll). Issue #2945 proposes updating to 0.7.0 (opened 2026-12-02). Three-Dola's 4.1.0 build (RenHDrum 0.8.0) adds HD Haptics+ (game-aware triggers + Bluetooth speaker via RenHDrum)."
+    },
+    {
+      "id": "space-animals-recomp",
+      "project": "SpaceAnimalsRecomp",
+      "game": "Star Fox (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/127",
+      "renhdrum_version": "0.8.0",
+      "integration_status": "pr_open",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "speaker",
+        "xbox",
+        "steam"
+      ],
+      "checked": "2026-12-17",
+      "link": "docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md",
+      "notes": "PR #127 (open) adds RenHDrum 0.8.0 HD Rumble and DualSense USB speaker audio (game sound table built from your own .nup copy). Three-Dola's early-access package disables auto-update until the PR is merged."
+    },
+    {
+      "id": "totk-pc-recomp",
+      "project": "totk-pc-recomp",
+      "game": "The Legend of Zelda: Tears of the Kingdom (Switch 1)",
+      "type": "recomp",
+      "repo_url": "https://github.com/valentderah/totk-pc-recomp/releases",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "pr_open",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "triggers",
+        "xbox",
+        "steam"
+      ],
+      "checked": "2026-12-02",
+      "link": "docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md",
+      "notes": "Release 0.5.2-rc1 (2026-11-30) does not include RenHDrum yet; Issue #1214 remains open. Three-Dola's build adds HD Haptics+ (bow tension, shield knock, Zonai profiles, and DualSense speaker game audio)."
+    },
+    {
+      "id": "ryuhdr",
+      "project": "RyuHDR",
+      "game": "Switch 1 emulator",
+      "type": "emulator",
+      "repo_url": "ryuhdr.html",
+      "renhdrum_version": "native",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Built on Ryujinx (1.1.1403) using a C# / SDL2 implementation of the same HD Rumble pipeline (not linked to renhdrum.dll) — Switch Pro and DualSense (USB & Bluetooth)."
+    },
+    {
+      "id": "brontide",
+      "project": "Brontide",
+      "game": "Switch 1 emulator",
+      "type": "emulator",
+      "repo_url": "brontide.html",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "triggers",
+        "bt-speaker",
+        "xbox",
+        "steam"
+      ],
+      "checked": "2026-11-29",
+      "notes": "Based on Eden Nightly 885b333c08 (2026-11-06, after Eden v0.2.0). Ships with RenHDrum bundled and HD Rumble Studio."
+    },
+    {
+      "id": "dkb-pc-recomp",
+      "project": "dkb-pc-recomp",
+      "game": "Donkey Kong Bananza (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/Lucas-blip-png/dkb-pc-recomp/releases",
+      "renhdrum_version": "0.7.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "triggers",
+        "pro2",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "From v0.5.5 (PR #610), Setup automatically downloads renhdrum.dll (SHA-256 pinned; portable builds place it manually). Supports DualSense USB/BT with adaptive triggers, Switch 2 Pro over USB (experimental), Switch Pro, and Xbox 4-motor."
+    },
+    {
+      "id": "fefw-recomp",
+      "project": "fefw-recomp",
+      "game": "Fire Emblem: Fortune's Weave (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/metrist38/fefw-recomp/releases",
+      "renhdrum_version": "0.6.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "bt-speaker",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "RenHDrum 0.6.0 from v0.5.0 (#223) with SDL 3.4.20 (#227); bundles renhdrum.dll and adds DualSense speaker audio over USB & Bluetooth. Explicitly does not use adaptive triggers."
+    },
+    {
+      "id": "rekarina",
+      "project": "Rekarina",
+      "game": "The Legend of Zelda: Ocarina of Time (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://git.rekarina.dev/rekarina/rekarina/releases",
+      "renhdrum_version": "0.6.1",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "triggers",
+        "bt-speaker",
+        "pro2",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Integrated from v2.0.0–v2.0.8 (Windows & Linux x64; builds and bundles renhdrum.dll / librenhdrum.so from source, or swap with prebuilt Tier 2 releases). DualSense USB/Bluetooth with adaptive triggers and speaker, Switch Pro / Joy-Con, Xbox 4-motor, and experimental Switch 2 Pro."
+    },
+    {
+      "id": "triforce",
+      "project": "Triforce",
+      "game": "The Legend of Zelda: Ocarina of Time",
+      "type": "recomp",
+      "repo_url": "https://git.triforceproject.com/triforce/downloads/releases",
+      "renhdrum_version": "unknown",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "speaker",
+        "xbox",
+        "steam"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Ships bundled on Windows and Linux (AppImage) from v0.9.0 / v0.9.1 Pre-release. Supports DualSense HD Haptics with USB speaker/headphones (from v0.8.0), Switch Pro, Xbox, and Steam Controller."
+    },
+    {
+      "id": "mkw-recomp",
+      "project": "mkw-recomp",
+      "game": "Mario Kart World (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/adriadam10/mkw-recomp/releases",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox",
+        "steam"
+      ],
+      "checked": "2026-12-02",
+      "bridge_version": "0.5",
+      "link": "docs/integration/mkw-recomp-bridge-0.7-upgrade.md",
+      "notes": "Windows support (v0.1.21; off by default): turning it on in launcher Settings downloads renhdrum.dll 0.5.0 automatically. Linux RenHDrum support in PR #788 is still open."
+    },
+    {
+      "id": "superwonders",
+      "project": "SuperWonders",
+      "game": "Super Mario Bros. Wonder",
+      "type": "recomp",
+      "repo_url": "https://github.com/vfjoo888/SuperWonders/releases/tag/v0.8.0",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [
+        "dualsense"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Merged in PR #119 from v0.8.0 (Windows). Plays Switch HD rumble waveforms directly through DualSense voice coils over USB."
+    },
+    {
+      "id": "hookshot",
+      "project": "Hookshot",
+      "game": "The Legend of Zelda: Ocarina of Time (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/ItsNotRexed/Hookshot/releases",
+      "renhdrum_version": "0.4.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Merged (v3.0.2, Windows & Linux; CI builds and bundles RenHDrum from source). DualSense USB; experimental DualSense Bluetooth, Xbox, and Switch controllers via HOS_RUMBLE_BACKEND=renhdrum."
+    },
+    {
+      "id": "redtunic",
+      "project": "RedTunic",
+      "game": "The Legend of Zelda: Ocarina of Time (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/spacefarergames/RedTunic/releases",
+      "renhdrum_version": "0.4.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Fork of ProjectReLink (v5.1.3, Windows & Linux; CI builds RenHDrum from source). Same rumble setup as Hookshot (DualSense USB; experimental BT, Xbox, and Switch controllers via HOS_RUMBLE_BACKEND=renhdrum)."
+    },
+    {
+      "id": "zelda-oot-port",
+      "project": "Zelda-OOT-Port",
+      "game": "The Legend of Zelda: Ocarina of Time (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/ZuanCrisp/Zelda-OOT-Port/releases",
+      "renhdrum_version": "unknown",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Fork of Hookshot (v3.0.2, Windows & Linux; CI builds RenHDrum from source). Same rumble setup as Hookshot (DualSense USB; experimental BT, Xbox, and Switch controllers via HOS_RUMBLE_BACKEND=renhdrum)."
+    },
+    {
+      "id": "nxrs",
+      "project": "nxrs",
+      "game": "Multi-game recomp (Rust)",
+      "type": "recomp",
+      "repo_url": "https://github.com/ChrisColeTech/nxrs",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Multi-game Rust recompiler (MK8D, MKW, DKB, Pokémon…; build-20261202) targeting Windows, Linux, and WebAssembly. Vendors RenHDrum 0.5.0 as a statically linked Rust crate (no external DLL)."
+    },
+    {
+      "id": "eglantine",
+      "project": "Eglantine",
+      "game": "Switch 2 emulator",
+      "type": "emulator",
+      "repo_url": "https://github.com/Eglantine-Community/Eglantine/releases",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox"
+      ],
+      "checked": "2026-12-25",
+      "notes": "In stable v1.1.0 (2026-12-20) and the daily builds. PR #981 (RenHDrum integration overhaul) merged 2026-12-13. Header and library are 0.5.0. Windows, Linux, and macOS."
+    },
+    {
+      "id": "greenhat-lichii",
+      "project": "Greenhat-Lichii",
+      "game": "Green Hat Kid (Lichii fork)",
+      "type": "emulator",
+      "repo_url": "https://github.com/K-code-AI/Greenhat-Lichii/releases/tag/build-17",
+      "renhdrum_version": "0.2.1",
+      "integration_status": "integrated",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "pro2",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Lichii fork for Green Hat Kid (Windows x64, build-17); loads renhdrum.dll 0.2.1 (PRs #8, #10, #18, #20). Repository archived since 2026-11-14."
+    },
+    {
+      "id": "fritchii",
+      "project": "Fritchii",
+      "game": "Frontier GREEN HAT BOY ADVENTURE (Lichii fork)",
+      "type": "emulator",
+      "repo_url": "https://github.com/Frizti/Fritchii/releases/tag/fritchii-v6.5",
+      "renhdrum_version": "0.2.1",
+      "integration_status": "pr_open",
+      "features": [
+        "hd-rumble",
+        "dualsense",
+        "xbox"
+      ],
+      "checked": "2026-12-02",
+      "notes": "Lichii fork (fritchii-v6.5, Windows & Linux). PR #4 (RenHDrum 0.2.1) and PR #6 (Switch 2 Pro) are still open."
+    },
+    {
+      "id": "mk8-online",
+      "project": "MK8-online",
+      "game": "Mario Kart 8 Deluxe",
+      "type": "recomp",
+      "repo_url": "https://github.com/Vnnc1/MK8-online",
+      "renhdrum_version": "0.8.0",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: the launcher downloads renhdrum.dll 0.8.0 from the RenHDrum release (SHA-256 pinned). Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "super-odyssey-pc-recomp",
+      "project": "super-odyssey-pc-recomp",
+      "game": "Super Mario Odyssey",
+      "type": "recomp",
+      "repo_url": "https://github.com/Simon3Sarkis/super-odyssey-pc-recomp",
+      "renhdrum_version": "0.7.2",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: vendors the 0.7.2 recomp-c bridge; its README asks for the official 0.7.2 DLL beside the game (Windows). Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "skyward-recomp",
+      "project": "SkywardRecomp",
+      "game": "The Legend of Zelda: Skyward Sword HD",
+      "type": "recomp",
+      "repo_url": "https://github.com/Ramasanjaya22/SkywardRecomp",
+      "renhdrum_version": "0.7.2",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: vendors the 0.7.2 recomp-c bridge; Windows x64 and Linux x86_64 builds embed the prebuilt library. Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "astral-chain-pc",
+      "project": "AstralChain-PC",
+      "game": "Astral Chain",
+      "type": "recomp",
+      "repo_url": "https://github.com/Puddz/AstralChain-PC",
+      "renhdrum_version": "0.7.2",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: vendors the 0.7.2 recomp-c bridge. Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "spr-recomp-project",
+      "project": "SPR-Recomp-Project",
+      "game": "Splatoon Raiders (Switch 2)",
+      "type": "recomp",
+      "repo_url": "https://github.com/Elie-0066/SPR-Recomp-Project",
+      "renhdrum_version": "0.7.2",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: vendors the 0.7.2 recomp-c bridge (Windows). Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "smg2-pc-recomp",
+      "project": "smg2-pc-recomp",
+      "game": "Super Mario Galaxy 2",
+      "type": "recomp",
+      "repo_url": "https://github.com/Lucas-blip-png/smg2-pc-recomp",
+      "renhdrum_version": "0.7.2",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: the installer downloads the 0.7.2 library from the RenHDrum release (SHA-256 pinned); the vendored bridge and header are 0.7.0. Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "fzfr",
+      "project": "FZFr",
+      "game": "FAST Fusion",
+      "type": "recomp",
+      "repo_url": "https://github.com/Mcm190/FZFr",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: vendors the 0.5.0 recomp-c bridge (Windows). Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "veshiru",
+      "project": "Veshiru",
+      "game": "Switch 2 emulator",
+      "type": "emulator",
+      "repo_url": "https://github.com/2archiver/Veshiru",
+      "renhdrum_version": "0.5.0",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: direct C ABI integration built against the 0.5.0 header. Features and hardware testing not recorded here yet."
+    },
+    {
+      "id": "hotel-luigi",
+      "project": "Hotel-Luigi",
+      "game": "Luigi's Mansion 3",
+      "type": "recomp",
+      "repo_url": "https://github.com/Zexyen/Hotel-Luigi",
+      "renhdrum_version": "0.8.0",
+      "integration_status": "integrated",
+      "features": [],
+      "checked": "2026-12-25",
+      "notes": "Source check 2026-12-25: DualSense HD Rumble over USB and Bluetooth (`hd_rumble` setting) per its README; the code and the 0.8.0 header are in its runtime, Zexyen/Affogato. Features and hardware testing not recorded here yet."
+    }
+  ],
+  "excluded_devices": [
+    {
+      "vid_pid": "057E:2073",
+      "name": "Nintendo GameCube Controller",
+      "reason": "Intentionally excluded from support: the core table refuses it (FAMILY_NONE, DEVICE_NO_HD_WRITE); it has no HD Rumble motor, so HD Rumble is disabled to keep it from powering off."
+    }
+  ]
+}

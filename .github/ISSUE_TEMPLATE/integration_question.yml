@@ -1,0 +1,60 @@
+name: Integration Question
+description: Ask a question about integrating RenHDrum into an emulator, engine, or app
+title: "[QUESTION] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for integrating RenHDrum! Do **NOT** include game dumps, copyrighted
+        materials, or proprietary system files. Before opening this issue, please walk
+        through `docs/integration/checklist.md` (the host integration checklist) —
+        most questions turn out to be checklist items.
+
+  - type: input
+    id: host_repo
+    attributes:
+      label: Host repository + commit
+      description: Which project are you integrating RenHDrum into, and at which commit?
+      placeholder: "https://github.com/you/your-host @ 1a2b3c4"
+    validations:
+      required: true
+
+  - type: input
+    id: bridge_version
+    attributes:
+      label: Bridge version
+      description: >
+        Version of the recomp-c bridge you use (see integrations/recomp-c/bridge/),
+        or "none" if you call the C ABI directly, or "native" for a ported implementation.
+      placeholder: "0.7.2"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: check_host
+    attributes:
+      label: Did you run tools/check-host.py?
+      description: The validator compares your bridge files and pinned header/DLL versions against the release.
+      options:
+        - "Yes — clean, no problems reported"
+        - "Yes — it reported problems (paste the output below)"
+        - "No — not available for my host yet"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Your question, context, and logs
+      description: >
+        What you are trying to achieve and where you need guidance. Also include your
+        target language & runtime (C/C++, C#/.NET, Rust), target SDL version, OS &
+        architecture, relevant code snippets (tick loop, audio stream setup, P/Invoke
+        signatures), and any log or check-host.py output.
+      placeholder: |
+        Question:
+        Context (language, SDL version, OS):
+        Logs / snippets:
+    validations:
+      required: true

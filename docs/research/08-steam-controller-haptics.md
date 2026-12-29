@@ -1,8 +1,8 @@
 # Monograph 08: Steam Controller Haptics — SDL3 Transport Analysis & Planned Architecture
 
 > [!IMPORTANT]
-> **Status: Steam Controller (2026) grip audio: experimental support, built from iafx's hardware measurements; trackpads, Steam Deck and the 2015 controller are still research.**  
-> I do not own physical Steam Controller hardware. All hardware-side findings for the 2026 "Triton" controller below were measured by **iafx** (`RenHDrum#5`, `iafx/Lichii`), building on **LiveHaptics** (MIT) for the grip PCM stream, while SDL3 transport details were verified against upstream SDL 3.4.8 source code. Because I cannot test on real hardware, the 2026 grip backend is marked experimental everywhere and relies on community testers to validate pacing and tactile feel.
+> **Status: Steam Controller (2026) grip audio is experimental (built from iafx's measurements). Trackpad tones (`0x83`) and Steam Deck (`0xEA`) are implemented as Experimental in RenHDrum 0.9.0 and off by default. The 2015 controller is still research.**  
+> I do not own physical Steam Controller or Steam Deck hardware. All hardware-side findings for the 2026 "Triton" controller below were measured by **iafx** (`RenHDrum#5`, `iafx/Lichii`), building on **LiveHaptics** (MIT) for the grip PCM stream, while SDL3 transport details were verified against upstream SDL 3.4.8 source code. If you have any of these controllers and want to help validate pacing, loudness, or tactile feel, please send a report using the [controller-test issue form](../../.github/ISSUE_TEMPLATE/controller-test.yml).
 
 ---
 
@@ -87,7 +87,7 @@ Unlike the PlayStation 5 DualSense controller—which exposes a 4-channel 48 kHz
 ## 4. Current Roadblocks & Practical Limitations
 
 1. **No Physical Hardware for Local Testing**: I do not own a 2015 or 2026 Steam Controller, so the experimental 2026 grip support relies on iafx's measurements and community testers for real-hardware validation.
-2. **Steam / Steam Input Contention & PCM Mode Reset**: On Windows, `SDL_hid_open_path` opens a shared handle even while Steam is running (observed by iafx, `RenHDrum#5`; Linux is untested), so exiting Steam may not be required on Windows. However, an active Steam client can reset the controller's PCM mode mid-session (observed by iafx); `renhdrum_valve_grip_mode_tick` refreshes `0x86` `"on"` every 3 s and immediately on `stalled = true` to re-arm PCM mode, while the `recomp-c` bridge also yields to Steam Input virtual stand-in pads.
+2. **Steam / Steam Input Contention & PCM Mode Reset**: On Windows, `SDL_hid_open_path` opens a shared handle even while Steam is running (observed by iafx, `RenHDrum#5`; Linux coexistence has not been measured yet), so exiting Steam may not be required on Windows. However, an active Steam client can reset the controller's PCM mode mid-session (observed by iafx); `renhdrum_valve_grip_mode_tick` refreshes `0x86` `"on"` every 3 s and immediately on `stalled = true` to re-arm PCM mode, while the `recomp-c` bridge also yields to Steam Input virtual stand-in pads.
 3. **Single-Frequency Command per Side (Trackpads Only)**: The one-frequency-per-side constraint applies only to the trackpads (`0x83`) and the 2015 controller (`0x8F`). The 2026 grips play both Low and High HD Rumble bands simultaneously via PCM.
 4. **Direct HID Write Required for Trackpad Tones (`0x83`)**: Stock SDL 3.4.8 blocks `SendJoystickEffect` on Triton, so sending `0x83` trackpad tones requires either a small SDL3 driver patch or direct `hidapi` handle access (grip PCM already uses a second `SDL_hid_open_path` handle).
 5. **Known Limits of the Experimental Grip Implementation**:
@@ -105,7 +105,19 @@ RenHDrum now implements the **2026 Steam Controller ("Triton") grip PCM backend*
 - **Implemented — Triton Grip PCM (`0x86` / `0x88`, Experimental)**:
   - Reuses the 48 kHz dual-band DualSense sine synthesizer (preserving Switch 1 sqrt and Switch 2 L1 amplitude laws), applies the per-band `-5 dB` / `-20 dB` grip gain table, downsamples to 8 kHz (USB) or 4 kHz (dongle / Windows Bluetooth), encodes mu-law G.711, and packs 64-byte `0x88` reports.
   - The host opens a second HID handle via `SDL_hid_open_path`, enables PCM via `0x86`, sends on a steady monotonic timer, stops 100 ms after the last vibration to drain the controller buffer, and falls back to standard SDL rumble after 100 consecutive write errors.
+- **Implemented, Experimental — Steam Controller 2026 Trackpads (`0x83`) & Steam Deck (`0xEA`)**:
+  - Exposed via `renhdrum_valve_tone_create`, `renhdrum_valve_tone_destroy`, `renhdrum_valve_tone_push_half_sample`, `renhdrum_valve_tone_build_report`, and `renhdrum_valve_tone_stop_report`, gated by option row `steam_pad_tones` (default off). If you own either device, please report results with the [controller-test issue form](../../.github/ISSUE_TEMPLATE/controller-test.yml).
+  - **Limits** (`src/valve/tone.rs`): one frequency per side, 250 ms per tone, renewed after 150 ms, at least **30 ms** between packets on the same side for Steam Deck (`0xEA`) and **40 ms** for Steam Controller 2026 trackpads (`0x83`), gain `-23` to `0` dB (Steam Deck level: `min(1, sqrt(al² + ah²))^0.6` to lift light rumble, silent below `0.03`; Trackpad `0x83` keeps linear gain on the high band).
+  - **Steam Controller 2026 Trackpads (`RENHDRUM_VALVE_TONE_TRACKPAD`)**: output report `0x83` (10 bytes), stop report `0x82` (4 bytes), side `0` left / `1` right, high band only, 80–1000 Hz avoiding 160–170, 260–270, and 500–540 Hz. Send on the same HID handle and thread as `0x88`, never padded to 64 bytes.
+  - **Steam Deck (`RENHDRUM_VALVE_TONE_DECK`, `28DE:1205`)**: 65 bytes (`0x00` + 64-byte feature report `0xEA`), in place of normal rumble (`0xEB` drives the same two actuators). For the full packet format, gain curve, Linux `hidraw` guard, and fallback path, see [Monograph 13: Steam Deck Trackpad Haptics](13-steam-deck-haptics.md) and the [Steam Deck integration guide](../integration/steam-deck.md).
 - **Still Research (Not Yet Implemented)**:
   - **Steam Controller 2015 (`0x8F` via Stock SDL3)**: Synthesize 65-byte `ID_TRIGGER_HAPTIC_PULSE` (`0x8F`) feature reports where pulse period $(\text{on} + \text{off}) \approx 1 / f$ and amplitude maps to `dBgain`, dispatched through `SDL_SendJoystickEffect`.
-  - **Steam Controller 2026 Trackpads (`0x83`)**: Optional high-band tone accompaniment avoiding the shell resonance bands noted in Section 3.3.
-  - **Steam Deck (`0xEA`)**: Deferred to a later phase.
+
+---
+
+## Sources
+
+- RenHDrum implementation: [`src/valve/grip.rs`](../../src/valve/grip.rs), [`src/valve/tone.rs`](../../src/valve/tone.rs), [`tests/valve_tone.rs`](../../tests/valve_tone.rs), [`include/renhdrum.h`](../../include/renhdrum.h).
+- Related RenHDrum docs: [Steam Deck integration guide](../integration/steam-deck.md), [SDL3 host guide](../integration/sdl3-host.md), [Monograph 13: Steam Deck Trackpad Haptics](13-steam-deck-haptics.md).
+- Upstream SDL 3.4.8 (`libsdl-org/SDL` tag `release-3.4.8`): [`controller_list.h`](https://github.com/libsdl-org/SDL/blob/release-3.4.8/src/joystick/controller_list.h#L632-L634), [`steam/controller_constants.h`](https://github.com/libsdl-org/SDL/blob/release-3.4.8/src/joystick/hidapi/steam/controller_constants.h#L40-L72), [`steam/controller_structs.h`](https://github.com/libsdl-org/SDL/blob/release-3.4.8/src/joystick/hidapi/steam/controller_structs.h#L72-L233), [`SDL_hidapi_steam.c`](https://github.com/libsdl-org/SDL/blob/release-3.4.8/src/joystick/hidapi/SDL_hidapi_steam.c), [`SDL_hidapi_steam_triton.c`](https://github.com/libsdl-org/SDL/blob/release-3.4.8/src/joystick/hidapi/SDL_hidapi_steam_triton.c), [`SDL_hidapi_steamdeck.c`](https://github.com/libsdl-org/SDL/blob/release-3.4.8/src/joystick/hidapi/SDL_hidapi_steamdeck.c).
+- Hardware measurements and community references: `iafx` (`RenHDrum#5`, `iafx/Lichii`), **LiveHaptics** (MIT) for the Triton grip PCM stream, and **InputPlumber**, **SteamHapticsSinger**, and **PyCab** for Steam Deck `0xEA` side codes.

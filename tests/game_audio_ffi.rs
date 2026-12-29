@@ -212,3 +212,58 @@ fn game_audio_ffi_routing_null_safety_and_pcm_roundtrip() {
         renhdrum_store_destroy(store);
     }
 }
+
+#[test]
+fn speaker_taps_store_sync_silences_taps_and_keeps_game_audio() {
+    use renhdrum::renhdrum_dualsense_dsp_set_target;
+    unsafe {
+        let store = renhdrum_store_create();
+        let dsp = renhdrum_dualsense_dsp_create(100, true);
+        assert_eq!(renhdrum_dualsense_dsp_set_speaker(dsp, 60), RENHDRUM_OK);
+        set_opt(store, "dualsense_speaker_taps", 0);
+        assert_eq!(renhdrum_game_audio_sync_store(dsp, store), RENHDRUM_OK);
+
+        assert_eq!(
+            renhdrum_dualsense_dsp_set_target(dsp, 0.2, 160.0, 0.7, 320.0, 0.2, 160.0, 0.7, 320.0),
+            RENHDRUM_OK
+        );
+        let mut usb4ch = vec![0.0f32; 512 * 4];
+        assert_eq!(
+            renhdrum_dualsense_dsp_fill_f32(dsp, usb4ch.as_mut_ptr(), 512),
+            RENHDRUM_OK
+        );
+        assert!(
+            usb4ch.chunks_exact(4).all(|f| f[1] == 0.0),
+            "speaker taps off via store must silence channel 1"
+        );
+        let motor_peak = usb4ch
+            .chunks_exact(4)
+            .map(|f| f[2].abs().max(f[3].abs()))
+            .fold(0.0f32, f32::max);
+        assert!(motor_peak > 0.05, "motors must stay active");
+
+        // Real game audio still plays when dualsense_speaker_taps=0.
+        let tone: Vec<f32> = (0..512)
+            .map(|i| 0.5 * (TAU * 1500.0 * (i as f64) / 48_000.0).sin() as f32)
+            .collect();
+        assert_eq!(
+            renhdrum_game_audio_push(dsp, 1, RENHDRUM_SND_WEAPON, tone.as_ptr(), 512, 1, 48_000),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_dualsense_dsp_fill_f32(dsp, usb4ch.as_mut_ptr(), 512),
+            RENHDRUM_OK
+        );
+        let ch1_peak = usb4ch
+            .chunks_exact(4)
+            .map(|f| f[1].abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            ch1_peak > 0.2,
+            "game audio must still play, ch1_peak={ch1_peak}"
+        );
+
+        renhdrum_dualsense_dsp_destroy(dsp);
+        renhdrum_store_destroy(store);
+    }
+}

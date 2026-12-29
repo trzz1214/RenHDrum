@@ -1,9 +1,13 @@
 # Integrating RenHDrum with a C# / .NET Host
 
-This guide covers integrating `renhdrum.dll` (Windows), `librenhdrum.so` (Linux `x86_64`, Tier 2), or `librenhdrum.dylib` (macOS `arm64`, Tier 2) into managed C# / .NET applications and emulators (such as Ryujinx forks targeting SDL3).
+This guide covers integrating `renhdrum.dll` (Windows), `librenhdrum.so` (Linux `x86_64` and `arm64`, Tier 2), or `librenhdrum.dylib` (macOS `arm64`, Tier 2) into managed C# / .NET applications and emulators (such as Ryujinx forks targeting SDL3).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
+> **Supported controllers** ([full table](../../README.md#supported-controllers)):
+> - **✅ Supported:** DualSense / DualSense Edge · Switch Pro Controller · Xbox One / Xbox Series
+> - **🧪 Experimental** (feedback welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml)): DualShock 4 · Joy-Con (single, Bluetooth) · Switch 2 Pro Controller (USB, Bluetooth\*) · Joy-Con 2 (Bluetooth\*) · Xbox 360 / XInput two-motor pads · Steam Controller (2026) · Steam Deck · Flydigi Apex 5 series
+>
+> \* The host opens the Bluetooth connection; RenHDrum builds the packets.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -48,12 +52,23 @@ namespace MyEmulator.Input
     internal static partial class RenHDrumNative
     {
         private const string LibName = "renhdrum";
-        private const uint ExpectedVersion = 0x000702; // match include/renhdrum.h RENHDRUM_VERSION
+        private const uint ExpectedVersion = 0x000900; // match include/renhdrum.h RENHDRUM_VERSION
 
         [LibraryImport(LibName)]
         public static partial uint renhdrum_version();
 
-        // Equivalent to RENHDRUM_ABI_COMPATIBLE(v): same major (v >> 16) and DLL >= header
+        [LibraryImport(LibName)]
+        public static partial int renhdrum_check_abi(
+            uint header_version,
+            uint sizeof_config,
+            uint sizeof_settings,
+            uint sizeof_option,
+            uint sizeof_device_info
+        );
+
+        // Equivalent to RENHDRUM_ABI_COMPATIBLE(v): same major (v >> 16) and DLL >= header.
+        // Call renhdrum_check_abi(...) as well when your host binds RenHdcConfig / RenHdcOption / RenHdcDeviceInfo;
+        // see UPGRADING.md for RenHdcConfig byte 47 (xbox_trigger_rumble_off) zero-init requirements.
         public static bool IsAbiCompatible()
         {
             uint v = renhdrum_version();

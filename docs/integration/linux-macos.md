@@ -20,7 +20,7 @@ To build from source, run `cargo build --release` (outputs under `target/release
 
 ### Verify a download
 
-Every release includes `SHA256SUMS.txt` (covering every attached file, sorted by name) and a machine-readable `release-manifest.json` so hosts and build scripts can verify checksums, sizes, and ABI compatibility automatically:
+Every release includes `SHA256SUMS.txt` (covering every library and header asset, sorted by name — excluding SHA256SUMS.txt itself and release-manifest.json) and a machine-readable `release-manifest.json` so hosts and build scripts can verify checksums, sizes, and ABI compatibility automatically:
 
 ```json
 {
@@ -36,12 +36,12 @@ Every release includes `SHA256SUMS.txt` (covering every attached file, sorted by
 
 ## Use the prebuilt release in CI
 
-You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS.txt`. Pin an exact release tag (here `v0.8.1`), never `latest`, so a new release cannot change your build by surprise. Verify the exact asset filename on the GitHub Release page before committing your workflow URL.
+You do not need Rust to use RenHDrum in CI: download the prebuilt library and check it against `SHA256SUMS.txt`. Pin an exact release tag (replace `v0.9.0` below with the release tag you target), never `latest`, so a new release cannot change your build by surprise. Verify the exact asset filename on the GitHub Release page before committing your workflow URL.
 
 ```yaml
 - name: Fetch RenHDrum (prebuilt, pinned)
   run: |
-    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.8.1
+    base=https://github.com/trzz1214/RenHDrum/releases/download/v0.9.0
     curl -fsSLO "$base/librenhdrum-linux-x64.so"   # Linux ARM64: librenhdrum-linux-arm64.so; macOS: librenhdrum.dylib; Windows: renhdrum.dll
     curl -fsSLO "$base/SHA256SUMS.txt"
     sha256sum -c SHA256SUMS.txt --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS.txt --ignore-missing
@@ -70,10 +70,14 @@ KERNEL=="hidraw*", KERNELS=="*054C:0DF2*", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2006", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2007", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2009", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2066", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2067", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="2069", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", KERNELS=="*057E:2006*", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", KERNELS=="*057E:2007*", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", KERNELS=="*057E:2009*", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:2066*", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", KERNELS=="*057E:2067*", MODE="0660", TAG+="uaccess"
 KERNEL=="hidraw*", KERNELS=="*057E:2069*", MODE="0660", TAG+="uaccess"
 ```
 
@@ -90,3 +94,17 @@ On Linux and other Unix systems, `renhdrum-settings.txt` (used by `renhdrum_sett
 ## DualSense audio haptics
 
 For 4-channel 48 kHz USB audio haptics via SDL3 and the Bluetooth audio limitation, see [Known Technical Limitations](architecture.md#4-known-technical-limitations).
+
+## Recomp C bridge on Linux
+
+`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c` builds on Linux; keep `renhdrum_posix.h` beside it and link with `-lpthread -ldl -lm`:
+
+```bash
+gcc -std=c11 -Wall -Wextra -Iinclude -Iintegrations/recomp-c/bridge -c integrations/recomp-c/bridge/renhdrum_recomp_bridge.c
+```
+
+- Put the library beside the executable as `librenhdrum.so` (the bridge finds the folder through `/proc/self/exe`). `renhdrum.ini` is read and written in the same folder.
+- SDL must be a shared library that is already loaded (`libSDL3.so.0` or `libSDL2-2.0.so.0`). With SDL linked statically, the bridge claims no pad and the host keeps its normal rumble.
+- A wired DualSense is matched to its audio device by SDL's container ID, then by the first free device; the Windows lookup has no Linux counterpart.
+- Raw packets need `hidraw` access (rules above). Not tested on a real pad by me.
+- For experimental Steam Deck trackpad tones and the Linux `/dev/hidraw` guard, see [steam-deck.md](steam-deck.md).

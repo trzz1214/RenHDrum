@@ -69,7 +69,7 @@ audio_core Voice Decode Output
 
 `RenHdcTriggerDirector` drives L2 (`side = 0`) and R2 (`side = 1`) independently on top of `TriggerPreset` (Tier 2). Check `renhdrum_store_get(store, "dualsense_hd_triggers", &on)` before applying Tier 2 trigger blocks if your host exposes the `HD Triggers` toggle.
 
-Optional global force level: `renhdrum_trigger_director_set_strength(d, percent)` and `renhdrum_trigger_preset_set_strength(h, percent)` (percent `1..100`, default `100` = unchanged; force only, never timing). The shared bridge reads the `dualsense_trigger_strength` core key (`25 / 50 / 75 / 100 %`) and applies it for you.
+Optional global force level: hosts apply `trigger_strength` (`0..125 %`, step `25`, `0` = Off, default `100`) right before writing the 11-byte DualSense/Apex 5 trigger effect (`renhdrum_trigger_scale_force`) or Xbox trigger level (`renhdrum_trigger_scale_xbox`). For rumble-following triggers (`RenHdcTriTrigger`), hosts can also select the firm force set (`renhdrum_tri_trigger_set_force_set(h, 1)`) and sensitivity (`renhdrum_tri_trigger_set_sensitivity(h, 0..=2)`). Legacy hosts may still use `renhdrum_trigger_director_set_strength(d, percent)` and `renhdrum_trigger_preset_set_strength(h, percent)` (`dualsense_trigger_strength`, marked `RENHDRUM_OPT_LEGACY`).
 
 ### Modes of Use
 - **Direct intent (`renhdrum_trigger_director_intent`)**: host reports semantic intents (`RENHDRUM_INTENT_*` `0..12`, including `RENHDRUM_INTENT_KNOCK = 12`) with `level` in `0.0..=1.0` and monotonic `now_ms`. Direct sustained intents override item inference until released or replaced.
@@ -80,6 +80,19 @@ Optional global force level: `renhdrum_trigger_director_set_strength(d, percent)
 - **150 ms pulse priority & timeout**: event intents (`FIRE`, `EMPTY`, `IMPACT`, `KNOCK`) take priority for `150 ms` (`50 ms` for `KNOCK`), then restore an active sustained intent or emit one `OFF`. If the host stops feeding a sustained intent or pull updates for `> 150 ms`, I emit **one** `OFF` (`[0x05, 0..0]`) and then return `0` on subsequent ticks so the host falls back to Tier 1 (`renhdrum_tri_trigger_update`).
 - **Rumble modulation with 30% floor**: while `CHARGE` or `ENGINE` is active, `renhdrum_trigger_director_game_rumble(d, amp01, now_ms)` modulates trigger strength with hysteresis (on at `0.03`, off below `0.015` for `100 ms`), never dropping below `30%` of the base level.
 - **Menu & quiet release**: `RENHDRUM_INTENT_MENU` and `RENHDRUM_INTENT_QUIET` immediately release both triggers (`L2` and `R2`) and ignore events and item-based inference until the host calls `_intent(..., RENHDRUM_INTENT_NONE, ...)` or another sustained intent.
+
+### Kart racing (`RENHDRUM_ITEM_KART`)
+Equip `RENHDRUM_ITEM_KART` (`7`) on L2 (`side = 0`, item notch, relaxed while held) and R2 (`side = 1`, hop notch when released, steer-weighted drift tension plus Mini/Super/Ultra charge tiers at `0.8 / 2.0 / 3.8 s` while held and moving). The host must call `renhdrum_trigger_director_racing` on every input poll; leaving a race or missing updates for `> 350 ms` releases both triggers immediately. Impact spikes from `renhdrum_trigger_director_game_rumble` trigger a single short jolt on held triggers (max once per `1.2 s`). Force scales with `renhdrum_trigger_director_set_strength` (minimum `1` for active commands, `Off` stays `Off`). On Xbox controllers, poll `renhdrum_trigger_director_tick_xbox` for RT/LT impulse trigger levels.
+
+```c
+renhdrum_trigger_director_item(dir, 0, RENHDRUM_ITEM_KART);
+renhdrum_trigger_director_item(dir, 1, RENHDRUM_ITEM_KART);
+renhdrum_trigger_director_pull(dir, 0, l2, now_ms);
+renhdrum_trigger_director_pull(dir, 1, r2, now_ms);
+renhdrum_trigger_director_racing(dir, steer, accel, in_race, now_ms);
+if (renhdrum_trigger_director_tick(dir, 1, now_ms, out11) == 1) send_ds5_r2(out11);
+if (renhdrum_trigger_director_tick_xbox(dir, 1, now_ms, &rt_lv) == 1) send_xbox_rt(rt_lv);
+```
 
 ---
 
@@ -195,7 +208,7 @@ every 5 ms:  renhdrum_fx_mix(fx, now, game_l, game_r, &out_l, &out_r)
                         `--> renhdrum_trigger_director_intent(d, side, RENHDRUM_INTENT_CHARGE, lvl, now)
 ```
 
-Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(family)`, `renhdrum_fx_destroy`, `renhdrum_fx_play(fx, kind, strength, pan, front, now_ms)`, `renhdrum_fx_loop(fx, loop_kind, level, pan, now_ms)`, `renhdrum_fx_state(fx, flags, now_ms)`, `renhdrum_fx_mix`, `renhdrum_fx_take_trigger_pulse`, `renhdrum_fx_grab(fx, on, level, now_ms)`, `renhdrum_fx_take_trigger_hold`, `renhdrum_fx_gate(fx, key, cooldown_ms, now_ms)`, `renhdrum_fx_settle(fx, key, value, hold_ms, now_ms)`, plus (`0.8.0`) `renhdrum_fx_tone`, `renhdrum_fx_play_curated` and `renhdrum_fx_loop_curated` (see below). Signatures and return codes: [C ABI Reference, section 5g](c-abi-reference.md#5g-synthesized-effects-renhdcfx-v080). `strength` is `0..1`, `pan` is `-1` (left) to `+1` (right), `front` is `-1` (behind) to `+1` (ahead). `play`/`loop` return `RENHDRUM_FX_DROPPED` (not an error) when swallowed by a cooldown, `SUSPEND` or `HANDS_BUSY`. `RENHDRUM_FAMILY_XBOX` keeps only the low band. Preset `RENHDRUM_DEMO_FX_TOUR` (`3`) of `renhdrum_demo_sample` plays every kind once, for a host "Test" button.
+Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(family)`, `renhdrum_fx_destroy`, `renhdrum_fx_play(fx, kind, strength, pan, front, now_ms)`, `renhdrum_fx_loop(fx, loop_kind, level, pan, now_ms)`, `renhdrum_fx_state(fx, flags, now_ms)`, `renhdrum_fx_mix`, `renhdrum_fx_take_trigger_pulse`, `renhdrum_fx_grab(fx, on, level, now_ms)`, `renhdrum_fx_take_trigger_hold`, `renhdrum_fx_gate(fx, key, cooldown_ms, now_ms)`, `renhdrum_fx_settle(fx, key, value, hold_ms, now_ms)`, plus (`0.8.0+`) `renhdrum_fx_tone`, `renhdrum_fx_play_curated` and `renhdrum_fx_loop_curated` (see below). Signatures and return codes: [C ABI Reference, section 5g](c-abi-reference.md#5g-synthesized-effects-renhdcfx-v080). `strength` is `0..1`, `pan` is `-1` (left) to `+1` (right), `front` is `-1` (behind) to `+1` (ahead). `play`/`loop` return `RENHDRUM_FX_DROPPED` (not an error) when swallowed by a cooldown, `SUSPEND` or `HANDS_BUSY`. `RENHDRUM_FAMILY_XBOX` keeps only the low band. Preset `RENHDRUM_DEMO_FX_TOUR` (`3`) of `renhdrum_demo_sample` plays every kind once, for a host "Test" button.
 
 ### One-shot kinds (`RENHDRUM_FX_*`, ids fixed, new ones only appended)
 
@@ -226,14 +239,24 @@ Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(f
 | 22 | `COLLAPSE` | fall / death (strength = amount) |
 | 23 | `BUZZ` | electric / numb |
 | 24 | `LAND_SOFT` | soft landing, small drop |
+| 25 | `STEP_GRASS` | footstep on grass |
+| 26 | `STEP_SAND` | footstep on sand |
+| 27 | `STEP_WATER` | footstep in shallow water |
+| 28 | `STEP_METAL` | footstep on metal grate or plate |
+| 29 | `STEP_WOOD` | footstep on hollow wood |
+| 30 | `STEP_ICE` | footstep on ice |
+| 31 | `STEP_SNOW` | footstep on snow |
+| 32 | `STEP_MUD` | footstep in thick mud |
+| 33 | `STEP_STONE` | footstep on stone |
+| 34 | `IMP_LIGHT_TAP` | short light impact / tap (97.7 Hz) |
 
-`RENHDRUM_FX_KIND_COUNT` is `25`.
+`RENHDRUM_FX_KIND_COUNT` is `35`.
 
 Built-in cooldowns: `HEAL` 600 ms, `PICKUP` 60 ms, `DRY` 200 ms. Repeating the same kind within 2 s softens it (floor 65 %), except `HIT_TAKEN`, `HIT_DEALT`, `SWEEP`, `PICKUP`. At most 12 voices; the oldest is dropped first.
 
 ### Continuous layers (`RENHDRUM_FX_LOOP_*`)
 
-`WIND` (0), `RAIN` (1), `WATER_PRESSURE` (2), `ENGINE` (3, pace follows level), `HEARTBEAT` (4, level = pace), `TENSION` (5, strain / pulling a rope). `level = 0` fades out. They fade in over about 60 ms, out over about 250 ms, and duck to about half while a one-shot plays.
+`WIND` (0), `RAIN` (1), `WATER_PRESSURE` (2), `ENGINE` (3, pace follows level), `HEARTBEAT` (4, level = pace), `TENSION` (5, strain / pulling a rope), `ICE_SLIDE` (6, continuous skating/sliding on ice), `WADE` (7, continuous wading through water), `HAIL` (8, sparse hail pings; synthesized approximation: no measured hail sample exists). `level = 0` fades out. They fade in over about 60 ms, out over about 250 ms, and duck to about half while a one-shot plays.
 
 ### Trigger rules
 
@@ -251,9 +274,13 @@ Triggers only ever get short kicks. With `front > 0.2`, the kinds `THUD, HIT_TAK
 - Gate everything behind one host switch (the reference hosts call it Effects or HD Haptics+). Off must mean the game's own rumble only, unchanged.
 - Use `renhdrum_fx_gate` for host-side cooldowns and `renhdrum_fx_settle` for flickering game flags (up to 64 keys each).
 
-### Effects on other pads (`0.8.0`)
+### Effects on other pads (`0.8.0+`)
 
 The mixed sample goes to whatever sink the pad uses. On Xbox One / Series the same switch also lets the trigger motors kick briefly while the player holds LT / RT and the game hits hard ([xbox.md, section 10](xbox.md#10-trigger-kicks-by-situation-four-motor-pads)); two-motor pads (Xbox 360, DualShock 4) get the effects through the grips only ([xbox.md, section 9](xbox.md#9-two-motor-pads-xbox-360-dualshock-4)). The shared [`recomp-c` bridge](../../integrations/recomp-c/README.md) has the whole path built in (`rh_fx_enable`, `rh_fx_play`, `rh_fx_loop`, `rh_fx_state`, `rh_fx_gate`); reference hosts that attach effects to a game: [Longshot 4.1.0](longshot-4.1.0-changes.md#2-hd-haptics-situation-effects-for-ocarina-of-time).
+
+### Reference profile
+
+For mapping game situations, surface materials, priority buses, amplitude caps, and cooldowns to RenHDrum constants, see [profiles/astro-reference.md](profiles/astro-reference.md).
 
 ### Internal tuning file (unsupported)
 

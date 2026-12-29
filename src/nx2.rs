@@ -29,6 +29,16 @@ pub fn get_nx2_mode() -> i32 {
     NX2_MODE.load(Ordering::Relaxed)
 }
 
+/// DualSense Switch 2 Mode 2 amplitude law: `a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`.
+#[inline]
+pub(crate) fn mode2_amp(a: f32) -> f32 {
+    if a <= 0.001 {
+        0.0
+    } else {
+        (3.5 * (a as f64).powf(0.75)).min(1.0) as f32
+    }
+}
+
 /// Piecewise linear curve matching MapPiecewise / ApplyNx2MapExplicit:
 /// (t, p1) -> (0.10, p2) -> (0.50, p3) -> (1.00, p4)
 pub fn map_piecewise(amp: f32, t: f32, p1: f32, p2: f32, p3: f32, p4: f32) -> f32 {

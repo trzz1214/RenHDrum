@@ -8,7 +8,7 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 > In Eden, yuzu, and PokeDinner derivatives, the host rate-limiting block (`src/hid_core/frontend/emulated_controller.cpp`) swallows micro-timed HD Rumble sub-packets before they reach RenHDrum. I do not ask users to turn on `Accurate Vibration`. Instead the host skips that filter conditionally: only for a pad that RenHDrum is currently driving. Every other pad keeps the host's normal filter. The user changes no setting.
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
+> **Supported Controllers**: `✅ DualSense / DualSense Edge` · `✅ Nintendo Switch Pro Controller` · `✅ Xbox One / Xbox Series` · `🧪 DualShock 4 (experimental)` · `🧪 Joy-Con (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth*, experimental)` · `🧪 Joy-Con 2 (Bluetooth*, experimental)` · `🧪 Xbox 360 and other XInput pads (experimental)` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Steam Deck (experimental)` · `🧪 Flydigi Apex 5 series (experimental)`. (*The host opens the Bluetooth link.)
 
 ---
 
@@ -16,19 +16,21 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000800` | Encoded as `0xMMNNPP` (Major 0, Minor 8, Patch 0). |
+| `RENHDRUM_VERSION` | `0x000900` | Encoded as `0xMMNNPP` (Major 0, Minor 9, Patch 0). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
 | `RENHDRUM_ERR_DECODE_FAILED` | `-3` | Packet decoding or parameter unpacking failed. |
+| `RENHDRUM_ERR_ABI_MISMATCH` | `-4` | `renhdrum_check_abi` found a different major, a newer header, mismatched `RenHdcConfig`/`RenHdcSettings` size, or a DLL whose `RenHdcOption`/`RenHdcDeviceInfo` is smaller than the host header. |
+| `RENHDRUM_ERR_INTERNAL` | `-5` | An unexpected internal error (panic caught at the FFI boundary) occurred inside the core. |
 
 ### Which DLL Works with Which Host
 
 | Host / game build | Compatible `renhdrum.dll` | Behavior |
 |---|---|---|
-| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x`, `0.7.x` and `0.8.x`. |
-| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`, `0.7.x` or `0.8.0` (drop-in) | `0.8.0` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
-| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.7.2` or `0.8.0`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; a `0.6.x` DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x`, `0.7.x`, `0.8.x` and `0.9.x`. |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`–`0.9.0` (drop-in) | `0.9.0` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
+| Built with `0.7.x` or `0.8.x` (TotK, Longshot, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.0`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; an older DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
 
 Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
@@ -78,7 +80,7 @@ typedef struct RenHdSideSample {
 ```c
 int32_t renhdrum_settings_resolve_pure(const RenHdcConfig *config, RenHdcSettings *out_settings);
 ```
-Use this when the host is not Brontide. It reads no IPC shared memory and no flag files; out-of-range values fall back to defaults. A `NULL` config returns the built-in defaults without reading flag files beside the executable (unlike `renhdrum_settings_default`, which reads them).
+Use this when the host is not Brontide. It reads no IPC shared memory and no flag files; out-of-range values fall back to defaults. A `NULL` config gives the built-in defaults; unlike `renhdrum_settings_default` (which also reads the flag files next to the executable when present), this function never reads flag files.
 `renhdrum_settings_resolve` (Brontide) additionally lets `Brontide-App` and flag files override the config.
 
 ## 2c. Settings table
@@ -94,11 +96,13 @@ for (int i = 0; i < n; i++) {
 ```
 
 - `kind` 2 (CHOICE): `choices` is `A|B|C`, the value is the index. `usb_interval_ms` values 0..3 mean 10 / 15 / 20 / 30 ms.
-- `requires_row` (Rust field `requires`; C++20 reserves that word): index of a row that must be non-zero for this row to matter (grey it out otherwise); `link` 1 = USB only, 2 = Bluetooth only.
-- `flags` (`uint32_t` bitmask): `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`) marks a row that is only meaningful when the host has a game-state trigger layer (hosts without one hide it). `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) marks rows that are only meaningful when the host routes per-sound game audio to the controller speaker. Only read `o->flags` when `stride >= offsetof(RenHdcOption, flags) + sizeof(uint32_t)` (an older DLL without the field has a smaller stride; treat `flags` as `0`).
+- `requires_row` (Rust field `requires`; C++20 reserves that word): index of a row in the **original** `renhdrum_options` table that must be non-zero for this row to matter (grey it out otherwise); `link` 1 = USB only, 2 = Bluetooth only. If your app hides any rows from the displayed list, remap `requires_row` to the new index, and handle child rows explicitly when their parent row is hidden (this bug appeared in emulator UI code such as Eglantine PR #1322).
+- `flags` (`uint32_t` bitmask): `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`) marks a row that is only meaningful when the host has a game-state trigger layer (hosts without one hide it). `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) marks rows that are only meaningful when the host routes per-sound game audio to the controller speaker. `RENHDRUM_OPT_LEGACY` (`4u`) marks legacy rows kept in the table for older hosts and saved files (`dualsense_trigger_strength`, `flydigi_triggers`); new hosts hide them. Only read `o->flags` when `stride >= offsetof(RenHdcOption, flags) + sizeof(uint32_t)` (an older DLL without the field has a smaller stride; treat `flags` as `0`).
 - `renhdrum_store_set` clamps to `[min, max]`; an unknown key returns `RENHDRUM_ERR_INVALID_ARG`. Never rename a key after release.
 - `switch_bt_mode` 0 (Detailed) writes level 4 + `hd_rumble_experimental_bt_fast = true`; 1 (Compatible) writes level 4 + false.
-- `renhdrum_store_is_recommended`: true when every value equals its default. Keys with no `RenHdcConfig` field (`gain`, `low_boost`, `dualsense_hd_triggers`, `dualsense_trigger_strength`, `dualsense_game_sounds`, `dualsense_game_sounds_volume`, `dualsense_game_sounds_preset`, `dualsense_snd_*`, `xbox_*`) are host/core-table settings: read them with `renhdrum_store_get` (and sync game-audio keys with `renhdrum_game_audio_sync_store`).
+- `renhdrum_store_is_recommended`: true when every value equals its default. Keys with no `RenHdcConfig` field (`gain`, `low_boost`, `dualsense_hd_triggers`, `dualsense_trigger_strength`, `dualsense_game_sounds`, `dualsense_game_sounds_volume`, `dualsense_game_sounds_preset`, `dualsense_snd_*`, `ds4_*`, `flydigi_triggers`, `steam_pad_tones`, `trigger_strength`, `trigger_sensitivity`, `xbox_*` except `xbox_trigger_rumble` which maps to `xbox_trigger_rumble_off`) are host/core-table settings: read them with `renhdrum_store_get` (and sync game-audio keys with `renhdrum_game_audio_sync_store`).
+- `renhdrum_options` currently exposes `49` rows (indices `0..48`).
+- `devices` bitmask: `1` Switch, `2` DualSense, `4` Xbox, `8` Steam, `16` DualShock 4, `32` Flydigi. The three common rows (`enable_hd_rumble`, `gain`, `low_boost`) set bits `1 | 2 | 4 | 8 | 16 | 32` (`63`). `flydigi_triggers` (index 46, CHOICE `Off|Rumble only|Light|Medium|Strong`, default `4` = Strong, flags `RENHDRUM_OPT_NEEDS_GAME_LAYER | RENHDRUM_OPT_LEGACY`) uses device bit `32`. `trigger_strength` (index 47, INT `0..125`, step `25`, default `100`) and `trigger_sensitivity` (index 48, CHOICE `Low|Normal|High`, default `1`, tier `1`, `requires_row = 47`) use bits `2 | 4 | 32` (`38`).
 - `RenHdcStore` is not thread-safe; the host keeps it on one thread.
 
 ## 3. Stateless Encoders
@@ -109,7 +113,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000800` (for `0.8.0`).
+Returns the integer library version `0x000900` (for `0.9.0`).
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -118,7 +122,7 @@ void renhdrum_set_nx2_mode(int32_t mode);
 Sets the Switch 2 vibration translation mode:
 - `mode == 2`: Switch 2 translation active. Call when receiving guest Switch 2 vibration commands (e.g. `nn::hid::IHidServer` Command 214 `SendVibrationValuesInMode`).
   - **Sony DualSense**: Automatically applies the fixed Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`, no EQ) across all Switch 2 games before DSP synthesis (keeping the 5.3 ms slot peak-hold, 4 ms smoothing, and 0.8 output ceiling).
-  - **Nintendo Switch Pro Controller 1**: Automatically applies the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.026, P2 = 0.170, P3 = 0.570, P4 = 0.975`), silencing micro-vibrations at or below `0.004` instead of lifting them, with an initial +20% (1.2x) onset boost for 25 ms on low frequencies below 150 Hz.
+  - **Nintendo Switch Pro Controller 1**: Automatically applies the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.030, P2 = 0.240, P3 = 0.570, P4 = 0.975`), silencing micro-vibrations at or below `0.004` instead of lifting them, with an initial +20% (1.2x) onset boost for 25 ms on low frequencies below 150 Hz.
   - **Microsoft Xbox One S**: Maps amplitudes through the same Pro curve (`PRO_DEFAULT`, `T = 0.004`, without the 1.2x boost) and then passes them to the Switch 1 four-motor converter.
 - `mode == 0`: Classic Switch 1 mode. Amplitudes pass through 100% untouched and bit-exact. Call when running classic Switch 1 games or standard vibration commands.
 
@@ -152,6 +156,49 @@ int32_t renhdrum_amfm_pack_three(
 );
 ```
 Packs three 5-bit low-band and high-band amplitude samples into a 32-bit `FormatThree` word.
+
+### Stateless AM/FM & Crisp Helpers
+```c
+int32_t renhdrum_amfm_game_amplitude(int32_t code, float *out_amp);
+int32_t renhdrum_amfm_code(float game_amp);
+int32_t renhdrum_amfm_freq7(int32_t high, float freq);
+int32_t renhdrum_amfm_amp7(float game_amplitude);
+int32_t renhdrum_amfm_preset_code(int32_t high, int32_t freq7);
+
+int32_t renhdrum_amfm_pack_three_7bit(
+    int32_t high, int32_t is_fm, int32_t value7,
+    int32_t lo1, int32_t hi1, int32_t lo2, int32_t hi2,
+    uint32_t *out_val
+);
+int32_t renhdrum_amfm_pack_two_14bit(
+    int32_t high, int32_t freq7, int32_t amp7,
+    int32_t other0, int32_t lo1, int32_t hi1,
+    uint32_t *out_val
+);
+int32_t renhdrum_amfm_pack_two_14bit_level(
+    int32_t high, int32_t freq7, float game_amplitude,
+    int32_t other0, int32_t lo1, int32_t hi1,
+    uint32_t *out_val
+);
+int32_t renhdrum_amfm_pack_two_14bit_reach(
+    int32_t high, int32_t freq7, float game_amplitude,
+    int32_t reach_code, float other_amplitude,
+    int32_t lo1, int32_t hi1,
+    uint32_t *out_val
+);
+int32_t renhdrum_amfm_is_three_sample_side(const uint8_t *in_bytes4);
+
+float renhdrum_crisp_slot_gain(int32_t slots_since_onset);
+int32_t renhdrum_crisp_apply(
+    const RenHdSideSample *s, float gain,
+    RenHdSideSample *out_sample, int32_t *out_capped
+);
+int32_t renhdrum_crisp_shape_slot(
+    int32_t *slots_since_onset, const RenHdSideSample *s,
+    RenHdSideSample *out_sample, int32_t *out_onset, int32_t *out_capped
+);
+```
+Low-level stateless Switch AM/FM quantization, multi-sample packet packing, and crisp-note onset shaping helpers (used internally by `RenHdcEngine` and available for custom host pipelines).
 
 ---
 
@@ -252,6 +299,28 @@ int32_t renhdrum_dualsense_dsp_fill_f32(RenHdcDualSenseDsp *dsp, float *out_inte
 ```
 Fills `out_interleaved_4ch` with interleaved 4-channel 48 kHz float samples (Channels 0 & 1 = Audio left/right; Channels 2 & 3 = Haptics left/right). `out_interleaved_4ch` must hold `frame_count * 4` floats.
 
+### Sound-shaped haptics (`renhdrum_touch_look` / `renhdrum_dualsense_dsp_touch_*`)
+```c
+typedef struct RenHdcTouchInfo {
+    float low;
+    float hz;
+    int32_t tail_ms;
+    int32_t hit_ms;
+    float sound;
+    float grain;
+} RenHdcTouchInfo;
+int32_t renhdrum_touch_look(const float *x, size_t n, RenHdcTouchInfo *out);
+int32_t renhdrum_dualsense_dsp_touch_hit(RenHdcDualSenseDsp *dsp, const RenHdcTouchInfo *info, int32_t wait_ms, float fixed);
+int32_t renhdrum_dualsense_dsp_touch_push(RenHdcDualSenseDsp *dsp, int32_t id, const float *x, size_t n);
+void renhdrum_dualsense_dsp_touch_reset(RenHdcDualSenseDsp *dsp);
+```
+Shapes DualSense motor haptics (channels 2 and 3, covering USB `fill_f32` and Bluetooth `0x32`/`0x36`) from the accompanying mono 48 kHz sound clips while keeping channels 0 and 1 untouched. When these functions are not called, DSP output is bit-for-bit unchanged. Steam Controller grip handles ignore them.
+
+- **`renhdrum_touch_look`**: measures one mono 48 kHz clip (up to the first 0.6 s) and writes its acoustic summary to `out`. Call once per sound clip when queued (cache by checksum); never call on the audio mixing thread. Returns `RENHDRUM_OK` (0) or `RENHDRUM_ERR_NULL_PTR`.
+- **`renhdrum_dualsense_dsp_touch_hit`**: starts a voice on both actuators (up to 4 concurrent voices; a 5th replaces the oldest). `wait_ms` (clamped `0..2000`) is how long to wait for native rumble before fading out; `fixed > 0` plays at a fixed level without native rumble (non-finite or negative values are treated as `0`). Returns a positive voice id, `0` if silent/invalid or on a grip handle, or `RENHDRUM_ERR_NULL_PTR`.
+- **`renhdrum_dualsense_dsp_touch_push`**: appends mono 48 kHz samples to an active voice's fixed 8192-sample ring buffer (zero runtime allocation). Pre-push at least 1024 samples before `fill_f32` / `build_bt36_report` drains them. Returns the count of samples accepted, `0` if `id` is unknown/finished or the queue is full, or `RENHDRUM_ERR_NULL_PTR`.
+- **`renhdrum_dualsense_dsp_touch_reset`**: clears all active voices, queues, and smoothing state. Null-safe.
+
 ### `renhdrum_valve_grip_dsp_create` / `renhdrum_valve_grip_build_report` (experimental)
 ```c
 RenHdcDualSenseDsp *renhdrum_valve_grip_dsp_create(int32_t volume_percent, bool crisp_notes);
@@ -313,20 +382,26 @@ int32_t renhdrum_xbox_rumble_resend(RenHdcXboxRumble *rumble);
 ```
 Marks the last values as unsent, so the next `tick` returns `1` again. Use it when the send failed.
 
+### `renhdrum_xbox_rumble_set_trigger_rumble`
+```c
+int32_t renhdrum_xbox_rumble_set_trigger_rumble(RenHdcXboxRumble *rumble, bool enabled);
+```
+Enables or disables LT/RT trigger rumble on this converter (`true` by default). When disabled, `out_motors4[2..4]` stay `0` (without folding into the grip motors); disabling mid-pulse emits one zero trigger update on the next `tick`. Also controlled via `RenHdcConfig::xbox_trigger_rumble_off` (`false` = enabled) and the `xbox_trigger_rumble` settings store key.
+
 ---
 
 ## 5c. Switch 2 Pro Controller HD Rumble 2 (`RenHdcPro2`, experimental)
 
-> **🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental).** Frequency law measured on a real Switch 2 Pro Controller by `101Leafy` (`Frizti/Fritchii#6`), packet layout from `ndeadly` (`switch2_controller_research`) and `BlueRetro` (Apache-2.0), and 15 ms BLE pacing from `NS2Pro-Bridge-Windows` (MIT). I do not own the controller, so feedback from anyone who has one is welcome.
+> **🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental).** Sample encoding matches Switch 2 console USB captures (`ndeadly/switch2_controller_research`) and `nxnative` PR #1349 (JakePre, MIT); acoustic frequency verification above 511 from `DanielZhangyc/smbw-mobile` (`docs/ns2-pro-haptics.zh-CN.md`), packet framing from `BlueRetro` (`sw2.h`, Jacques Gagnon, Apache-2.0), and 15 ms BLE pacing from `NS2Pro-Bridge-Windows` (MIT). I do not own the controller, so feedback from anyone who has one is welcome.
 
-Packs both HD Rumble bands (`al`/`fl`, `ah`/`fh`) into 64-byte USB output reports (`0x02`) carrying three 5 ms samples per side under `0x70 | tid`, with a configurable amplitude ceiling (`RENHDRUM_PRO2_AMP_CEILING_DEFAULT = 450`, `0` selects the default, clamped to `1023`). When `renhdrum_set_nx2_mode(2)` is active, amplitudes pass through the Switch 2 Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`) before scaling to the ceiling.
+Packs both HD Rumble bands (`al`/`fl`, `ah`/`fh`) into 64-byte USB output reports (`0x02`) carrying three 5 ms samples per side under `0x70 | tid`, with a configurable combined amplitude ceiling (`RENHDRUM_PRO2_AMP_CEILING_DEFAULT = 1002`, the console's own `0.98` limit; pass `450` for the ceiling SDL and Linux use, `0` selects the default, clamped to `1023`). Amplitude encoding is linear with the console's `0.98` factor in all modes (no DualSense `mode2_amp` curve); both bands together are capped at `0.98` and then scaled down together to `amp_ceiling`.
 
 Constants:
 - `RENHDRUM_PRO2_REPORT_SIZE` (`64`)
 - `RENHDRUM_PRO2_PERIOD_US` (`15000`)
 - `RENHDRUM_PRO2_VID` (`0x057E`)
 - `RENHDRUM_PRO2_PID` (`0x2069`)
-- `RENHDRUM_PRO2_AMP_CEILING_DEFAULT` (`450`)
+- `RENHDRUM_PRO2_AMP_CEILING_DEFAULT` (`1002`)
 
 ```c
 RenHdcPro2 *renhdrum_pro2_create(uint16_t amp_ceiling);
@@ -339,7 +414,7 @@ int32_t renhdrum_pro2_build_report(RenHdcPro2 *h, int64_t now_us, uint8_t *out_r
 int32_t renhdrum_pro2_silent_report(RenHdcPro2 *h, uint8_t *out_report64);
 ```
 
-- **Host send loop (USB via SDL)**: send the 64-byte block via `SDL_SendGamepadEffect` / `SDL_SendJoystickEffect` on patched SDL (patch `0003`, `SDL_hidapi_switch2.c`). Poll `renhdrum_pro2_build_report` roughly every 5 ms using a monotonic microsecond clock `now_us`; the core returns `1` only once every 15 ms (`RENHDRUM_PRO2_PERIOD_US`) when a report is due, emits three silent packets when vibration stops (or after 2 s with no pushes), and then returns `0` until vibration resumes.
+- **Host send loop (USB via SDL)**: send the 64-byte block via `SDL_SendGamepadEffect` / `SDL_SendJoystickEffect` on patched SDL (patch `0003`, `SDL_hidapi_switch2.c`). Poll `renhdrum_pro2_build_report` roughly every 5 ms using a monotonic microsecond clock `now_us`; the core returns `1` only once every 15 ms (`RENHDRUM_PRO2_PERIOD_US`) when a report is due, emits three silent packets when vibration stops (or after 1 s with no pushes), and then returns `0` until vibration resumes.
 - **Bluetooth**: send bytes 1..32 of the report after a `0x00` byte (33 bytes) to the vibration characteristic (handle `0x0012`, write without response), every 15 ms, latest wins, but always deliver the silent reports. SDL has no Switch 2 Bluetooth yet (`libsdl-org/SDL#15963`), so the host must own the BLE link.
 - **Virtual-joystick `SendEffect` bridge (Brontide-NS2 / Longshot pattern)**: when the host owns the transport itself (BLE GATT in Brontide-NS2, or WinUSB in Longshot), expose the controller as an SDL virtual joystick (`SDL_AttachVirtualJoystick`) with `SDL_VirtualJoystickDesc::SendEffect` implemented. Inside `SendEffect`, accept only `size == 64 && data[0] == 0x02` (return `SDL_Unsupported()` / `false` otherwise), copy the payload under a tiny dedicated lock with **no** WinRT, `WriteFile`, or SDL calls inside the callback, set a short raw-mode timeout (e.g. 100 ms), and count 3 stop writes when all samples have zero amplitude so silent reports are never dropped. A dedicated writer thread takes the buffered bytes after releasing that lock and sends either the 33-byte `0x00` packet (BLE) or the 64-byte `0x02` report (USB). On the RenHDrum side, probe once on attach with `renhdrum_pro2_silent_report` via `SDL_SendJoystickEffect` (falling back to standard rumble if rejected) and always call `SDL_SendJoystickEffect` outside any driver lock.
 - **Report layout (`0x02`, 64 bytes, from `src/nintendo2/pro2.rs`)**: bytes 33..63 are zero.
@@ -347,13 +422,41 @@ int32_t renhdrum_pro2_silent_report(RenHdcPro2 *h, uint8_t *out_report64);
   | Byte(s) | Content |
   |---|---|
   | 0 | `0x02` |
-  | 1 | `0x70 \| tid` (`tid` = 4-bit counter, +1 per report; the high nibble `7` was measured by 101Leafy, meaning unconfirmed) |
+  | 1 | `0x40 \| (count << 4) \| tid` (`0x70 \| tid` for 3 samples; `tid` = 4-bit counter, +1 per report) |
   | 2..6, 7..11, 12..16 | left side, 3 samples of 5 bytes (oldest first, 5 ms slots) |
-  | 17 | `0x70 \| tid` (same value as byte 1) |
+  | 17 | `0x40 \| (count << 4) \| tid` (same value as byte 1) |
   | 18..22, 23..27, 28..32 | right side, 3 samples of 5 bytes |
 
-  Each 5-byte sample is a 40-bit little-endian value of four 10-bit fields (`encode_sample`): bits 0..9 high-band frequency code, bits 10..19 high-band amplitude, bits 20..29 low-band frequency code, bits 30..39 low-band amplitude. Frequency code = `round(96 * log2(hz / 10))`, clamped to `0..=511` (higher codes not measured). Amplitude = normalised amplitude scaled linearly to `0..=ceiling` (default 450, max 1023). Per byte: `b0 = hf[7:0]`; `b1 = ha[5:0] << 2 | hf[9:8]`; `b2 = lf[3:0] << 4 | ha[9:6]`; `b3 = la[1:0] << 6 | lf[9:4]`; `b4 = la[9:2]`.
+  Each 5-byte sample is a 40-bit little-endian value of four 10-bit fields (`encode_sample`), **low band first**: bits 0..9 low-band frequency code, bits 10..19 low-band amplitude, bits 20..29 high-band frequency code, bits 30..39 high-band amplitude. Frequency code maps `110 * 2^((code - 333) / 96)` (96 steps/octave, clamped to `9.935..=16034` Hz, nearest code in Hz, `0..=1023`). Amplitude is linear with the console's `0.98` factor across all modes; if `low + high > 1.0`, both are scaled by `0.98 / (low + high)`, and if the combined codes exceed `amp_ceiling` (default `1002`, max `1023`), both are scaled down together keeping their ratio.
 - **`renhdrum_pro2_silent_report`**: fills `out_report64` with a zero-amplitude `0x02` report and increments `tid` (used for probing `SDL_SendGamepadEffect` / `SDL_SendJoystickEffect` on open and sending 3 stop packets on shutdown or disable).
+
+---
+
+## 5c-2. Joy-Con 2 (experimental, 0.9.0)
+
+`renhdrum_joycon2_create(is_right, amp_ceiling)` makes a handle for one Joy-Con 2 (`RENHDRUM_JOYCON2_PID_RIGHT` `0x2066`, `RENHDRUM_JOYCON2_PID_LEFT` `0x2067`); free it with `renhdrum_joycon2_destroy`. The sample encoding, amplitude ceiling, 15 ms pacing and three silent stop packets are the ones of `renhdrum_pro2_*`.
+
+- **`renhdrum_joycon2_push_half_sample`**: push both sides of the game's vibration; the handle keeps its own side only.
+- **`renhdrum_joycon2_set_solo(h, true)`**: this Joy-Con is the player's only one. It plays the stronger side of each band, and the sum of both bands stays within the ceiling.
+- **`renhdrum_joycon2_build_report`**: poll about every 5 ms. Returns `1` when the 33 bytes must be sent.
+- **`renhdrum_joycon2_silent_report`**: a packet without vibration, for probing on open and for three stop packets on close.
+- **Packet (33 bytes)**: byte 0 is `0x00`, bytes 1..16 are one block (`0x70 | sequence`, then three 5-byte samples, oldest first), bytes 17..32 repeat the same block. The first 17 bytes are a complete packet: write only those when the link cannot carry 33 bytes (ATT MTU below 36). Some third-party pads ignore the 17-byte form, so keep 33 as the default.
+- **Bluetooth only**: the host owns the link and writes the packet without response to the vibration characteristic (right `FA19B0FB-CD1F-46A7-84A1-BBB09E00C149`, left `289326CB-A471-485D-A8F4-240C14F18241`). SDL refuses raw packets for these pads over USB, so use the normal rumble there.
+- **`RENHDRUM_DEVICE_JOYCON2`** in `RenHdcDeviceInfo::flags` tells a Joy-Con 2 from the Switch 2 Pro Controller; both have family `RENHDRUM_FAMILY_SWITCH2`. Never send this packet to `057E:2073`.
+
+---
+
+## 5c-3. Tones on Valve pads (experimental, 0.9.0)
+
+`renhdrum_valve_tone_create(kind)` returns NULL for an unknown kind; free the handle with `renhdrum_valve_tone_destroy`. On the Steam Controller (2026) they add to the grip rumble. On the Steam Deck they drive the same two actuators as `SDL_RumbleGamepad`, so run one or the other, never both.
+
+- **`renhdrum_valve_tone_push_half_sample`**: push each side's vibration, as for the other pads.
+- **`renhdrum_valve_tone_build_report(h, now_us, out65)`**: poll about every 5 ms and call it again until it returns `0`. Any other positive value is the exact number of bytes to send, never padded.
+- **`renhdrum_valve_tone_stop_report(h, is_right, out65)`**: the packet that stops one side. Send both sides when you close the pad.
+- **Limits**: one frequency per side, 250 ms per tone, renewed after 150 ms, at least 30 ms (Steam Deck) or 40 ms (Steam Controller) between two packets of one side, gain -23 to 0 dB. The core builds tone and stop commands only, never a settings command.
+- **`RENHDRUM_VALVE_TONE_TRACKPAD`** (`28DE:1302`, `1303`, `1304`): output report `0x83` (10 bytes) or `0x82` to stop (4 bytes), side `0` left, `1` right, high band only, 80 to 1000 Hz without 160-170, 260-270 and 500-540 Hz. Do not send it through the dongle (`1304`) while grip audio plays. Send it on the HID handle and thread that also send the grip report `0x88`, and never pad it: SDL turns a 64-byte effect into a feature report.
+- **`steam_pad_tones`**: option row (default off) that hosts read before they push samples for either kind.
+- **`RENHDRUM_VALVE_TONE_DECK`** (`28DE:1205`): 65 bytes, a leading `0x00` and the 64-byte feature report `0xEA`; side `0` is left, `1` is right, 100 to 1000 Hz. Plays the stronger band and changes band only when the other one is 1.25 times stronger. Send it with `SDL_SendJoystickEffect`: SDL accepts it from `preview-3.5.2` on, older versions refuse it. While Steam runs, a game may see only the Steam Input stand-in pad (unverified).
 
 ---
 
@@ -365,14 +468,69 @@ One VID/PID table for every host, so hosts do not each keep their own list.
 #define RENHDRUM_ABI_COMPATIBLE(v) /* same major (v >> 16), DLL >= header */
 int32_t renhdrum_device_classify(uint16_t vid, uint16_t pid, RenHdcDeviceInfo *out);
 const char *renhdrum_claim_status_text(int32_t code);
+int32_t renhdrum_check_abi(uint32_t header_version, uint32_t sizeof_config, uint32_t sizeof_settings,
+                           uint32_t sizeof_option, uint32_t sizeof_device_info);
+#define RENHDRUM_CHECK_ABI() /* renhdrum_check_abi(RENHDRUM_VERSION, sizeof of the 4 structs) */
+int32_t renhdrum_report_write(const char *path);
 ```
+
+- **`renhdrum_report_write(path)`**: writes a plain-text bug-report file (DLL version, ABI major, `sizeof` of the shared structs, OS/arch, the supported-device table, and the names of override flags marked `set`/`unset`). It never contains the user name, machine name, serial numbers, environment values or personal paths. Returns `RENHDRUM_OK`, `RENHDRUM_ERR_NULL_PTR` (`path == NULL`) or `RENHDRUM_ERR_INVALID_ARG` (empty or unwritable path). Used by `tools/renhdrum-doctor` and the Lab Bench `R` report.
+
+- **`RENHDRUM_CHECK_ABI()`**: call it right after loading the DLL (before any other call). Returns `RENHDRUM_OK` when the major matches, the header is not newer than the DLL, `sizeof(RenHdcConfig)` and `sizeof(RenHdcSettings)` equal the DLL's, and the DLL's `sizeof(RenHdcOption)` and `sizeof(RenHdcDeviceInfo)` are greater than or equal to the host's (so future releases can append fields to those self-describing/strided structs without breaking older hosts). Returns `RENHDRUM_ERR_ABI_MISMATCH` (`-4`) otherwise, including when the DLL is smaller than the host header, and writes the reason to stderr. On a negative result refuse the DLL (report `RENHDRUM_CLAIM_ABI_MISMATCH`).
 
 - **Version check**: at load time test `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())`; if false, report `RENHDRUM_CLAIM_ABI_MISMATCH` and do not call further.
 - **`renhdrum_device_classify`**: set `out->struct_size = sizeof(RenHdcDeviceInfo)` first. Returns `RENHDRUM_OK` for a known family, `RENHDRUM_CLAIM_UNSUPPORTED_DEVICE` (`1`) when the family is `RENHDRUM_FAMILY_NONE` (`out` is still filled), `RENHDRUM_ERR_NULL_PTR` for `out == NULL`, `RENHDRUM_ERR_INVALID_ARG` when `struct_size < 16` (nothing written).
 - **`RENHDRUM_DEVICE_NO_HD_WRITE`**: never send HD Rumble packets to this pad. `057E:2073` (GameCube controller) powers off when it receives them. `2008` is SDL's virtual combined Joy-Con pair (`RENHDRUM_DEVICE_COMBINED_JOYCON`). Microsoft `045E` is matched by VID alone (any PID), as the recomp bridge does, so only call the function for a device the host already opened as a gamepad. Steam `28DE:1302/1303/1304` carry `RENHDRUM_DEVICE_EXPERIMENTAL` and `steam_grip_format` 8 / 9 / 9.
 - **`renhdrum_claim_status_text`**: static NUL-terminated English text with the fix for codes `0..8` (`RENHDRUM_CLAIM_*`); any other code gives `"Unknown status."`. Never NULL, no allocation. The host fills codes 2 to 6 itself (the core opens no device).
 
-## 5d-2. Flydigi Apex 5 reports (unreleased, experimental)
+### Supported-device table and capabilities
+
+```c
+#define RENHDRUM_ACTUATOR_NONE 0
+#define RENHDRUM_ACTUATOR_LRA_HD 1     /* Switch 1 HD Rumble */
+#define RENHDRUM_ACTUATOR_LRA_HD2 2    /* Switch 2 HD Rumble 2 */
+#define RENHDRUM_ACTUATOR_VCM 3        /* DualSense voice-coil */
+#define RENHDRUM_ACTUATOR_ERM 4        /* Xbox / DS4 / X360 eccentric rotating mass */
+#define RENHDRUM_ACTUATOR_VALVE_LRA 5  /* Steam 2026 grip LRA */
+#define RENHDRUM_CAP_USB (1u << 0)
+#define RENHDRUM_CAP_BT (1u << 1)
+#define RENHDRUM_CAP_HD_RUMBLE (1u << 2)
+#define RENHDRUM_CAP_AUDIO_HAPTICS (1u << 3)
+#define RENHDRUM_CAP_ERM_4MOTOR (1u << 4)
+#define RENHDRUM_CAP_ERM_2MOTOR (1u << 5)
+#define RENHDRUM_CAP_ADAPTIVE_TRIGGERS (1u << 6)
+#define RENHDRUM_CAP_SPEAKER (1u << 7)
+#define RENHDRUM_CAP_EXPERIMENTAL (1u << 8)
+#define RENHDRUM_CAP_HW_VERIFIED (1u << 9)
+typedef struct RenHdcSupportedDevice {
+    uint16_t vid;
+    uint16_t pid;               /* 0 = any PID for this VID (e.g. Microsoft Xbox 0x045E) */
+    int32_t family;             /* RENHDRUM_FAMILY_* */
+    int32_t actuator;           /* RENHDRUM_ACTUATOR_* */
+    uint32_t capabilities;      /* RENHDRUM_CAP_* bitmask */
+    const char *name;           /* static NUL-terminated English name */
+} RenHdcSupportedDevice;
+const RenHdcSupportedDevice *renhdrum_supported_devices(int32_t *out_count, int32_t *out_stride);
+uint32_t renhdrum_device_capabilities(uint16_t vid, uint16_t pid);
+```
+
+- **`renhdrum_supported_devices`**: static table of every pad the core drives, in the same stride-table shape as the options table. `out_count` / `out_stride` are optional (NULL is a no-op); the returned pointer is never NULL, points at static data and stays valid for the life of the process (no allocation, nothing to free). Each row carries `vid`, `pid` (`0` = any PID of that VID, e.g. Microsoft `045E`), `family`, `actuator`, `capabilities` and a static English `name`. The pad the core refuses (`057E:2073` GameCube) is not listed, so a host can build its device picker straight from this table.
+- **`renhdrum_device_capabilities(vid, pid)`**: the `RENHDRUM_CAP_*` bitmask of that pad from the table; `0` when the pad is not supported. A row with `pid == 0` matches any PID of its VID.
+
+  | Flag | Meaning |
+  |---|---|
+  | `RENHDRUM_CAP_USB` | works over wired USB |
+  | `RENHDRUM_CAP_BT` | works over Bluetooth |
+  | `RENHDRUM_CAP_HD_RUMBLE` | HD Rumble / HD Rumble 2 packets |
+  | `RENHDRUM_CAP_AUDIO_HAPTICS` | audio-driven haptics (DualSense voice coil, Steam grip) |
+  | `RENHDRUM_CAP_ERM_4MOTOR` | four ERM motors (Xbox style) |
+  | `RENHDRUM_CAP_ERM_2MOTOR` | two ERM motors (DS4 / Xbox 360) |
+  | `RENHDRUM_CAP_ADAPTIVE_TRIGGERS` | variable trigger resistance |
+  | `RENHDRUM_CAP_SPEAKER` | onboard speaker |
+  | `RENHDRUM_CAP_EXPERIMENTAL` | support not fully verified yet |
+  | `RENHDRUM_CAP_HW_VERIFIED` | verified on real hardware |
+
+## 5d-2. Flydigi Apex 5 reports (experimental, 0.9.0)
 
 ```c
 int32_t renhdrum_flydigi_rumble_report(const uint16_t *motors4, uint8_t *out_report32);
@@ -453,11 +611,16 @@ void renhdrum_trigger_director_pull(RenHdcTriggerDirector *d, uint8_t side, floa
 void renhdrum_trigger_director_ammo(RenHdcTriggerDirector *d, uint8_t side, int32_t n);
 void renhdrum_trigger_director_game_rumble(RenHdcTriggerDirector *d, float amp01, uint32_t now_ms);
 void renhdrum_trigger_director_set_strength(RenHdcTriggerDirector *d, int32_t percent);
+void renhdrum_trigger_director_racing(RenHdcTriggerDirector *d, float steer, int8_t accel, bool in_race, uint32_t now_ms);
 int32_t renhdrum_trigger_director_tick(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint8_t *out11);
+int32_t renhdrum_trigger_director_tick_xbox(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint16_t *out_level);
 ```
-- `side`: `0 = L2`, `1 = R2`. Intents `RENHDRUM_INTENT_*` (`0..12`, including `12 = RENHDRUM_INTENT_KNOCK`), item kinds `RENHDRUM_ITEM_*` (`0..6`).
+- `side`: `0 = L2`, `1 = R2`. Intents `RENHDRUM_INTENT_*` (`0..12`, including `12 = RENHDRUM_INTENT_KNOCK`), item kinds `RENHDRUM_ITEM_*` (`0..7`, including `7 = RENHDRUM_ITEM_KART`).
 - `renhdrum_trigger_director_set_strength`: global force multiplier for both triggers (`1..100` percent, `100` = unchanged; force only, never timing). The `recomp-c` bridge reads `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`) and calls this automatically.
+- `renhdrum_trigger_director_racing`: reports kart racing state (`steer` in `-1..1`, `accel`: `-1 = unknown`, `0 = off`, `1 = held`, `in_race`, `now_ms`) every input poll when either side uses `RENHDRUM_ITEM_KART`. Null-safe.
 - `tick` returns `1` when `out11` has a preset update (including one-shot `OFF`), `0` when idle/unchanged (host uses Tier 1 `renhdrum_tri_trigger_update`), or `< 0` on error.
+- `renhdrum_trigger_director_tick_xbox`: writes a new Xbox impulse trigger level (multiple of `655`, scaled by strength) for an `RENHDRUM_ITEM_KART` side and returns `1`; returns `0` when unchanged or the side is not `RENHDRUM_ITEM_KART`, or `< 0` on null pointer / invalid side.
+- `renhdrum_trigger_owner_set(d, side, owner)`: `int32_t renhdrum_trigger_owner_set(RenHdcTriggerDirector *d, uint8_t side, int32_t owner);` chooses who drives the DualSense trigger of `side` (`0` = L2, `1` = R2). `owner` is `RENHDRUM_TRIGGER_OWNER_RENHDRUM` (`0`, default) or `RENHDRUM_TRIGGER_OWNER_EXTERNAL` (`1`). With `EXTERNAL`, `renhdrum_trigger_director_tick` returns `0` for that side (no `0x21` / `0x25` / `0x26` effect and no one-shot Off), so the game's own adaptive trigger coexists; HD haptics and the speaker keep running. Returns `RENHDRUM_OK`, `RENHDRUM_ERR_NULL_PTR` (`d == NULL`) or `RENHDRUM_ERR_INVALID_ARG` (side `> 1` or owner not `0` / `1`). The recomp bridge exposes it as `rh_trigger_external(side, on)`.
 
 ### Controller Speaker Game Audio (`renhdrum_game_audio_*`)
 ```c
@@ -469,6 +632,7 @@ int32_t renhdrum_game_audio_headphones(RenHdcDualSenseDsp *dsp, int32_t plugged)
 - Sound classes `RENHDRUM_SND_NONE` (`0`) and `RENHDRUM_SND_DEVICE..DRIFT` (`1..10`); modes `RENHDRUM_SND_OFF/PAD/BOTH` (`0..2`).
 - `renhdrum_game_audio_route(dsp, store, cls)` returns a bitmask of `RENHDRUM_ROUTE_MAIN` (`1`) and `RENHDRUM_ROUTE_PAD` (`2`); either `dsp` or `store` may be `NULL`. Call `renhdrum_game_audio_sync_store` when store settings change so `push` and `route(..., NULL, ...)` stay in sync.
 - `renhdrum_game_audio_push` is a live-streaming API: each voice holds a ~170 ms ring buffer (`8192` samples at 48 kHz, overwriting older samples when full) and expires 100 ms after its last push. Do not push an entire multi-second sound in one call (only the tail will remain); instead, pace chunks against a steady clock (~5 ms ticks with ~40 ms of pre-buffer) and pass a unique `voice_id` per playback instance.
+- `int32_t renhdrum_dualsense_dsp_play_material(RenHdcDualSenseDsp *dsp, int32_t material, float level);` (0.9.0+, experimental): one short recorded sound (`RENHDRUM_MATERIAL_*`, `level` `0..1`) on the speaker. Returns `1` = started, `0` = silent (option `dualsense_material_sounds` off, which is the default, speaker off, or a game sound playing), `< 0` on error.
 - See `include/renhdrum.h` for exact per-function thread-safety and locking contracts (`push` allocates zero heap memory after the first push).
 
 ### BARS / BWAV Sound Classifier (`RenHdcSoundTable`)
@@ -500,8 +664,8 @@ int32_t renhdrum_fx_mix(RenHdcFx *fx, uint32_t now_ms, const RenHdSideSample *ga
 ```
 
 - `renhdrum_fx_create`: `NULL` on failure.
-- `renhdrum_fx_play`: one-shot, `kind` is `RENHDRUM_FX_*` (`0..24`, `RENHDRUM_FX_KIND_COUNT` = `25`). `strength` `0..1`, `pan` `-1..+1`, `front` `-1` (behind) to `+1` (ahead). Returns a voice id `>= 0`, `RENHDRUM_FX_DROPPED` (swallowed by a cooldown, suspend or busy hands; not an error), or `< 0` on error (unknown kind is `RENHDRUM_ERR_INVALID_ARG`).
-- `renhdrum_fx_loop`: continuous layer, `loop_kind` is `RENHDRUM_FX_LOOP_*` (`0..5`, `RENHDRUM_FX_LOOP_COUNT` = `6`). `level` `0` fades out; call again to change level or pan.
+- `renhdrum_fx_play`: one-shot, `kind` is `RENHDRUM_FX_*` (`0..34`, `RENHDRUM_FX_KIND_COUNT` = `35`). `strength` `0..1`, `pan` `-1..+1`, `front` `-1` (behind) to `+1` (ahead). Returns a voice id `>= 0`, `RENHDRUM_FX_DROPPED` (swallowed by a cooldown, suspend or busy hands; not an error), or `< 0` on error (unknown kind is `RENHDRUM_ERR_INVALID_ARG`).
+- `renhdrum_fx_loop`: continuous layer, `loop_kind` is `RENHDRUM_FX_LOOP_*` (`0..8`, `RENHDRUM_FX_LOOP_COUNT` = `9`). `level` `0` fades out; call again to change level or pan.
 - `renhdrum_fx_state`: report `RENHDRUM_FX_STATE_*` flags (`SUSPEND`, `HANDS_BUSY`, `UNDERWATER`, `HARD_MUTE`) every frame.
 - `renhdrum_fx_mix`: call once per 5 ms on the output thread. `game_l` / `game_r` may be `NULL` (silence).
 
@@ -546,10 +710,28 @@ void renhdrum_tri_trigger_destroy(RenHdcTriTrigger *h);
 void renhdrum_tri_trigger_note_action(RenHdcTriTrigger *h, uint32_t now_ms);
 int32_t renhdrum_tri_trigger_update_xbox(RenHdcTriTrigger *h, uint32_t now_ms, uint8_t depth,
     float amp_low, float freq_low, float amp_high, float freq_high, bool fresh, uint16_t *out_level);
+int32_t renhdrum_tri_trigger_set_xbox_enabled(RenHdcTriTrigger *h, bool enabled);
+int32_t renhdrum_trigger_scale_force(const uint8_t *in11, int32_t percent, uint8_t *out11);
+uint16_t renhdrum_trigger_scale_xbox(uint16_t level, int32_t percent);
+int32_t renhdrum_tri_trigger_set_force_set(RenHdcTriTrigger *h, int32_t set);
+int32_t renhdrum_tri_trigger_set_sensitivity(RenHdcTriTrigger *h, int32_t level);
 ```
-One `RenHdcTriTrigger` per trigger (the vibration-reactive trigger state machine from DualSense, since `0.6`). `renhdrum_tri_trigger_update_xbox` is the Xbox variant, called instead of `renhdrum_tri_trigger_update`: pass how far the trigger is pulled (`depth` `0..255`) and the game's rumble for that side. It always writes the trigger-motor level (`0..65535`, steps of 655) to `out_level` and returns `1` when the level changed, `0` when it did not, `< 0` on error. `renhdrum_tri_trigger_note_action` tells the state machine the player is pressing another button (call it every tick while held, before `update`, on the same clock): a press that started after the trigger was held mutes new pulses while held and for 500 ms after.
+One `RenHdcTriTrigger` per trigger (the vibration-reactive trigger state machine from DualSense, since `0.6`). `renhdrum_tri_trigger_update_xbox` is the Xbox variant, called instead of `renhdrum_tri_trigger_update`: pass how far the trigger is pulled (`depth` `0..255`) and the game's rumble for that side. It always writes the trigger-motor level (`0..65535`, steps of 655) to `out_level` and returns `1` when the level changed, `0` when it did not, `< 0` on error. `renhdrum_tri_trigger_set_xbox_enabled` turns this reactive Xbox trigger output on or off (`true` by default, backing the `xbox_reactive_triggers` store option); when off, `update_xbox` writes `0` (returning `1` once if previously non-zero) without affecting DualSense `renhdrum_tri_trigger_update`. `renhdrum_tri_trigger_note_action` tells the state machine the player is pressing another button (call it every tick while held, before `update`, on the same clock): a press that started after the trigger was held mutes new pulses while held and for 500 ms after. `renhdrum_tri_trigger_set_force_set` selects the pulse force table (`0` = standard `2/3, 3, 4`; `1` = firm `5/6, 6, 7`). `renhdrum_tri_trigger_set_sensitivity` selects detection sensitivity (`0` = Low `1.4x`, `1` = Normal `1.0x`, `2` = High `0.7x`) on the sharp/impact/heavy thresholds only. `renhdrum_trigger_scale_force` scales only the force encoded in an 11-byte DualSense trigger effect (`percent` clamped to `0..=125`; `0` writes Off, `100` copies `in11`, in-place `in11 == out11` supported). `renhdrum_trigger_scale_xbox` scales an Xbox trigger motor level by `percent` (clamped to `0..=125`), keeping multiples of `655` on grid.
 
 Only use it with four-motor pads; a two-motor pad has no trigger motor to drive.
+
+For stateless named Xbox trigger-motor shapes (starting points for hand tuning, all outputting multiples of `655` and returning `0` from `age_ms >= 3000`):
+
+```c
+#define RENHDRUM_XTRG_BOW_TENSION     0 /* 25 % * clamp(pull01, 0, 1); NaN -> 0 */
+#define RENHDRUM_XTRG_BOW_RELEASE     1 /* 60 % for 25 ms */
+#define RENHDRUM_XTRG_WEAPON_DETENT   2 /* 60 % for 25 ms */
+#define RENHDRUM_XTRG_SPRING_COIL     3 /* 8-12 Hz pulses (10 Hz, 50 % duty) at 15 % */
+#define RENHDRUM_XTRG_JETPACK_VACUUM  4 /* slow swell up to 12 %, non-zero before cap */
+#define RENHDRUM_XTRG_CONTINUOUS_GRIP 5 /* 10 % fading linearly to 0 over 2000 ms */
+int32_t renhdrum_xbox_trigger_effect(int32_t effect, float pull01, uint32_t age_ms, uint16_t *out_level);
+```
+Returns `RENHDRUM_OK`, `RENHDRUM_ERR_INVALID_ARG` for an unknown `effect`, or `RENHDRUM_ERR_NULL_PTR` when `out_level` is `NULL`.
 
 ---
 
@@ -587,11 +769,13 @@ Xbox Direct mode (store key `xbox_mode` = `1`), one handle per pad. Both calls r
 
 ```c
 int32_t renhdrum_dualsense_dsp_set_speaker(RenHdcDualSenseDsp *dsp, int32_t percent);
+int32_t renhdrum_dualsense_dsp_set_game_speaker(RenHdcDualSenseDsp *dsp, int32_t on);
 int32_t renhdrum_dualsense_dsp_build_bt_report(RenHdcDualSenseDsp *dsp, uint8_t buffer_length, uint8_t *out_report142);
 int32_t renhdrum_dualsense_dsp_build_bt36_report(RenHdcDualSenseDsp *dsp, const uint8_t *state47_or_null, uint8_t seq, uint8_t *out_report398);
 ```
 - `renhdrum_dualsense_dsp_set_speaker`: controller speaker level `0..100` percent (USB channel 1 and Bluetooth `0x36` Opus); `0` = off. `RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT` (`60`) is the HD Haptics+ level. Call it on Bluetooth too.
-- `renhdrum_dualsense_dsp_build_bt_report`: Bluetooth output report `0x32` (`RENHDRUM_DS5_BT_REPORT_SIZE` = `142` bytes), one per `RENHDRUM_DS5_BT_PERIOD_NS`. Used with HD Haptics+ off.
+- `renhdrum_dualsense_dsp_set_game_speaker`: non-zero lets real game audio (`renhdrum_game_audio_*`) play while the speaker level is `0`, keeping synthesized taps and material sounds off; `0` = off (default). Headphones still mute game audio. Safe before or after `renhdrum_dualsense_dsp_set_speaker(dsp, 0)`. Returns `RENHDRUM_OK` or `RENHDRUM_ERR_NULL_PTR`.
+- `renhdrum_dualsense_dsp_build_bt_report`: Bluetooth output report `0x32` (`RENHDRUM_DS5_BT_REPORT_SIZE` = `142` bytes), one per `RENHDRUM_DS5_BT_PERIOD_NS`. Used with HD Haptics+ off. Pass `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT` (`64` in `0.9.0`, matching `0x36`; was `0xFF`) for lower delay, or `0xFF` for the older buffer.
 - `renhdrum_dualsense_dsp_build_bt36_report`: combined Bluetooth report `0x36` (`RENHDRUM_DS5_BT36_REPORT_SIZE` = `398` bytes: rumble, adaptive triggers and one Opus speaker frame). `state47_or_null` is a 47-byte effect block (`NULL` leaves the triggers untouched). Returns `1` = send `out_report398`, `0` = nothing to send (rumble and triggers idle for 2 s), `< 0` on error.
 
 ```c
@@ -637,6 +821,12 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 - `renhdrum_pro2_push_half_sample`
 - `renhdrum_pro2_build_report`
 - `renhdrum_pro2_silent_report`
+- `renhdrum_joycon2_push_half_sample`
+- `renhdrum_joycon2_build_report`
+- `renhdrum_joycon2_silent_report`
+- `renhdrum_valve_tone_push_half_sample`
+- `renhdrum_valve_tone_build_report`
+- `renhdrum_valve_tone_stop_report`
 - `renhdrum_demo_sample`
 - All stateless encoders (`renhdrum_encode_*`, `renhdrum_amfm_*`, `renhdrum_crisp_*`)
 
@@ -645,7 +835,7 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 ## Upgrading from 0.5 to 0.6
 
 1. **Replace `include/renhdrum.h` and `renhdrum.dll` together.** Check compatibility at load time with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` (same major `v >> 16`, `DLL >= header`).
-2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.8 list and checklist.
+2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.9.0 list and checklist.
 3. **All new 0.6 functions are optional.** Load them by name if you use them:
    - Adaptive trigger presets: `renhdrum_trigger_preset_create` / `destroy` / `set` / `tick`
    - Switch 2 Pro HD Rumble 2 (experimental): `renhdrum_pro2_create` / `destroy` / `push_half_sample` / `build_report` / `silent_report`
@@ -675,4 +865,14 @@ API only grew: every `0.6.x` and `0.7.x` export keeps its signature, so a host b
 3. **Two-motor pads**: `renhdrum_xbox_rumble_create_motors(is_bluetooth, 2)` for DualShock 4, Xbox 360 and pads without trigger motors (section 5h); options `ds4_enabled` / `ds4_strength`.
 4. **Switch 2 curve for Pro Controller (Mode 2)**: `0.030 / 0.240 / 0.570 / 0.975`; small rumble is clear again, strong hits stay at the `0.7.1` level. Xbox (the four-motor translation) follows the same curve.
 5. **Linux ARM64**: `librenhdrum.so` for `arm64`.
-6. `RENHDRUM_VERSION` is `0x000800`.
+6. `RENHDRUM_VERSION` was `0x000800`.
+
+### New in 0.9.0
+
+API only grew: every `0.6.x`, `0.7.x` and `0.8.x` export keeps its signature, so hosts built for `0.6` or newer take `0.9.0` as a drop-in.
+
+1. **Shared trigger strength and sensitivity**: `renhdrum_trigger_scale_force`, `renhdrum_trigger_scale_xbox`, `renhdrum_tri_trigger_set_force_set` (`0` standard / `1` firm), `renhdrum_tri_trigger_set_sensitivity` (`0` Low / `1` Normal / `2` High), `RENHDRUM_OPT_LEGACY` (`4u`, marking `dualsense_trigger_strength` and `flydigi_triggers`), and option rows `trigger_strength` (index 47, `0..=125 %`, step `25`, default `100`) and `trigger_sensitivity` (index 48, `Low|Normal|High`, default `1`, requires `47`).
+2. **New experimental controllers**: Joy-Con 2 (`renhdrum_joycon2_*`, section 5c-2), Steam Deck and Steam Controller (2026) trackpad tones (`renhdrum_valve_tone_*`, section 5c-3; option `steam_pad_tones`), and Flydigi Apex 5 (`renhdrum_flydigi_*`, section 5d-2; `RENHDRUM_FAMILY_FLYDIGI`).
+3. **Device capabilities & ABI check**: `renhdrum_supported_devices`, `renhdrum_device_capabilities`, `renhdrum_check_abi` / `RENHDRUM_CHECK_ABI()` (`RENHDRUM_ERR_ABI_MISMATCH = -4`), `RENHDRUM_ERR_INTERNAL = -5`, and `renhdrum_report_write`.
+4. **HD Haptics+ extensions**: 35 one-shot effects (`RENHDRUM_FX_STEP_*`, `RENHDRUM_FX_IMP_LIGHT_TAP`) and 9 continuous layers (`ICE_SLIDE`, `WADE`, `HAIL`), `RENHDRUM_ITEM_KART` (`renhdrum_trigger_director_racing`, `renhdrum_trigger_director_tick_xbox`), `renhdrum_trigger_owner_set`, `renhdrum_xbox_trigger_effect` (`RENHDRUM_XTRG_*`), `renhdrum_dualsense_dsp_play_material` (`dualsense_material_sounds`), `dualsense_speaker_taps` / `dualsense_speaker_taps_volume`, `xbox_trigger_rumble` / `xbox_reactive_triggers`, and sound-shaped DualSense haptics (`RenHdcTouchInfo`, `renhdrum_touch_look`, `renhdrum_dualsense_dsp_touch_*`, `renhdrum_dualsense_dsp_set_game_speaker`).
+5. **Defaults & transport**: Switch 2 Pro / Joy-Con 2 `RENHDRUM_PRO2_AMP_CEILING_DEFAULT` raised from `450` to `1002` (ratio-preserving linear `0.98` encoding), DualSense speaker route `0x38` (louder than `0x30`), DualSense Bluetooth `0x32` default buffer `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64` (compile-time macro), and `RENHDRUM_VERSION` is `0x000900`.

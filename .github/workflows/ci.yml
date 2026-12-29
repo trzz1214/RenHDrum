@@ -33,10 +33,25 @@ jobs:
       - name: Check comment hygiene
         shell: bash
         run: |
-          if grep -rniE "plan [0-9]+|Table [0-9]+[A-Z]? #|DECISIONS [0-9]|owner test" src include; then
+          if grep -rniE "plan [0-9]+|Table [0-9]+[A-Z]? #|DECISIONS [0-9]|owner test" src include tests; then
             echo "Private plan/table references found; replace them with technical rationale or a public source." >&2
             exit 1
           fi
+
+      - name: Validate compatibility.json
+        if: runner.os == 'Linux'
+        run: python3 tests/check_compatibility_json.py
+
+      - name: Guard C ABI declarations and struct layout
+        if: runner.os == 'Linux'
+        run: |
+          python3 tools/check-abi-guard.py
+          python3 tools/check-abi-guard.py --tu-kiem
+          gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude -fsyntax-only tests/c/abi_layout.c
+
+      - name: Compile recomp-C bridge (Linux, gcc -Werror)
+        if: runner.os == 'Linux'
+        run: gcc -std=c11 -Wall -Wextra -Werror -Iinclude -Iintegrations/recomp-c/bridge -c integrations/recomp-c/bridge/renhdrum_recomp_bridge.c -o /dev/null
 
       - name: Check code formatting
         run: cargo fmt --all --check
@@ -140,29 +155,63 @@ jobs:
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL tests\c\header_check.c
-          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\minimal_tick_loop.c
-          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\fx_mix_loop.c
-          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\flydigi_apex5.c
-          cl.exe /nologo /W4 /WX /Iinclude /TP /c /Fo:NUL tests\c\header_check.cpp
+          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL tests\c\header_check.c || exit /b 1
+          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\minimal_tick_loop.c || exit /b 1
+          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\fx_mix_loop.c || exit /b 1
+          cl.exe /nologo /W4 /WX /Iinclude /c /Fo:NUL examples\c\flydigi_apex5.c || exit /b 1
+          cl.exe /nologo /W4 /WX /Iinclude /TP /c /Fo:NUL tests\c\header_check.cpp || exit /b 1
 
       - name: Recomp-C bridge check (Windows MSVC, /W4 /WX)
         if: runner.os == 'Windows'
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          cl.exe /nologo /W4 /WX /Iinclude /Iintegrations\recomp-c\bridge /c /Fo:NUL integrations\recomp-c\bridge\renhdrum_recomp_bridge.c
+          cl.exe /nologo /W4 /WX /Iinclude /Iintegrations\recomp-c\bridge /c /Fo:NUL integrations\recomp-c\bridge\renhdrum_recomp_bridge.c || exit /b 1
+
+      - name: Surface rules build and test (Windows MSVC, /W4 /WX)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl.exe /nologo /W4 /WX /Iinclude /Iintegrations\recomp-c\surface integrations\recomp-c\surface\test_rh_surface.c integrations\recomp-c\surface\rh_surface.c /Fe:surface_test.exe || exit /b 1
+          .\surface_test.exe || exit /b 1
+
+      - name: Host-template build and test (Windows MSVC, /W4 /WX)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl.exe /nologo /W4 /WX /Iinclude /Iintegrations\recomp-c\bridge /Iintegrations\recomp-c\host-template integrations\recomp-c\host-template\test_host_template.c integrations\recomp-c\host-template\host_renhdrum.c integrations\recomp-c\bridge\renhdrum_recomp_bridge.c /Fe:host_template_test.exe || exit /b 1
+          .\host_template_test.exe || exit /b 1
+
+      - name: Set up Python (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Recomp-C bridge and tooling self-tests (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set "CC=clang.exe"
+          where clang.exe >NUL 2>&1 || if exist "C:\Program Files\LLVM\bin\clang.exe" set "CC=C:\Program Files\LLVM\bin\clang.exe"
+          python integrations\recomp-c\tests\fx_bridge_check.py --cc "%CC%" --dll target\release\renhdrum.dll || exit /b 1
+          python integrations\recomp-c\tests\multi_pad_bridge_check.py --cc "%CC%" || exit /b 1
+          python tools\pack-bridge.py --tu-kiem || exit /b 1
+          python tools\check-host.py --tu-kiem || exit /b 1
 
       - name: Compile and run C example (Windows MSVC)
         if: runner.os == 'Windows'
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          cl.exe /nologo /Iinclude examples\c\minimal_tick_loop.c /link /LIBPATH:target\release renhdrum.dll.lib /out:minimal_tick_loop.exe
-          copy target\release\renhdrum.dll .
-          .\minimal_tick_loop.exe
-          cl.exe /nologo /Iinclude examples\c\fx_mix_loop.c /link /LIBPATH:target\release renhdrum.dll.lib /out:fx_mix_loop.exe
-          .\fx_mix_loop.exe
+          cl.exe /nologo /Iinclude examples\c\minimal_tick_loop.c /link /LIBPATH:target\release renhdrum.dll.lib /out:minimal_tick_loop.exe || exit /b 1
+          copy target\release\renhdrum.dll . || exit /b 1
+          .\minimal_tick_loop.exe || exit /b 1
+          cl.exe /nologo /Iinclude examples\c\fx_mix_loop.c /link /LIBPATH:target\release renhdrum.dll.lib /out:fx_mix_loop.exe || exit /b 1
+          .\fx_mix_loop.exe || exit /b 1
 
   msrv:
     name: MSRV (1.87)
@@ -176,3 +225,35 @@ jobs:
 
       - name: Check all targets with MSRV
         run: cargo check --all-targets
+
+  changelog-gate:
+    name: Changelog gate (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require CHANGELOG.md when src/ or include/ changes
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ ",${PR_LABELS}," == *",no-changelog,"* ]]; then
+            echo "PR carries the 'no-changelog' label; changelog gate skipped."
+            exit 0
+          fi
+          changed=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+          if printf '%s\n' "$changed" | grep -qE '^(src|include)/'; then
+            if printf '%s\n' "$changed" | grep -qxF 'CHANGELOG.md'; then
+              echo "OK: CHANGELOG.md updated alongside src/ or include/ changes."
+            else
+              echo "FAIL: this PR changes src/ or include/ but leaves CHANGELOG.md untouched." >&2
+              echo "Add an entry to CHANGELOG.md, or apply the 'no-changelog' label." >&2
+              exit 1
+            fi
+          else
+            echo "OK: no src/ or include/ changes; changelog not required."
+          fi

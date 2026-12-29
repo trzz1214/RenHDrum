@@ -1,5 +1,5 @@
 /* DualSense Bluetooth test: combined report 0x36 (rumble + adaptive triggers) vs old 0x32.
-   Plan 119 step 4. Pair the DualSense over Bluetooth (NOT USB), run, then answer:
+   Pair the DualSense over Bluetooth (NOT USB), run, then answer:
    (a) 0x36: does it vibrate, do the triggers kick? (b) compared with 0x32: weak / medium / good?
    (c) any stutter or dropouts?
    Pattern: 1 s on / 1 s off, 160 Hz low band, both triggers held half way. 10 s each phase. */

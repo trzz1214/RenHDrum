@@ -28,19 +28,31 @@ Rules that prevent most setup issues:
 
 ## 3. Which controller?
 
-| Controller | USB cable | Bluetooth | What you feel |
-|---|:---:|:---:|---|
-| DualSense (and DualSense Edge) | yes | yes | Rumble + built-in speaker + L2/R2 trigger kicks (**HD Haptics+**) |
-| Switch Pro Controller | yes | yes | Full HD Rumble |
-| Xbox One / Series | yes | yes | HD Rumble translated to 4 motors (grips + triggers) |
-| Steam Controller (2026) | yes | yes | Grips only, experimental |
-| 🧪 Switch 2 Pro Controller | 🧪 | 🧪 (Brontide-NS2 only) | HD Rumble 2, experimental |
+**✅ Supported** means I play with it and tuned it by hand. **🧪 Experimental** means it's built from protocol documentation, shared measurements and automated tests, and I'd love feedback from people who own one.
 
-Switch 2 Pro: USB HD Rumble 2 works in Brontide-NS2 and Longshot (and other recomp ports when their SDL3 includes patch `0003` + libusb). Bluetooth works in Brontide-NS2 only (Windows 11 recommended — Windows 10 Bluetooth writes take 50–60 ms, making rumble coarser — and close Steam completely). I do not own one, so if you have one, run **Test rumble** in Brontide-NS2, press **Copy report**, and paste it into the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) (see Section 7).
+| Controller | What you feel | Connection | Status |
+|---|---|---|---|
+| DualSense, DualSense Edge | Both notes, plus the built-in speaker and triggers that react to the game | USB, Bluetooth | ✅ Supported |
+| DualShock 4 | Rhythm and strength on two motors | USB, Bluetooth | 🧪 Experimental |
+| Switch Pro Controller | Full HD Rumble | USB, Bluetooth | ✅ Supported |
+| Joy-Con | Full HD Rumble on a single Joy-Con, standard rumble on a joined pair | Bluetooth | 🧪 Experimental |
+| Switch 2 Pro Controller | HD Rumble 2: both notes, over a wider range | USB, Bluetooth* | 🧪 Experimental |
+| Joy-Con 2 | HD Rumble 2, each side on its own | Bluetooth* | 🧪 Experimental |
+| Xbox One, Xbox Series | Rhythm and strength on four motors, including LT and RT | USB, Bluetooth | ✅ Supported |
+| Xbox 360 and other XInput pads | Rhythm and strength on two motors | USB, receiver | 🧪 Experimental |
+| Steam Controller (2026) | Both notes in each grip. Trackpads can add high notes (off by default, not over the receiver) | USB, receiver, Bluetooth | 🧪 Experimental |
+| Steam Deck | One note per side through the trackpads (off by default) | Built in | 🧪 Experimental |
+| Flydigi Apex 5 series | Rhythm and strength in the grips, plus force triggers | USB, 2.4 GHz receiver | 🧪 Experimental |
+
+<sub>* The emulator or port opens the Bluetooth connection itself. RenHDrum gives it the data to send. The Steam Controller grips and the Flydigi Apex 5 were tried on real controllers by the people who helped add them, iafx and victoria4dx.</sub>
+
+Switch 2 Pro: USB HD Rumble 2 works in Brontide-NS2 and Longshot (and other recomp ports when their SDL3 includes patch `0003` + libusb). Bluetooth works in Brontide-NS2 only (Windows 11 recommended — Windows 10 Bluetooth writes take 50–60 ms, making rumble coarser — and close Steam completely).
 
 **Try a USB cable first.** It is the simplest and most tested path. Once USB works, try Bluetooth.
 
-Not supported yet: **Joy-Con 2**, **Steam Controller (2015)** and **Steam Deck** (still in research).
+Own one of the 🧪 controllers? Play for a few minutes and share how it feels using the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) (see Section 7).
+
+Not supported yet: **Steam Controller (2015)** and the **DualShock 4 speaker**.
 
 ## 4. Setup, step by step
 
@@ -62,7 +74,7 @@ If you see **`"Motors: no RenHDrum"`**, HD Rumble is switched on in the menu, **
 1. **Check the toggle.** Open Controls, make sure **HD Rumble** is turned on, and press **Test vibration** if available.
 2. **Check that you are on a supported build.** Use a build from the website or Official Longshot **`v3.1.0`+** / **`nightly-681`+**, not a plain upstream emulator with a loose DLL dropped in.
 3. **Check where `renhdrum.dll` is.** It must sit right next to the game `.exe` (not in a `Launcher` folder and not in `mods`). Re-read `INSTALL.txt` in the package if you moved files.
-4. **Close remapping software.** Quit DS4Windows, DSX, and Steam (or disable Steam Input).
+4. **Close remapping software.** If there is no vibration or **detailed rumble / HD Haptics does not run** (only plain buzz or stops), quit **DS4Windows**, DSX, and **Steam** (or disable **Steam Input** for the game). They can intercept the controller or override haptics mode.
 5. **Test over a USB cable.** If Bluetooth does not vibrate yet, verify USB works first.
 6. **Check for an older build / version mismatch.** An Official Longshot build made for RenHDrum `0.4.0` refuses a newer `renhdrum.dll` and shows `"Motors: no RenHDrum"`. Update to **`v3.1.0`+** / **`nightly-681`+** (or use the website build), and never copy an older `renhdrum.dll` over a newer build.
 7. **Vibrates on USB but weaker than over Bluetooth (DualSense)?** Check the Windows volume of "DualSense Wireless Controller" and set it to 100 %, not muted (see Section 4).
@@ -110,7 +122,7 @@ Experimentally, yes (see Section 3). USB HD Rumble 2 works in Brontide-NS2 and L
 Most likely the Windows volume of "DualSense Wireless Controller" is below 100 % or muted. Over USB it also scales the vibration. See Section 4.
 
 **What about Steam Controller (2015) and Steam Deck?**
-Both are still in research and not supported yet. Experimental grip haptics currently exist only for the 2026 Steam Controller.
+Steam Controller (2015) is still in research and not supported yet. Steam Deck (`28DE:1205`) has experimental trackpad tones that replace the normal rumble, off by default (experimental; SDL accepts the 65-byte `0xEA` report from `preview-3.5.2` onward; [details](integration/steam-deck.md)). Feedback from Steam Deck owners is welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml). Experimental grip haptics exist for the 2026 Steam Controller, with trackpad tones off by default.
 
 **Can I turn off or soften the DualSense speaker sound and L2/R2 trigger kicks?**
 Yes. Switch **Rumble type** from **HD Haptics+** to **HD Haptics** in the HD Rumble settings to keep the detailed voice-coil rumble without speaker taps, game sounds, or trigger kicks. If you only want softer game-aware triggers while keeping **HD Haptics+** on, lower **Trigger strength** (`25% / 50% / 75% / 100%`).
@@ -119,4 +131,4 @@ Yes. Switch **Rumble type** from **HD Haptics+** to **HD Haptics** in the HD Rum
 No. There is no extra driver or virtual sound card to install -- the Opus encoder and Bluetooth packet builder are built directly into `renhdrum.dll`.
 
 **Why does DS4Windows or Steam Input break HD Rumble?**
-Those tools hide your physical controller behind a virtual Xbox pad, so RenHDrum can no longer see the DualSense or Switch Pro hardware. Close them before starting the game.
+Those tools hide your physical controller behind a virtual Xbox pad or intercept HID/haptics reports, so RenHDrum cannot drive detailed rumble or DualSense HD Haptics. Close DS4Windows and disable Steam Input (or quit Steam) whenever detailed rumble does not run.

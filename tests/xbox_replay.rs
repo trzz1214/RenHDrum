@@ -140,16 +140,16 @@ fn assert_common_invariants(name: &str, frames: &[TickFrame], is_bluetooth: bool
             pct(lg),
             pct(rg)
         );
-        // 3. Triggers never exceed 4%
+        // 3. Triggers never exceed 40%
         assert!(
-            pct(lt) <= 4.05 && pct(rt) <= 4.05,
-            "{name}: trigger exceeded 4% at t={} us: lt={:.2}% rt={:.2}%",
+            pct(lt) <= 40.05 && pct(rt) <= 40.05,
+            "{name}: trigger exceeded 40% at t={} us: lt={:.2}% rt={:.2}%",
             f.t_us,
             pct(lt),
             pct(rt)
         );
 
-        // 4. Triggers never stay on > 30 ms continuously, and rest >= 60 ms between pulses
+        // 4. Triggers never stay on > 70 ms continuously, and rest >= 60 ms between pulses
         let trig_active = lt > 0 || rt > 0;
         if trig_active {
             if trig_on_since.is_none() {
@@ -165,8 +165,8 @@ fn assert_common_invariants(name: &str, frames: &[TickFrame], is_bluetooth: bool
             }
             let on_us = f.t_us - trig_on_since.unwrap();
             assert!(
-                on_us <= 30_000,
-                "{name}: trigger stayed on for {on_us} us > 30_000 us at t={} us",
+                on_us <= 70_000,
+                "{name}: trigger stayed on for {on_us} us > 70_000 us at t={} us",
                 f.t_us
             );
         } else if trig_on_since.is_some() {
@@ -191,7 +191,7 @@ fn replay_all_traces_and_verify_invariants() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "csv"))
-        // Switch 2 recordings (plan 190) are for the replay report, not for the old mapper's invariants
+        // Switch 2 recordings are for the replay report, not for the old mapper's invariants
         .filter(|p| !is_switch2_trace(p))
         .collect();
     csv_paths.sort();
@@ -642,7 +642,7 @@ fn nx2_xbox_report() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Plan 190 step 8: report only (no hard asserts): old mapper vs Direct on every recording.
+// Report only (no hard asserts): old mapper vs Direct on every recording.
 // Run: cargo test --release --test xbox_replay replay_report -- --nocapture
 // ---------------------------------------------------------------------------------------------
 

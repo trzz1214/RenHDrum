@@ -40,6 +40,8 @@ git am /path/to/RenHDrum/integrations/brontide/*.patch
 
 All patches apply in order on a clean checkout of that commit. A matching `renhdrum.dll` (or prebuilt `librenhdrum.so` on Linux `x86_64` / `librenhdrum.dylib` on macOS `arm64`, Tier 2) is required: download it from [GitHub Releases](https://github.com/trzz1214/RenHDrum/releases) (see [Linux & macOS guide](../../docs/integration/linux-macos.md)) or build from source with `cargo build --release`.
 
+This series targets the historical Brontide Eden base (`989768aa46`, pre-`0.6.0` ABI). Existing `0.5.x` builds keep their bundled DLL; for integrating or upgrading against RenHDrum `0.9.0`, see [`UPGRADING.md`](../../UPGRADING.md).
+
 ## HD Rumble Studio
 
 [`studio/`](studio/) holds the in-emulator HD Rumble dialog (Qt), widgets and thunder effect as **reference code**, plus `renhdrum_pads.h`. It depends on Qt and Brontide's theme, so it is meant to be read and adapted, not applied. See [`studio/README.md`](studio/README.md).

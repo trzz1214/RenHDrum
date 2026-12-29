@@ -1,9 +1,13 @@
 # Static Recompilation Games HD Rumble Integration Guide
 
-This guide explains how I integrate `renhdrum.dll` (`0.8.0`) into C and C++ static recompilation runtimes on Windows using SDL3 (or SDL2) to deliver HD Rumble across the five controller families supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
+This guide explains how I integrate `renhdrum.dll` (`0.9.0`) into C and C++ static recompilation runtimes on Windows (plus notes on Linux via `renhdrum_posix.h`) using SDL3 (or SDL2) to deliver HD Rumble across every controller family supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
 
 > [!NOTE]
-> **Supported Controllers**: `✅ Nintendo Pro Controller` · `✅ DualSense` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB, experimental)`.
+> **Supported controllers** ([full table](../../README.md#supported-controllers)):
+> - **✅ Supported:** DualSense / DualSense Edge · Switch Pro Controller · Xbox One / Xbox Series
+> - **🧪 Experimental** (feedback welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml)): DualShock 4 · Joy-Con (single, Bluetooth) · Switch 2 Pro Controller (USB, Bluetooth\*) · Joy-Con 2 (Bluetooth\*) · Xbox 360 / XInput two-motor pads · Steam Controller (2026) · Steam Deck · Flydigi Apex 5 series
+>
+> \* The host opens the Bluetooth connection; RenHDrum builds the packets.
 
 ---
 
@@ -11,7 +15,7 @@ This guide explains how I integrate `renhdrum.dll` (`0.8.0`) into C and C++ stat
 
 Eight checks I run before shipping any recomp integration. They come from real PR review lessons (`Goldoire/fefw-recomp#95`) and hardware testing across Hookshot, Longshot, `totk-pc-recomp`, `dkb-pc-recomp`, `mkw-recomp`, and `LASRecomp`:
 
-1. **Load `renhdrum.dll` by full path beside the executable.** Never pass a bare filename that searches CWD or `PATH`. Check `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` and resolve optional functions as "use if present". The check requires the same major version and a DLL **not older** than the header you built with, so ship the DLL, the header and the bridge from the same release.
+1. **Load `renhdrum.dll` by full path beside the executable.** Never pass a bare filename that searches CWD or `PATH`. Run `RENHDRUM_CHECK_ABI()` (`renhdrum_check_abi`) and check `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())`, and resolve optional functions as "use if present". The check requires the same major version, a DLL **not older** than the header you built with, exact `sizeof` for `RenHdcConfig` / `RenHdcSettings`, and DLL `sizeof >=` host for `RenHdcOption` / `RenHdcDeviceInfo`, so ship the DLL, the header and the bridge from the same release.
 2. **Apply intensity in one place only.** `volume_percent` in `renhdrum_dualsense_dsp_create` is already the final output gain; never scale samples again before pushing them. To change volume at runtime, recreate the DSP handle while keeping the audio stream open.
 3. **Respect the host's rumble and HD Rumble switches everywhere.** Turning rumble off must stop both RenHDrum haptics and plain motor rumble; turning HD Rumble off must release all claimed pads cleanly back to the host's built-in rumble.
 4. **Always route Switch Pro Bluetooth through the core's limiter, and patch `SDL3.dll` when you build it.** **Compatible** (level 4) runs on unpatched SDL3 out of the box (newest value, 32 ms minimum spacing, 40 ms resend while rumbling). When the host builds its own `SDL3.dll` (or ships a custom one), apply [`integrations/sdl3/sdl3-patches/0001-hdrumble.patch`](../../integrations/sdl3/sdl3-patches/0001-hdrumble.patch) and [`0002-hdrumble-idle-write.patch`](../../integrations/sdl3/sdl3-patches/0002-hdrumble-idle-write.patch): the `recomp-c` bridge automatically resolves `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth`, and `SDL_HDRumbleSetBluetoothAfterInput` when present, unlocking **Detailed (5 ms)** envelope framing and write-after-input over Bluetooth (eliminating half-duplex Bluetooth input lag in continuous-vibration games) and no-queue 5 ms over USB. Never push raw unthrottled HID packets over Bluetooth.
@@ -22,12 +26,12 @@ Eight checks I run before shipping any recomp integration. They come from real P
 
 ---
 
-## 1. What You Need (`renhdrum.dll` 0.8.0 and Header)
+## 1. What You Need (`renhdrum.dll` 0.9.0 and Header)
 
 To integrate RenHDrum into a C/C++ recomp runtime:
 
-- **`renhdrum.dll` (`0.8.0`)** placed directly beside the compiled game executable (Windows x64).
-- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000800`).
+- **`renhdrum.dll` (`0.9.0`)** placed directly beside the compiled game executable (Windows x64; on Linux see [linux-macos.md](linux-macos.md#recomp-c-bridge-on-linux)).
+- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000900`).
 - Optional drop-in reference implementation:
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.c)
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.h`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.h)
@@ -39,7 +43,7 @@ Your host does have to provide three small functions the bridge declares and cal
 
 With the bridge, call `rh_set_switch_gen(1)` for a Switch 1 title or `rh_set_switch_gen(2)` for a Switch 2 title **before** `rh_load()` (it sets `renhdrum_set_nx2_mode` to `0` or `2`). Switch 2 guest commands use audio-range amplitudes and frequencies; Switch 1 commands do not.
 
-**Coming from 0.5 or 0.6?** Replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.8.0` header refuses an older DLL (`RENHDRUM_ABI_COMPATIBLE` checks same major `v >> 16` and `DLL >= header`). Replace any hand-written `major.minor` check with `RENHDRUM_ABI_COMPATIBLE`, and see "Upgrading from 0.5 to 0.6" in the [C ABI Reference](c-abi-reference.md#upgrading-from-05-to-06). For `mkw-recomp`, see the [`0.5` to `0.7.2` bridge upgrade page](mkw-recomp-bridge-0.7-upgrade.md). For `Recompia`, see [adding RenHDrum to `Recompia`](recompia-changes.md).
+**Coming from 0.5, 0.6, 0.7, or 0.8?** See [UPGRADING.md](../../UPGRADING.md). When rebuilding, replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.9.0` header refuses an older DLL (`RENHDRUM_CHECK_ABI()` and `RENHDRUM_ABI_COMPATIBLE` check same major `v >> 16`, `DLL >= header`, and struct sizes). For `mkw-recomp`, see the [`0.5` to `0.7.2` bridge upgrade page](mkw-recomp-bridge-0.7-upgrade.md). For `Recompia`, see [adding RenHDrum to `Recompia`](recompia-changes.md).
 
 ---
 
@@ -86,7 +90,7 @@ The [`recomp-c` bridge](../../integrations/recomp-c/README.md) is the one piece 
 
 | Hook | Where | Calls |
 |---|---|---|
-| Load | Startup, before the first pad opens | `rh_set_switch_gen(1 or 2)`, then `rh_load()` |
+| Load | Startup, before `SDL_Init()` and the first pad opens | `rh_set_switch_gen(1 or 2)`, `rh_sdl_hints()` (before `SDL_Init()`), then `rh_load()` |
 | Open / close a pad | Where the host opens and closes `SDL_Gamepad` | `rh_attach(pad)`, `rh_detach(pad)` |
 | Rumble values | Guest vibration entry and the per-pad poll loop (3.1, 3.2) | `rh_vibration(...)`, `rh_permit(on)`, `rh_pad_claimed(i)`, `rh_set_enabled(on)` |
 | Exit | Every path that ends the process while playing | `rh_shutdown()` (section 11, lesson 1) |
@@ -102,12 +106,12 @@ Intercept guest vibration values **before** the host's downmix (`rumble_map`) or
 ```c
 const int dev = (G32(handle) >> 16) & 1;
 if (rh_vibration(dev, v[0], v[1], v[2], v[3])) {
-    return; /* Handled by RenHDrum for all connected pads */
+    return; /* Handled by at least one RenHDrum pad; multi-pad hosts should use rh_vibration_for */
 }
 rumble_map(v, amp[dev]);
 ```
 
-`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` **only** when `handled && rh_all_pads_claimed()`. If an unclaimed secondary pad is also connected, `rh_vibration` returns `0` so the host still computes fallback values for that pad.
+`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` when **at least one** connected pad is handled by RenHDrum (`0` only when none is; this behavior started in `0.8.1` and is kept in `0.9.0`). Multi-pad hosts that may have an unclaimed secondary pad should call `rh_vibration_for(pad, ...)` per pad and skip standard rumble only for pads that return `1`, so unclaimed pads keep their fallback rumble.
 
 Also wire:
 - `PermitVibration(bool)` → `rh_permit((int)ARG(0))` (pushes neutral `(0.0f, 160.0f, 0.0f, 320.0f)` to both sides when `0`).
@@ -157,26 +161,26 @@ Follow strict lock discipline:
 - **Detection**: `vid == 0x054C && (pid == 0x0CE6 || pid == 0x0DF2)`.
 - **Wired USB**: Create `renhdrum_dualsense_dsp_create(volume, crisp_notes)` from the `dualsense_volume` and `dualsense_crisp_notes` settings (defaults 100, on). Initialize SDL audio (`hos_sdl_init(0x10)`), **call `SDL_PumpEvents()` first** (Windows recomp builds with Vulkan windows often never pump SDL events, so SDL3 audio hotplug never registers a DualSense plugged in after startup without pumping), then enumerate playback devices matching `"DualSense"` or `"Wireless Controller"` with `channels >= 4`. Open a 4-channel `48000 Hz` `SDL_AUDIO_F32` stream (`0x8120`). Retry if the audio endpoint appears late, and clear SDL's HID rumble (`SDL_RumbleGamepad(pad, 0, 0, 0)`) once opened.
 - **Bluetooth**: There is no audio device, so the host sends HID reports itself. Create the DSP the same way but with `crisp_notes = false` (the core default `dualsense_bt_crisp_notes=false`: over Bluetooth the 3 kHz stream makes per-note accents too strong), open the controller's HID path via `SDL_GetGamepadPath` / `SDL_GetJoystickPath` (falling back to `SDL_hid_enumerate(vid, pid)`), stop SDL's motor rumble, and spawn a dedicated high-resolution timer thread that sends one report every `RENHDRUM_DS5_BT_PERIOD_NS` (`10666666` ns).
-  With HD Haptics+ on (the default) that is the combined report `0x36` (`renhdrum_dualsense_dsp_build_bt36_report`: rumble, triggers and speaker, `RENHDRUM_DS5_BT36_REPORT_SIZE` bytes), sent while the call returns `1` (see [dualsense.md](dualsense.md), section 6). With HD Haptics+ off it is the 142-byte report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`), sent until 2 seconds after the last active vibration so the radio stays idle when silent.
+  With HD Haptics+ on (the default) that is the combined report `0x36` (`renhdrum_dualsense_dsp_build_bt36_report`: rumble, triggers and speaker on audio path `0x38` from `0.9.0`, `RENHDRUM_DS5_BT36_REPORT_SIZE` bytes), sent while the call returns `1` (see [dualsense.md](dualsense.md), section 6). With HD Haptics+ off it is the 142-byte report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`, default buffer `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64` in `0.9.0`), sent until 2 seconds after the last active vibration so the radio stays idle when silent.
 
 ### 4.3 Microsoft Xbox One S / Xbox Series (`XBOXONE` or VID `0x045E`)
 - **Detection**: `SDL_GetGamepadType(pad) == 3` (`SDL_GAMEPAD_TYPE_XBOXONE` in SDL3; `2` in SDL2) **or** `vid == 0x045E` (third-party XInput pads may report another SDL type).
 - **Engine**: `renhdrum_xbox_rumble_create(xb_bt != 0)`. If SDL cannot determine the connection type, treat it as Bluetooth (`20 ms` cadence instead of `10 ms` USB).
 - **Rule**: Do **not** invent custom motor ratios or curves in the bridge. The core owns the `XBOX_DEFAULT` / `PRO_DEFAULT` mapping and returns exact 16-bit motor amplitudes.
 - **Output**: `renhdrum_xbox_rumble_tick` fills `uint16_t motors[4]` (`left grip, right grip, left trigger, right trigger`). Outside the lock, call `SDL_RumbleJoystick(joy, motors[0], motors[1], 2000)` and `SDL_RumbleJoystickTriggers(joy, motors[2], motors[3], 200)`. Keep trigger duration short (`200 ms`) so a dropped packet never leaves triggers stuck on. Note that SDL3's `SDL_RumbleJoystick` returns `bool` (`(r & 0xFF) != 0`), whereas SDL2 returns `0` on success. If the send fails (common on `rawinput` before the first button press), call `renhdrum_xbox_rumble_resend(rh_xb)` so the next tick retries. Zero all four motors on detach.
-- **Note on triggers**: Trigger motors require SDL `rawinput` or `Windows.Gaming.Input`; XInput exposes grips only. See [xbox.md](xbox.md).
+- **Note on triggers**: Trigger motors require an input path that exposes them: `RAWINPUT` on SDL 3.4.x (lost when unfocused; call `rh_sdl_hints()` before `SDL_Init()` to set `SDL_JOYSTICK_RAWINPUT=1` only on SDL 3.4.x when unset) or default GameInput v4 on SDL 3.5.2+ (no hint needed, keeps rumbling when unfocused); XInput exposes grips only. See [xbox.md](xbox.md).
 - **Trigger kicks (`0.8.0`)**: when the pad has trigger motors, the bridge also makes one `renhdrum_tri_trigger_*` handle per trigger and calls `renhdrum_tri_trigger_update_xbox` every 5 ms; a level above `0` replaces the trigger-motor value. It follows the Effects switch (`rh_fx_enable`, off by default). Without the functions in the core, nothing changes.
 
 ### 4.3b Xbox 360, XInput pads without trigger motors, DualShock 4 (two motors, `0.8.0`)
-- **Detection**: Xbox 360: SDL gamepad type `XBOX360`; XInput pads from Microsoft pass the Xbox test in 4.3 (VID `0x045E`) and take this path when they report no trigger motors. DualShock 4: the core does not classify it (`renhdrum_device_classify` returns family `NONE`), so the host recognises it from the SDL gamepad type (`SDL_GAMEPAD_TYPE_PS4`). An Xbox One pad whose trigger motors are not reachable takes the same path.
+- **Detection**: Xbox 360: SDL gamepad type `XBOX360`; XInput pads from Microsoft pass the Xbox test in 4.3 (VID `0x045E`) and take this path when they report no trigger motors. DualShock 4: `renhdrum_supported_devices` lists v1/v2 (`054C:05C4`, `054C:09CC`), while `renhdrum_device_classify` still returns family `NONE`, so the host recognises it from the SDL gamepad type (`SDL_GAMEPAD_TYPE_PS4`). An Xbox One pad whose trigger motors are not reachable takes the same path.
 - **Engine**: `renhdrum_xbox_rumble_create_motors(bt != 0, 2)`. If the core has no such function (older than `0.8.0`), do not claim the pad; it keeps the host's standard rumble.
 - **Output**: `renhdrum_xbox_rumble_tick` still fills `uint16_t motors[4]`, but `motors[2]` and `motors[3]` are always `0`: send only `SDL_RumbleJoystick(joy, motors[0], motors[1], 2000)`. Trigger pulses are already folded into the grips. No Direct mode, no trigger kicks.
-- **Settings**: `xbox_strength` for the Xbox 360 / XInput path, `ds4_enabled` / `ds4_strength` for DualShock 4.
+- **Settings**: `xbox_strength` for the Xbox 360 / XInput path, `ds4_enabled` / `ds4_strength` for DualShock 4 (on this branch's `recomp-c` bridge, `[Unreleased]` after `0.9.0`, DualShock 4 follows `ds4_enabled` / `ds4_strength` instead of the Xbox rows).
 
 ### 4.3c Flydigi Apex 5 series (`37D7:2501`, two motors, Experimental)
-- **Detection**: by VID/PID, because the SDL gamepad type depends on which SDL driver opened the pad.
-- **Engine and output**: as 4.3b, but always create it with `renhdrum_xbox_rumble_create_motors(true, 2)`: the pad needs the 20 ms cadence on a cable too. Newer SDL versions limit their own Flydigi driver to one rumble write every 50 ms ([flydigi.md, section 3](flydigi.md#3-pacing)). The bridge multiplies the grips by `RENHDRUM_FLYDIGI_GRIP_GAIN` (4), then by `xbox_strength`; 200 % is close to full motor power.
-- **Triggers**: the same calls as for a DualSense (`rh_trigger_intent`, `rh_trigger_preset`, item and ammo calls, rumble-following triggers), nothing extra in the host. The settings `dualsense_haptics`, `dualsense_hd_haptics`, `dualsense_hd_triggers` and `dualsense_trigger_strength` apply. SDL may list the pad only as an XInput device, so the bridge finds the vendor HID collection through Windows and writes with `SDL_hid_write`; without those SDL calls, or with a `renhdrum.dll` that lacks `renhdrum_flydigi_trigger_report`, only the grips play.
+- **Detection**: by VID/PID (`RENHDRUM_FAMILY_FLYDIGI`), because the SDL gamepad type depends on which SDL driver opened the pad.
+- **Engine and output**: as 4.3b, but always create it with `renhdrum_xbox_rumble_create_motors(true, 2)`: the pad needs the 20 ms cadence on a cable too. Newer SDL versions limit their own Flydigi driver to one rumble write every 50 ms ([flydigi.md, section 3](flydigi.md#3-pacing)). The bridge multiplies the grips by `RENHDRUM_FLYDIGI_GRIP_GAIN` (4) at a fixed 100 % (still scaled by the master `gain`, independent of `xbox_enabled` and `xbox_strength`).
+- **Triggers**: the same calls as for a DualSense (`rh_trigger_intent`, `rh_trigger_preset`, item and ammo calls, rumble-following triggers), nothing extra in the host. On this branch (`[Unreleased]` after `0.9.0`), Apex 5 force triggers follow the dedicated `flydigi_triggers` row (index 46, `Off|Rumble only|Light|Medium|Strong`, default `Strong`) instead of the `dualsense_*` rows. SDL may list the pad only as an XInput device, so the bridge finds the vendor HID collection through Windows and writes with `SDL_hid_write`; without those SDL calls, or with a `renhdrum.dll` that lacks `renhdrum_flydigi_trigger_report`, only the grips play.
 - **Trigger limits**: with two Apex 5 pads connected the triggers stay off, because nothing ties a collection to its SDL gamepad. Writes are at least 20 ms apart, unchanged effects are not resent, and a write the pad does not acknowledge within 40 ms is repeated up to three times (2.4 GHz receiver). `rh_detach` / `rh_shutdown` and switching HD Triggers off free the triggers; they wait up to about 150 ms for a pad that does not answer (about 60 ms normally); a game that crashes leaves its last effect in the pad. See [flydigi.md](flydigi.md).
 
 ### 4.4 Steam Controller 2026 (`0x28DE`, PIDs `0x1302` / `0x1303` / `0x1304`, Experimental)
@@ -189,8 +193,10 @@ Follow strict lock discipline:
   4. On stop, detach, or any exit path, call `renhdrum_valve_grip_mode_off(format, mode_reports)` and write both `0x86` off reports before closing the HID handle.
 - Always label Steam Controller 2026 support as **experimental** in UI text and docs.
 
-### 4.5 Switch 2 Pro Controller (`057E:2069`, USB, Experimental)
-It needs either a patched SDL3 or a host-managed virtual joystick, and Steam has to be closed. See item 5 of "The Five Supported Controllers" in the [bridge README](../../integrations/recomp-c/README.md#5-the-five-supported-controllers).
+### 4.5 Switch 2 Pro Controller (`057E:2069`), Joy-Con 2 (`057E:2066` / `2067`), and Steam Deck (`28DE:1205`) (Experimental)
+- **Switch 2 Pro (`057E:2069`, USB + Bluetooth):** needs either a patched SDL3 (`0003-switch2-raw-hd-rumble.patch` + `SDL_HIDAPI_LIBUSB=ON`) or a host-managed virtual joystick for Bluetooth, and Steam has to be closed. See item 5 of "The Supported Controllers" in the [bridge README](../../integrations/recomp-c/README.md#5-the-supported-controllers) and [switch2-games.md](switch2-games.md).
+- **Joy-Con 2 (`057E:2066` right, `057E:2067` left, Bluetooth only):** `renhdrum_device_classify` returns `RENHDRUM_FAMILY_SWITCH2` with `RENHDRUM_DEVICE_EXPERIMENTAL | RENHDRUM_DEVICE_JOYCON2`; use `renhdrum_joycon2_*` (33-byte BLE packet, host owns the link, ~7 ms spacing between halves in the bridge). See [switch2-games.md](switch2-games.md) and [research/15](../research/15-connecting-switch-2-controllers.md).
+- **Steam Deck (`28DE:1205`, built-in):** `renhdrum_device_classify` returns `RENHDRUM_FAMILY_STEAM` with `steam_grip_format == 0`. Trackpad tones (`RENHDRUM_VALVE_TONE_DECK`) replace normal rumble when `steam_pad_tones` is enabled (default off). See [steam-deck.md](steam-deck.md).
 
 ---
 
@@ -223,7 +229,7 @@ In the reference Hookshot integration (`gpu/vk/vk_menu.cpp`, `gpu/vk/vk_replay.c
 Newer recomp runtimes such as Hookshot (`v2.2.0-rc.2`) already implement native HD Rumble for Switch Pro and Joy-Con (`host/hd_rumble.h`, `hd_poll` in `host/pad_sdl.c`). To coexist cleanly without double rumble or breaking secondary pads:
 
 1. **Per-pad claim gating**: `pads_poll()` checks `if (rh_pad_claimed(i)) continue;` before both `hd_poll()` and `rumble_due()`. Claimed slots are driven solely by RenHDrum; unclaimed slots (such as Joy-Con or unsupported pads) continue using the host's native `hd_poll` or motor rumble.
-2. **All-pads check in `vibration_send`**: `rh_vibration()` updates every claimed engine and returns `1` only if `handled && rh_all_pads_claimed()`. If Player 1 has a DualSense (claimed) and Player 2 has a Joy-Con (unclaimed), `rh_vibration()` returns `0` so `nn_hid.c` still passes the sample to the host for Player 2, while `rh_pad_claimed(0)` skips Player 1 in `pads_poll()`.
+2. **Per-pad routing in `vibration_send`**: `rh_vibration()` updates every claimed engine and returns `1` as soon as **at least one** pad is handled by RenHDrum (`0` only when none is). If Player 1 has a DualSense (claimed) and Player 2 has a Joy-Con (unclaimed), call `rh_vibration_for(pad, ...)` per pad so Player 2 keeps its fallback rumble while `rh_pad_claimed(0)` skips Player 1 in `pads_poll()`.
 3. **Clean handoff when disabled**: Toggling **HD Rumble** off sets `rh_set_enabled(0)`, releasing all claimed pads immediately so Hookshot's built-in Pro/Joy-Con HD Rumble (and motor rumble on other pads) resumes without restarting the game.
 
 ---
@@ -256,11 +262,11 @@ When building from source:
 Before considering an integration complete, verify every case below (using mock DLL tests for automated CI plus hardware checks where available):
 
 - [ ] **Missing DLL**: Removing `renhdrum.dll` falls back to host rumble with zero crashes.
-- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.7.2` under a `0.8.0` header) or one missing `renhdrum_version` is rejected and unloaded (`FreeLibrary`).
+- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.8.1` under a `0.9.0` header) or one missing `renhdrum_version` is rejected by `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE` and unloaded (`FreeLibrary`).
 - [ ] **Missing optional exports**: A mock DLL lacking `renhdrum_valve_grip_*` or `renhdrum_xbox_rumble_*` leaves only that controller unclaimed while Pro/DualSense still work.
 - [ ] **Controls menu & INI**: `"HD Rumble"` appears directly above `"Rumble strength"`, defaults to on, locks `"Rumble strength"` to `"-"`, preserves saved `rumble_strength` in INI, and updates `rh_status_line()`.
 - [ ] **Runtime toggle**: Turning HD Rumble off mid-session detaches engines and restores host rumble; turning it back on re-attaches connected pads.
-- [ ] **Multi-pad isolation**: With one claimed pad and one unclaimed pad, `rh_vibration` returns `0` and `rh_pad_claimed` skips only the claimed slot.
+- [ ] **Multi-pad isolation**: With one claimed pad and one unclaimed pad, `rh_vibration` returns `1` (at least one pad handled), `rh_vibration_for` returns `1` for the claimed pad and `0` for the unclaimed pad, and `rh_pad_claimed` skips only the claimed slot.
 - [ ] **Switch Pro Controller (USB & BT)**: Verified `0x10` packets, 40 ms wired resend on sustained rumble, Bluetooth Level 4 pacing, and clean `SDL_CloseGamepad` on exit so wired Pro leaves `0x30` mode.
 - [ ] **DualSense (USB & BT)**: Verified 4-ch 48 kHz audio stream opens even when plugged in after launch (`SDL_PumpEvents`), hotplug unplug/replug does not crash, and Bluetooth sends report `0x36` (HD Haptics on) and `0x32` (off) cleanly.
 - [ ] **Xbox One S**: Verified 4-motor tick (`grips` + `triggers`), `xb_resend` retry on failure, and all 4 motors zeroed on detach.
@@ -322,14 +328,15 @@ I ported the `0.5.0` bridge to Longshot, to totk-pc-recomp (a Switch 1 game), to
 5. **Switch generation.** Call `rh_set_switch_gen(1)` for a Switch 1 game (totk) and `rh_set_switch_gen(2)` for a Switch 2 game, before `rh_load()`.
 6. **Settings.** Keep the HD Rumble on/off switch in the game's own settings file. Everything per controller lives in `renhdrum.ini` beside the executable, read and written through `rh_option_*`. Draw the page from the core's option list and keep no rumble keys of your own (see [ui-guidelines.md](ui-guidelines.md)).
    - A host whose menu has a static model (a fixed table of rows) declares the HD Rumble rows by the keys `renhdrum_options` returns.
-   - Longshot's menu lives in a separate DLL that talks to the host only through a function table (`MkwVkHost`). I added one function to it, `rh_option(op, key, value, text, cap)`, with operations get, set, reset, status line and "name of option number i", and raised the table version to 36. The menu checks the table version before calling it.
+   - In earlier Longshot builds (`nightly-895`), the menu lived in a separate DLL that talked to the host through a function table (`MkwVkHost`).
+     I added one callback to it, rh_option(op, key, value, text, cap), with operations get, set, reset, status line and "name of option number i", and raised the table version to 36 (the menu checked the table version before calling it).
    - The page declares its rows statically by key. It reloads every value from the host each time it opens, and a change goes through `rh_option_set` and into `renhdrum.ini`.
    - If the host's menu already saves every keyed row into the game's own settings file, the duplicate is harmless as long as loading that file never pushes values back into the core. Push to the core only when the player changes a row.
 7. **DualSense and Steam threads.** Send adaptive-trigger packets from one thread only. Give each wired DualSense its own audio stream; when its audio device disappears, destroy the stream under its lock and look for the device again. If a Bluetooth write fails, restart the Bluetooth worker. For the Steam Controller, keep the `0x86` mode report alive and send "off" on unplug and on exit.
 8. **Upstream platform checks.** totk's `check_platform.py` flags Win32 calls outside `runtime/platform/`. The bridge is Windows-only. If you want to send it upstream as a PR, move its Win32 calls into the project's platform layer first.
 9. **Packaging.** Build `renhdrum.dll` with `+crt-static` and check `dumpbin /dependents` (no `VCRUNTIME140.dll`; section 7). Never ship game dumps or keys.
 10. **Start from the newest upstream.** Take the latest upstream at the time you work. If upstream changes a lot between your survey and your build (Longshot reworked its menu within one day), survey again instead of applying an old patch blindly. `git apply --3way` needs the reference tag's blobs in the target repository.
-11. **Local co-op: one pad per player.** The bridge sends every vibration to every pad it holds; it does not know players. In dkb-pc-recomp (Donkey Kong Bananza, a second gamepad plays Pauline) and mkw-recomp (Mario Kart World, up to 8 players), I attach only player 1's pad through RenHDrum and leave players 2+ on the game's own two-motor path. Then check every path that renews player 2's rumble: one of them also refreshed player 1's motors and rumbled the claimed pad twice.
+11. **Local co-op: one pad per player.** The bridge sends every vibration to every pad it holds; it does not know players. In dkb-pc-recomp (Donkey Kong Bananza, a second gamepad plays Pauline) and mkw-recomp (Mario Kart World, up to 8 players), I attach only player 1's pad through RenHDrum and leave players 2+ on the game's own two-motor path. Then check every path that renews player 2's rumble: one of them also refreshed player 1's motors and rumbled the claimed pad twice. Also note that the bridge's adaptive trigger API (`rh_trigger_*`) only drives one player's shared trigger state, not independent triggers per player.
 12. **Post-menu input release gate (`g_menu = 2` / `RELEASE_WAIT_NS`).** In `totk`/`dkb`/`mkw`-style runtimes, closing the F1 in-game menu (`input_menu(0)`) sets `g_menu = 2` and blocks `input_poll()` until `buttons == 0`. Because `poll_merged()` folds the 8 analog-stick direction bits (`B_SL_LEFT..B_SR_DOWN`) and keyboard/mouse buttons into `buttons`, while the F1 menu itself reads the pad via `input_pad_read()` (which bypasses `blocked()`), any resting stick offset after switching a Switch Pro Controller between Bluetooth and USB—or holding a stick/key while closing the menu—leaves `buttons != 0` forever. The controller then navigates the F1 menu normally while appearing completely dead in-game. Always bound the state-2 release wait with a timeout (`RELEASE_WAIT_NS`, 0.5–1 s, recording `plat_now_ns()` on `input_menu(0)` / `input_block(0)`) and ignore virtual stick-direction bits (`B_SL_LEFT..B_SR_DOWN`) when checking whether the menu-closing button was released.
 13. **Patching `SDL3.dll` (`0001-hdrumble.patch` + `0002-hdrumble-idle-write.patch`) for Switch Pro 1 Bluetooth.** In a game that streams continuous road/engine vibration every frame (such as *Mario Kart World*), stock SDL3's Switch HID driver refreshes Bluetooth rumble every 50 ms and queues writes onto `SDL_HIDAPI_RumbleThread` with a 10 ms delay without waiting for an input report. Over half-duplex Bluetooth this starves input reports (button lag) and forces the bridge into 32 ms point-sampled fallback (`Compatible`) instead of the 5 ms AM/FM envelope planner (`Detailed`). Whenever the project builds `SDL3.dll` from source (for example in `windeps.py`), apply both patches from `integrations/sdl3/sdl3-patches/` and export `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth`, and `SDL_HDRumbleSetBluetoothAfterInput` so the bridge activates idle-gated 5 ms framing and write-after-input automatically.
 
@@ -365,18 +372,24 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 ---
 
-## 12. What the Shared Bridge Has Now (`0.8.0`)
+## 12. What the Shared Bridge Has Now (`0.9.0`)
 
-[`integrations/recomp-c/bridge`](../../integrations/recomp-c/bridge/) is the generic bridge, so every host that copies it gets the following. Host hook sites do not change; the new parts are inside the bridge and are used when the core is `0.8.0`.
+[`integrations/recomp-c/bridge`](../../integrations/recomp-c/bridge/) is the generic bridge, so every host that copies it gets the following. Host hook sites do not change; the new parts are inside the bridge and load optionally when the core supports them.
 
 | Feature | Where in the bridge | How a host uses it |
 |---|---|---|
-| Synthesized effects (`renhdrum_fx_*`) | one `RenHdcFx` per target (Pro, Switch 2 Pro, Xbox, each DualSense), mixed every 5 ms in the worker | `rh_fx_enable(1)` (off by default), then `rh_fx_play`, `rh_fx_loop`, `rh_fx_state`, `rh_fx_gate`; `rh_fx_active_for_current()` for menu text |
-| Two-motor pads | Xbox 360, XInput pads without trigger motors, DualShock 4 use `renhdrum_xbox_rumble_create_motors(.., 2)` | automatic; the host only has to let these pads through its pad filter |
-| Xbox trigger kicks by situation | `renhdrum_tri_trigger_update_xbox` every 5 ms for pads with trigger motors | automatic, follows the Effects switch (off by default) |
-| DualSense situation triggers, speaker, game sounds | unchanged from `0.7.x` | see sections 4.2 and 11 |
+| Synthesized effects (`renhdrum_fx_*`) | one `RenHdcFx` per target (Pro, Switch 2 Pro, Xbox, each DualSense), mixed every 5 ms in the worker (35 short effects, 9 continuous layers in `0.9.0`) | `rh_fx_enable(1)` (off by default), then `rh_fx_play`, `rh_fx_loop`, `rh_fx_state`, `rh_fx_gate`; `rh_fx_active_for_current()` for menu text |
+| Material sounds (experimental) | `renhdrum_dualsense_dsp_play_material`, gated by `dualsense_material_sounds` (default off) | `rh_material_play(material, level)`; `rh_fx_play` adds matching sounds to `RENHDRUM_FX_STEP_*` |
+| Trigger ownership & kart profile | `renhdrum_trigger_owner_set`, `RENHDRUM_ITEM_KART` (`renhdrum_trigger_director_racing`, `renhdrum_trigger_director_tick_xbox`) | `rh_trigger_external(side, on)` to hand a trigger back to the game; `rh_trigger_racing(steer, accel, in_race)` |
+| Two-motor pads & Flydigi Apex 5 | Xbox 360, XInput without trigger motors, DualShock 4, and Flydigi Apex 5 (`37D7:2501`, experimental) | automatic; Apex 5 triggers use vendor HID on Windows |
+| Xbox trigger kicks & hints | `renhdrum_tri_trigger_update_xbox`, `xbox_trigger_rumble` / `xbox_reactive_triggers`, `SDL_JOYSTICK_RAWINPUT=1` on SDL 3.4.x only when unset | call `rh_sdl_hints()` before `SDL_Init()` |
+| Joy-Con 2, Steam Deck, Steam Controller 2026 trackpad tones (experimental) | `renhdrum_joycon2_*` (7 ms gap between halves), `renhdrum_valve_tone_*` (gated by `steam_pad_tones`, default off) | automatic when the host supplies the BLE link (Joy-Con 2) or enables `steam_pad_tones` |
+| ABI check, diagnostics, Linux | `RENHDRUM_CHECK_ABI()`, `rh_bridge_version()`, `rh_bridge_abi_major()`, atomic `renhdrum.ini` write, `rh_detach` worker wait, BT resilience (`>= 3` failures over ~500 ms), `renhdrum_posix.h` | automatic; see [UPGRADING.md](../../UPGRADING.md) and [linux-macos.md](linux-macos.md#recomp-c-bridge-on-linux) |
+| DualSense situation triggers, speaker, game sounds | unchanged from `0.7.x` except speaker path `0x38` and BT `0x32` buffer `64` | see sections 4.2 and 11 |
 
-The effects are mixed into the same sample stream as the game's rumble, so every controller family gets them without per-pad code in the host. The game-specific part (which effect for which event, for example rain or landing) stays in the host. A Longshot example: [Longshot 4.1.0 changes](longshot-4.1.0-changes.md).
+The effects are mixed into the same sample stream as the game's rumble, so every controller family gets them without per-pad code in the host. The game-specific part (which effect for which event, for example rain or landing) stays in the host.
+
+Current `0.9.0` build change pages: [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.0`](brontide-ns2-1.8.0-changes.md). Earlier history: [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
 
 ---
 

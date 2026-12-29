@@ -1,5 +1,7 @@
 # Brontide-NS2 `1.7.0` Changes for RenHDrum 0.8.0
 
+> Applies to Brontide-NS2 `1.7.0` and RenHDrum `0.8.0`, kept as history.
+
 This page lists what changed in my Brontide-NS2 `1.7.0` build on top of the previous build (base commit `c5065b076d`, three commits). Everything is broken down by feature so the Lichii developers, or anyone integrating RenHDrum into a Switch emulator, can take what fits and skip the rest. I am not opening a pull request for these, and I am happy to answer any questions.
 
 | | |

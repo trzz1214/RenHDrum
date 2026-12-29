@@ -37,7 +37,7 @@ clang -I../../include minimal_tick_loop.c -L../../target/release -lrenhdrum -Wl,
 ## Expected Output
 
 ```text
-RenHDrum C Integration Example (Version 0x000702)
+RenHDrum C Integration Example (Version 0x000900)
 Emitted Subcommand 0x10 packet at t=15 ms:
   10 01 ...
 RenHDrum tick loop completed successfully.
@@ -45,7 +45,7 @@ RenHDrum tick loop completed successfully.
 
 ## DualSense Speaker Test (`ds_loa_thu.c`)
 
-Standalone SDL3 tool to verify USB speaker routing (`[0] = 0xA0`, `[1] = 0x80`, `[5] = 100`, `[7] = 0x30`, `[37] = 0x02`) and 4-channel playback on a wired PS5 DualSense.
+Standalone SDL3 tool to verify USB speaker routing (`[0] = 0xA0`, `[1] = 0x80`, `[5] = 100`, `[7] = 0x38`, `[37] = 0x02`) and 4-channel playback on a wired PS5 DualSense.
 
 ```cmd
 cl.exe /W4 /MD /I"<PATH_TO_SDL3>\include" ds_loa_thu.c /link "<PATH_TO_SDL3_BUILD>\SDL3-static.lib" kernel32.lib user32.lib gdi32.lib winmm.lib imm32.lib ole32.lib oleaut32.lib version.lib uuid.lib advapi32.lib setupapi.lib shell32.lib dinput8.lib /out:ds_loa_thu.exe
@@ -82,7 +82,11 @@ pro_quet_tan.exe
 
 ## FX Tour (`ds_fx_tour.c`)
 
-Hand-test tool for plan 186: plays `RENHDRUM_DEMO_FX_TOUR` (all 24 synthesized effects, ~35 s, pan left / centre / right in turn) on a DualSense, printing the slot number and name as it goes. `ds_fx_tour.exe` = wired USB, `ds_fx_tour.exe bt` = Bluetooth (report 0x36). Build as for `ds_loa_thu.c` plus `/I../../include ..\..\target\release\renhdrum.dll.lib`.
+Hand-test tool: plays `RENHDRUM_DEMO_FX_TOUR` (all 35 synthesized effects, ~37.6 s, pan left / centre / right in turn) on a DualSense, printing the slot number and name as it goes. `ds_fx_tour.exe` = wired USB, `ds_fx_tour.exe bt` = Bluetooth (report 0x36). Build as for `ds_loa_thu.c` plus `/I../../include ..\..\target\release\renhdrum.dll.lib`.
+
+## FX Mix Loop (`fx_mix_loop.c`)
+
+Minimal headless example showing `renhdrum_fx_create`, `renhdrum_fx_play`, `renhdrum_fx_mix`, and `renhdrum_fx_take_trigger_pulse` at 5 ms steps with no controller or SDL dependency. Build as for `minimal_tick_loop.c`.
 
 ## Flydigi Apex 5 (Windows)
 

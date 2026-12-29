@@ -1,5 +1,7 @@
 # `Recompia`: Adding RenHDrum
 
+> Applies to `Recompia` and RenHDrum `0.7.2`, kept as history. For current `0.9.0` integration guidance, see [`recomp-games.md`](recomp-games.md).
+
 This page is for the [`Recompia`](https://github.com/Dittobyte/Recompia) developers (Pokémon Pokopia, a Switch 2 game). As far as I know, `Recompia` does not use RenHDrum yet. I am not opening a pull request: take whatever is useful, and I am happy to answer questions.
 
 ---

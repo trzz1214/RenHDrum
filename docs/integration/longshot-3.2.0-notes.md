@@ -1,5 +1,7 @@
 # Notes on the RenHDrum path in Longshot 3.2.0
 
+> Applies to upstream Longshot `v3.2.0` (`79d192c6`), kept as history.
+
 Longshot added RenHDrum in its own code in 3.2.0, and I am glad it did. While I moved my offline build to 3.2.0 I read that code closely and found a few gaps. Because of them, players on the official build do not get the full HD Rumble on a Switch Pro Controller or the full HD Haptics on a DualSense. This page lists what I found, so the Longshot developers can check it quickly.
 
 - All file and line numbers are from Longshot tag `v3.2.0` (commit `79d192c6`).

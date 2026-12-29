@@ -1,5 +1,7 @@
 # Longshot `rh3` Changes for RenHDrum 0.7.0 (HD Haptics+)
 
+> Applies to Longshot `rh3` (`nightly-895`) and RenHDrum `0.7.0`, kept as history.
+
 This page lists the changes in my `Longshot + RenHDrum` `rh3` build (`rh3-on-nightly-895-22d0d200`, fork branch `renhdrum-162`, integration commit `4e0b6a62a`, packaging commit `2c24bd827`) on top of upstream Longshot `nightly-895` (`22d0d200`). Everything is broken down by feature so the Longshot developers can take whatever fits and skip the rest. I am not opening a pull request for these, and I am happy to answer any questions.
 
 For the earlier `v3.2.0-rh2` breakdown (core reliability fixes, DualSense touchpad split, light bar & low-battery mic LED, Windows USB volume pin, and experimental Switch 2 Pro USB HD Rumble 2 — all carried forward onto `nightly-895`), see [`longshot-0.6.0-changes.md`](longshot-0.6.0-changes.md).

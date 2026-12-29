@@ -47,3 +47,24 @@ The following analysis references specific locations in the official `libsdl-org
 In SDL2, deep-forked emulators bypassed these limitations by modifying internal driver loops directly. In SDL3, modular design isolates controller drivers behind clean internal interfaces. 
 
 By applying the three minimal patches (`0001`, `0002`, and experimental `0003-switch2-raw-hd-rumble.patch`) in `integrations/sdl3/sdl3-patches/`, host applications can retain standard dynamic linking to `SDL3.dll` (`libSDL3.so` / `libSDL3.dylib`) while unlocking the full, low-latency micro-timing capabilities of the RenHDrum engine.
+
+### SDL Version Applicability
+
+- **`0001-hdrumble.patch`**: Applies to `release-3.4.8` through `release-3.4.22`.
+- **`0002-hdrumble-idle-write.patch`**: Updated for `release-3.4.22`, where upstream SDL removed `SDL_HIDAPI_Device::dev_lock` and the rumble thread writes directly to `device->dev` without a per-device mutex. `0002` never calls `SDL_hid_write` directly: all idle-gated and write-after-input transmissions still enqueue through `WriteRumble` / `WriteOutput` onto the single `SDL_HIDAPI_RumbleThread` while `SDL_LockJoysticks()` is held and only after `rumble_pending == 0 && rumble_busy == 0`, while `hd_pause_ms` is read atomically before `rumble_pending` is decremented. For `3.4.8`–`3.4.20`, use the earlier patch revision from git history.
+- **`0003-switch2-raw-hd-rumble.patch`**: **Experimental** (Switch 2 Pro Controller `057E:2069` USB only, requires `SDL_HIDAPI_LIBUSB=ON`; Joy-Con 2 and GameCube NSO return `SDL_Unsupported()`). In `0.9.0`, `0003` validates VID/PID and dispatches raw 64-byte `0x02` reports directly via `SDL_HIDAPI_SendRumble` (replacing any queued `0x02` packet with the newest so stop packets are not stalled waiting for input reports), syncs SDL's `rumble_seq` counter, and suppresses legacy `RumbleJoystick` overwrites for 100 ms. Checked only on `release-3.4.22` (for `3.4.8`–`3.4.20`, use the earlier revision from git history); reported not to apply from `3.5.2` onward (not verified locally without the 3.5.2 source tree). See [Monograph 12](12-switch-2-pro-and-joy-con-2-packets.md) for the packet layout.
+
+### Changes & Dropped Approaches
+
+- **Per-device `dev_lock` assumption in `0002`:** dropped when updating for `release-3.4.22` after upstream SDL removed `SDL_HIDAPI_Device::dev_lock`.
+- **Input-report-gated dispatch in `0003`:** replaced in `0.9.0` with direct `SDL_HIDAPI_SendRumble` dispatch because waiting on input reports could delay or drop silent stop packets.
+- **Windows Xbox trigger-motor backend note (`3.4.x` vs `3.5.2`):** On SDL `3.4.8` and `3.4.18`, default XInput hides Xbox One/Series trigger motors, so the `recomp-c` bridge sets `SDL_JOYSTICK_RAWINPUT=1` via `rh_sdl_hints()` before `SDL_Init()` (unfocused windows silently lose trigger rumble on `3.4.8`). On SDL `3.5.2`, upstream GameInput v4 exposes all four motors by default even when unfocused. Measurements are detailed in [Monograph 10](10-xbox-one-rumble.md#21-which-api-reaches-which-motors).
+
+---
+
+## Sources
+
+- [`libsdl-org/SDL`](https://github.com/libsdl-org/SDL) tag `release-3.4.8` (`SDL_hidapi_rumble.c`, `SDL_hidapi_switch.c`) and `release-3.4.22` release history.
+- `integrations/sdl3/sdl3-patches/README.md`, `0001-hdrumble.patch`, `0002-hdrumble-idle-write.patch`, and `0003-switch2-raw-hd-rumble.patch` in this repository.
+- `integrations/recomp-c/bridge/renhdrum_recomp_bridge.c` (`rh_sdl_hints`).
+- Local Xbox One S (model 1708) backend measurements across SDL `3.4.8`, `3.4.18`, and `3.5.2` ([Monograph 10](10-xbox-one-rumble.md)).

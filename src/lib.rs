@@ -18,6 +18,7 @@ pub mod options;
 pub mod planner;
 pub mod play_report;
 pub mod preset;
+pub mod report;
 pub mod settings;
 pub mod status;
 pub mod test_meter;

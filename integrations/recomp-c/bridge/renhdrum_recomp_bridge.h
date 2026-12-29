@@ -16,6 +16,10 @@ extern "C" {
 #endif
 
 int rh_load(void);
+/* Call before SDL_Init(). On SDL 3.4.x (3004000..3004999), when renhdrum.dll loads, xbox_enabled is on,
+   and SDL_JOYSTICK_RAWINPUT is unset (NULL), sets SDL_JOYSTICK_RAWINPUT="1" and returns 1.
+   Leaves all hints untouched (never sets WGI, XInput, DirectInput, or GameInput) and returns 0 otherwise. */
+int rh_sdl_hints(void);
 void rh_attach(void *pad);
 int rh_detach(void *pad);
 int rh_vibration(int side, float al, float fl, float ah, float fh);
@@ -38,7 +42,23 @@ int rh_ds_render_frames(float *out, int frames);
    any thread; they take only the bridge's innermost fx lock. flags: RENHDRUM_FX_STATE_*, report every frame. */
 void rh_fx_enable(int on);
 int rh_fx_play(uint32_t kind, float strength, float pan);
+/* Like rh_fx_play, but skips DualSense slots that can receive sound-shaped haptics (rh_touch_*). */
+int rh_fx_play_others(uint32_t kind, float strength, float pan);
 int rh_fx_loop(uint32_t loop_kind, float level, float pan);
+/* Sound-shaped haptics for DualSense (core 0.9.0+). Requires HD Rumble and effects on; returns 0 on older cores,
+   when disabled, or with no DualSense attached. rh_touch_hit returns one host id mapped across all DualSense slots
+   (16-entry table; oldest entry evicted when full). rh_touch_push returns the smallest sample count accepted across
+   the live slots of that voice. */
+int rh_touch_hit(const RenHdcTouchInfo *info, int wait_ms, float fixed);
+int rh_touch_push(int id, const float *x, size_t n);
+void rh_touch_reset(void);
+/* Opt-in speaker mode for hosts using rh_touch_* (default 0: unchanged). When on and dualsense_game_sounds is on,
+   the DualSense speaker is opened with tap level 0 plus game_speaker enabled (USB and Bluetooth) when supported. */
+void rh_touch_use(int on);
+/* Experimental, option dualsense_material_sounds (default 0): RENHDRUM_MATERIAL_* on the speaker of every connected
+   DualSense, level 0..1. Returns how many started it. rh_fx_play already adds the matching sound to the
+   RENHDRUM_FX_STEP_* kinds (not ice and mud), so call this only for sounds without a step. */
+int rh_material_play(int material, float level);
 void rh_fx_state(uint32_t flags);
 int rh_fx_gate(uint32_t key, uint32_t cooldown_ms);
 /* 1 when effects are on and a connected controller receives them (Steam grips, Xbox Direct and DualSense Standard do not). */
@@ -100,7 +120,11 @@ float rh_game_rumble_amp(void);
 #define RENHDRUM_ITEM_HEAVY      4
 #define RENHDRUM_ITEM_GUN        5
 #define RENHDRUM_ITEM_VEHICLE    6
+#define RENHDRUM_ITEM_KART       7
 typedef struct RenHdcTriggerDirector RenHdcTriggerDirector;
+#endif
+#ifndef RENHDRUM_ITEM_KART
+#define RENHDRUM_ITEM_KART       7
 #endif
 
 #ifndef RENHDRUM_SND_NONE
@@ -127,10 +151,21 @@ typedef struct RenHdcSoundTable RenHdcSoundTable;
 
 /* Adaptive trigger director (optional; no-op / returns 0 on older DLLs). */
 int rh_trigger_director_ok(void);
+/* Game-owned trigger: rh_trigger_external(side, 1) stops RenHDrum sending trigger effects on that side
+   (0 = L2, 1 = R2) so the game's own adaptive trigger coexists; HD haptics and speaker keep running.
+   Needs a core with renhdrum_trigger_owner_set (0.9.0+); remembered and applied once the director exists.
+   If RenHDrum is currently holding force on that side, hand-over sends one Off release (both USB and
+   Bluetooth 0x36); if no force is held, nothing is sent so an effect the game just wrote is kept. */
+void rh_trigger_external(int side, int on);
+/* Bridge version string ("X.Y.Z", matches MANIFEST.json of renhdrum-bridge-X.Y.Z.zip) and the core ABI
+   major it was built against. The bridge loads any renhdrum.dll with the same major and version >= its header. */
+const char *rh_bridge_version(void);
+uint32_t rh_bridge_abi_major(void);
 int rh_trigger_item_rules(const char *rules);
 void rh_trigger_item_code(int side, int32_t code);
 void rh_trigger_item(int side, int kind);
 void rh_trigger_pull(int side, float depth01);
+void rh_trigger_racing(float steer, int accel, int in_race);
 void rh_trigger_ammo(int side, int32_t n);
 void rh_trigger_intent(int side, int intent, float level);
 
@@ -150,6 +185,12 @@ const RenHdcOption *rh_option_at(int i);
 int rh_option_get(const char *key, int *out);
 int rh_option_set(const char *key, int value);
 void rh_option_reset(void);
+
+#ifdef RENHDRUM_LAB_BENCH
+/* Lab Bench only: override DualSense speaker output route byte (0x38 default or 0x30). */
+void rh_lab_speaker_route(int route);
+void rh_lab_xbox_hold(int on);  /* 1 = pause bridge Xbox body/trigger sends so Lab Bench owns them */
+#endif
 
 #ifdef __cplusplus
 }

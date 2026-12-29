@@ -3,7 +3,9 @@
 use std::ffi::c_char;
 use std::sync::Mutex;
 
-use crate::ffi::{ffi_guard, lock_recover, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR};
+use crate::ffi::{
+    ffi_guard, lock_recover, RENHDRUM_ERR_INTERNAL, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR,
+};
 
 const STUCK_GAP_US: u64 = 100_000;
 const STUCK_CONSEC_FAILS: u32 = 3;
@@ -120,7 +122,7 @@ pub unsafe extern "C" fn renhdrum_test_meter_format(
     out: *mut c_char,
     cap: usize,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         let Some(m) = meter.as_ref() else {
             return RENHDRUM_ERR_NULL_PTR;
         };

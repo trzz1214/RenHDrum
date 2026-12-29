@@ -36,7 +36,7 @@ graph TD
         HAPT -->|4-Ch 48 kHz PCM| DS_USB[DualSense VCM Haptics USB]
         BT36 -->|HID 0x36 / 0x32| DS_BT[DualSense Bluetooth]
         XBX -->|4-Motor + Impulse Triggers| XBOX_HW[Xbox One / Series]
-        XBX -->|2-Motor ERM| ERM_HW[DualShock 4 / Xbox 360]
+        XBX -->|2-Motor ERM| ERM_HW[DualShock 4 / Xbox 360 / Flydigi Apex 5]
     end
 ```
 
@@ -69,18 +69,20 @@ graph TD
 | `src/ipc.rs` | 4096-byte memory-mapped shared memory structures (`RenHDrumSharedMemory`). |
 | `src/nx2.rs` | Switch 2 Mode 2 translation: DualSense noise floor (`<= 0.001 -> 0`, fixed L1 law in `dualsense::haptics`), Pro 1 `PRO_DEFAULT` (`T = 0.004`) with low-frequency boost, Xbox following `PRO_DEFAULT`, mode state. |
 | `src/test_pattern.rs` | Diagnostic test patterns and hearing test sequences. |
-| `src/options.rs` | Settings table and value store (`renhdrum_options`, `RenHdcStore`, `renhdrum_store_to_config`) that hosts draw their settings page from. |
-| `src/device.rs` | Controller identification table (VID/PID) and claim-status texts shared by all hosts. |
+| `src/options.rs` | Settings table and value store (`renhdrum_options`, `RenHdcStore`, `renhdrum_store_to_config`) that hosts draw their settings page from (46 rows in `0.9.0`; 47 on this branch with `flydigi_triggers`). |
+| `src/device.rs` | Controller identification table (`renhdrum_device_classify`), supported-device capability table (`renhdrum_supported_devices`, `renhdrum_device_capabilities`), and claim-status texts shared by all hosts. |
 | `src/demo.rs` | Stateless "Test" button vibration script. |
 | `src/test_meter.rs` | Thread-safe send-rate meter for controller checkup tests. |
 | `src/trace.rs` | Optional CSV trace of what the core sends (`hdrumble_trace.txt` flag file). |
 | `src/audio/bars.rs` | Nintendo BARS / AMTA / BWAV sound-name lookup and rule-based sound classes. |
-| `src/dualsense/bt_haptics.rs` | DualSense over Bluetooth: default combined report `0x36` (rumble + adaptive triggers + Opus speaker) and fallback report `0x32` when HD Haptics+ is off. |
-| `src/dualsense/game_audio.rs`, `speaker.rs`, `opus_codec.rs` | Controller speaker game-audio mixer, speaker synthesis, and the embedded Opus encoder for Bluetooth speaker packets. |
-| `src/dualsense/motor.rs`, `tri_trigger.rs`, `trigger_preset.rs`, `trigger_director.rs` | Motor-style body shift, vibration-reactive adaptive trigger, trigger presets, and the intent-based trigger director. |
-| `src/nintendo2/pro2.rs` | Switch 2 Pro Controller HD Rumble 2 packer (experimental, USB & Bluetooth). |
-| `src/valve/grip.rs` | Steam Controller (2026) grip haptics: HID report `0x88`, mu-law PCM (experimental). |
-| `src/xbox/` | Xbox One / Series mapping (band classifier, ERM rotor model, contextual LT/RT impulse triggers, Direct mode) and 2-motor ERM translation (DualShock 4 / Xbox 360, folding trigger kicks into grip). |
+| `src/dualsense/bt_haptics.rs` | DualSense over Bluetooth: default combined report `0x36` (rumble + adaptive triggers + Opus speaker, speaker path `0x38`) and fallback report `0x32` (default buffer `64` in `0.9.0`) when HD Haptics+ is off. |
+| `src/dualsense/game_audio.rs`, `speaker.rs`, `opus_codec.rs` | Controller speaker game-audio mixer, speaker synthesis (including experimental material sounds), and the embedded Opus encoder for Bluetooth speaker packets. |
+| `src/dualsense/motor.rs`, `tri_trigger.rs`, `trigger_preset.rs`, `trigger_director.rs` | Motor-style body shift, vibration-reactive adaptive trigger (DualSense & Xbox), trigger presets, trigger ownership, and the intent-based trigger director (including `RENHDRUM_ITEM_KART`). |
+| `src/fx/` | Synthesized effects (`renhdrum_fx_*`): 35 one-shot kinds and 9 continuous layers in `0.9.0`. |
+| `src/nintendo2/pro2.rs`, `src/nintendo2/joycon2.rs` | Switch 2 Pro Controller (USB & Bluetooth) and Joy-Con 2 (Bluetooth) HD Rumble 2 packers (experimental, default ceiling `1002`). |
+| `src/valve/grip.rs`, `src/valve/tone.rs` | Steam Controller (2026) grip haptics (HID report `0x88`, mu-law PCM) and trackpad tones for Steam Deck (`0xEA`) and Steam Controller 2026 (`0x83` / `0x82`) (experimental). |
+| `src/flydigi/mod.rs` | Flydigi Apex 5 series stateless 32-byte HID reports for grips and force triggers (experimental). |
+| `src/xbox/` | Xbox One / Series mapping (band classifier, ERM rotor model, contextual LT/RT impulse triggers, Direct mode, `renhdrum_xbox_trigger_effect`) and 2-motor ERM translation (DualShock 4 / Xbox 360 / Flydigi Apex 5, folding trigger kicks into grip). |
 
 ---
 
@@ -88,8 +90,8 @@ graph TD
 
 RenHDrum enforces a comprehensive 3-tier testing regimen across all commits:
 
-1. **Unit Test Suite (507 unit tests in `src/` — 504 active, 3 ignored — plus 27 integration tests in `tests/` — 26 active, 1 ignored)**:
-   - Covers bit-level packing, frequency-to-code formulas, token-bucket timers, auto-slowdown state transitions, and edge cases (such as sub-5-bit silent floor handling).
+1. **Unit & Integration Test Suite (over 600 Rust tests across `src/` and `tests/`, plus C ABI checks)**:
+   - Covers bit-level packing, frequency-to-code formulas, token-bucket timers, auto-slowdown state transitions, struct layout (`tests/abi_layout.rs`), compatibility table validation (`tests/check_compatibility_json.py`), and edge cases (such as sub-5-bit silent floor handling and panic-free hostile inputs).
 2. **DualSense Golden Waveform Test (`tests/golden_dualsense.rs`)**:
    - Compares the real-time synthesized 48 kHz PCM output against reference hardware recordings across varying chunk buffer sizes.
    - Guaranteed maximum absolute deviation: $\le 2.4 \times 10^{-6}$.

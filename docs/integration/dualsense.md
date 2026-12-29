@@ -3,7 +3,11 @@
 This guide details how to integrate PlayStation 5 DualSense (`0x054C:0x0CE6` / `0x0DF2`) with `renhdrum.dll` (`librenhdrum.so` on Linux, `librenhdrum.dylib` on macOS, Tier 2): 4-channel 48 kHz audio haptics over a wired USB connection using SDL3 (sections 1-5), and **HD Haptics+**, the motors, speaker and L2/R2 triggers driven together, over USB and Bluetooth (section 6).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
+> **Supported controllers** ([full table](../../README.md#supported-controllers)):
+> - **✅ Supported:** DualSense / DualSense Edge · Switch Pro Controller · Xbox One / Xbox Series
+> - **🧪 Experimental** (feedback welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml)): DualShock 4 · Joy-Con (single, Bluetooth) · Switch 2 Pro Controller (USB, Bluetooth\*) · Joy-Con 2 (Bluetooth\*) · Xbox 360 / XInput two-motor pads · Steam Controller (2026) · Steam Deck · Flydigi Apex 5 series
+>
+> \* The host opens the Bluetooth connection; RenHDrum builds the packets.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -142,7 +146,7 @@ renhdrum_dualsense_dsp_set_half_target(dsp, is_right, al, fl, ah, fh);
 ```
 
 ### Switch 2 Mode Routing
-When dispatching Switch 2 guest IPC command 214 (`SendNx2VibrationValues`), call `renhdrum_set_nx2_mode(2)`. The DSP automatically maps vibration amplitudes through the fixed Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`, no EQ) before audio synthesis, matching physical voice-coil dynamics. For classic Switch 1 games, set `renhdrum_set_nx2_mode(0)` to keep amplitudes 100% bit-exact and untouched.
+When dispatching Switch 2 guest IPC command 214 (`SendNx2VibrationValues`), call `renhdrum_set_nx2_mode(2)`. The DSP automatically maps vibration amplitudes through the fixed Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`, no EQ) before audio synthesis, matching physical voice-coil dynamics. For classic Switch 1 games, set `renhdrum_set_nx2_mode(0)` to keep amplitudes 100% bit-exact and untouched. From `0.9.0`, `nx2_mode` is snapshotted per side when a target is submitted, so a mode-0 stop on one side cannot reshape an active Switch 2 haptic on the other side.
 
 ---
 
@@ -160,7 +164,7 @@ HD Haptics+ upgrades HD Rumble on the DualSense. The game still sends only HD Ru
 
 ### 6.1 What each part does
 - **Motors, studio style.** The usual rumble law, plus heavy hits and explosions pulled down to 75 Hz for a deeper thump (lowered only, never raised).
-- **Speaker.** The speaker taps by kind of sound (rain and menu clicks, gravel, metal, long friction as noise), with four variants of each so it does not repeat. It stays quiet when the game plays music notes. The level is `RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT` (`60`).
+- **Speaker.** The speaker taps by kind of sound (rain and menu clicks, gravel, metal, long friction as noise), with four variants of each so it does not repeat. It stays quiet when the game plays music notes or real game audio plays on the speaker. From `0.9.0`, the speaker opens on audio path `0x38` (louder than `0x30` used earlier), and `dualsense_speaker_taps` / `dualsense_speaker_taps_volume` (`0..100 %`, step `10`, default `60 = RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT`) control the inferred taps separately from game audio (`0` drops the Bluetooth `0x36` speaker block). Optional `dualsense_material_sounds` (experimental, default off) adds short recorded surface sounds via `renhdrum_dualsense_dsp_play_material`.
 - **Triggers.** They kick back only while the player holds them, with one rule for every game (sharp hit, heavy hit, explosion). The rule uses only the rumble signal and the buttons the player presses; nothing is read from the game. Music and constant rumble leave the triggers quiet.
 
 ### 6.2 Wired USB
@@ -205,6 +209,8 @@ When a game integration knows what the player is doing (pulling a bow, out of am
 - **Global force scaling (`Trigger strength`):** `renhdrum_trigger_preset_set_strength(h, percent)` and `renhdrum_trigger_director_set_strength(d, percent)` (`1..100`, `100` = unchanged; scales force only, never timing). The `recomp-c` bridge reads `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`, default `100 %`) and applies it automatically. Tier 1 (`RenHdcTriTrigger`) is not scaled.
 - **Tier 1 / Tier 2 priority:** I do not blend `RenHdcTriggerPreset` (Tier 2) and `RenHdcTriTrigger` (Tier 1) inside the core. When `renhdrum_trigger_preset_tick` outputs a non-Off effect (`out11[0] != 0x05`), send that; while the preset is `Off`, fall back to `renhdrum_tri_trigger_update`.
 - **High-level Trigger Director (`RenHdcTriggerDirector`):** For hosts that want the core to handle preset selection, 80 ms anti-chatter holds, 150 ms event priority/timeouts, game-rumble modulation, and one-shot `Off` fallback to Tier 1 automatically, use `renhdrum_trigger_director_*` (see [hd-haptics-plus.md](hd-haptics-plus.md) and [c-abi-reference.md](c-abi-reference.md)).
+- **Trigger ownership (`0.9.0`):** If the game already drives an adaptive trigger itself, call `renhdrum_trigger_owner_set(dir, side, RENHDRUM_TRIGGER_OWNER_EXTERNAL)` so RenHDrum releases force on that side and leaves it alone while keeping haptics and speaker active.
+- **Kart racing profile (`0.9.0`):** `RENHDRUM_ITEM_KART` with `renhdrum_trigger_director_racing` adds L2 item-notch and R2 hop/drift tension (Mini/Super/Ultra tiers).
 - **Safety:** Do not hold heavy static resistance for long periods. Built-in duration caps (3–12 s), a 40 Hz vibration ceiling, and 200 ms soft releases exist to protect fingers and plastic trigger gears.
 
 ### 6.3 Bluetooth
@@ -220,8 +226,10 @@ if (n == 1) { /* send report with HID output report 0x36 */ }
 - `state47_or_null` carries the trigger block (the same 47-byte block as USB); `NULL` leaves the triggers alone.
 - Pass `crisp_notes = false` when creating the DSP over Bluetooth (matching core default `dualsense_bt_crisp_notes = false` and the `recomp-c` bridge; over Bluetooth the 3 kHz stream makes per-note accents too strong).
 - Also call `renhdrum_dualsense_dsp_set_speaker` on Bluetooth. If you never do, the core turns the speaker on by itself at the HD Haptics+ level, and turns it off again when you go back to the plain `0x32` builder.
+- To play only real game audio without synthesized taps or material sounds, pass `0` to `renhdrum_dualsense_dsp_set_speaker` and `1` to `renhdrum_dualsense_dsp_set_game_speaker`.
 - The speaker audio is compressed with Opus (48 kHz stereo, constant 160 kb/s, exactly 200 bytes per report) inside the core. The encoder (libopus 1.5.2, BSD-3-Clause) is linked into `renhdrum.dll` (`librenhdrum.so` / `librenhdrum.dylib`): nothing extra to install, no extra DLL, and the send path allocates no memory.
 - With HD Haptics+ off, or the speaker at 0, the report is the same as before the speaker was added.
+- When HD Haptics+ is off and you use the rumble-only report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`), `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT` is **`64`** in `0.9.0` (was `0xFF` in `0.8.x`) for lower latency. Because the macro is compiled into the host, rebuild with the `0.9.0` header to pick it up, or pass `0xFF` explicitly to keep the older buffer.
 - If a Bluetooth write fails, restart the Bluetooth worker.
 
 The `0x36` layout and the Opus speaker framing were learned from Enhanced-PS5-DualSense-Haptics-Bridge by ragnarok179 (MIT), then written again in Rust. See [CREDITS](../CREDITS.md).

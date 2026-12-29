@@ -2,10 +2,14 @@
 
 This guide describes how to integrate RenHDrum into an Eden-family (or PokeDinner / yuzu derived) emulator to enable authentic HD Rumble in Switch 2 titles across DualSense, Switch Pro Controller 1, Xbox One, experimental Steam Controller (2026), and experimental Switch 2 Pro Controller (USB + Bluetooth) gamepads.
 
-Background and physical analysis: [research/11: Switch 2 HD Rumble](../research/11-switch2-hd-rumble.md). Before shipping, go through the [integration checklist](recomp-games.md#integration-checklist).
+Background and packet details: [research/11: Switch 2 HD Rumble](../research/11-switch2-hd-rumble.md), [research/12: Switch 2 Pro and Joy-Con 2 Packets](../research/12-switch-2-pro-and-joy-con-2-packets.md), and [research/15: Connecting Switch 2 Controllers](../research/15-connecting-switch-2-controllers.md). Before shipping, go through the [integration checklist](recomp-games.md#integration-checklist).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB + Bluetooth, experimental)`.
+> **Supported controllers** ([full table](../../README.md#supported-controllers)):
+> - **✅ Supported:** DualSense / DualSense Edge · Switch Pro Controller · Xbox One / Xbox Series
+> - **🧪 Experimental** (feedback welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml)): DualShock 4 · Joy-Con (single, Bluetooth) · Switch 2 Pro Controller (USB, Bluetooth\*) · Joy-Con 2 (Bluetooth\*) · Xbox 360 / XInput two-motor pads · Steam Controller (2026) · Steam Deck · Flydigi Apex 5 series
+>
+> \* The host opens the Bluetooth connection; RenHDrum builds the packets.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -62,7 +66,7 @@ renhdrum_set_nx2_mode(0);
   - **Sony DualSense**: Automatically passes vibration amplitudes through the fixed Mode 2 law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`, no EQ) before DSP synthesis, matching physical voice-coil dynamics.
   - **Nintendo Switch Pro Controller 1**: Automatically maps amplitudes through the Pro curve `PRO_DEFAULT` (`T = 0.004, P1 = 0.030, P2 = 0.240, P3 = 0.570, P4 = 0.975`), silencing micro-vibrations at or below `0.004` instead of lifting them, and applies a 1.2x onset boost for the first 25 ms on low frequencies below 150 Hz.
   - **Microsoft Xbox One S**: Maps amplitudes through the same Pro curve (`PRO_DEFAULT`, `T = 0.004`, without the 1.2x boost), then passes them to the Switch 1 four-motor converter.
-  - **🧪 Nintendo Switch 2 Pro Controller (USB + Bluetooth, experimental)**: Uses DualSense's `mode2_amp` law (`a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`) scaled linearly into the safety ceiling (default `450 / 1023`), rather than the Switch 1 Pro Controller curve.
+  - **🧪 Nintendo Switch 2 Pro Controller (USB + Bluetooth, experimental)**: Uses linear amplitude encoding with the console's `0.98` factor across all modes (no DualSense `mode2_amp` curve), low band first, 10-bit frequency codes up to `1023`, and a combined ceiling across both bands (default `1002 / 1023`, the console's limit).
 - Light rumbles feel softer than in 0.7.0 on Pro 1 and Xbox: this is intentional (it matches the console more closely), not a bug.
 - **`mode == 0` (Classic Switch 1)**:
   - Input amplitudes pass through 100% bit-exact and untouched.
@@ -160,13 +164,44 @@ if (renhdrum_pro2_build_report(pro2, now_us, report64) == 1) {
 
 > [!IMPORTANT]
 > **Experimental Usage Notes (🧪 Switch 2 Pro Controller, USB + Bluetooth, experimental)**:
-> - **USB**: Requires SDL3 built with `SDL_HIDAPI_LIBUSB=ON` and SDL3 patch [`0003-switch2-raw-hd-rumble.patch`](../../integrations/sdl3/sdl3-patches/0003-switch2-raw-hd-rumble.patch).
+> - **USB**: Requires SDL3 built with `SDL_HIDAPI_LIBUSB=ON` and SDL3 patch [`0003-switch2-raw-hd-rumble.patch`](../../integrations/sdl3/sdl3-patches/0003-switch2-raw-hd-rumble.patch). Use SDL **3.4.22 or newer** — older libusb builds can hang when an XInput controller is also connected.
 > - **USB & Bluetooth scope**: USB HD Rumble 2 works in **Brontide-NS2** and **Longshot** (and in other recomp PC ports when their SDL3 includes patch `0003` + libusb, or via a host virtual joystick with `SendEffect`). **Bluetooth** is currently in **Brontide-NS2** only. Because SDL3 has no Switch 2 Bluetooth yet (`libsdl-org/SDL#15963`), the host owns the BLE link as an SDL virtual joystick implementing `SDL_VirtualJoystickDesc::SendEffect` (copy the 64-byte `0x02` payload under a tiny lock with no WinRT/SDL calls, then write bytes `1..32` after `0x00` — 33 bytes — to handle `0x0012` every 15 ms, latest wins, always delivering the 3 silent stop reports); the RenHDrum side detects it via `SDL_IsJoystickVirtual`.
-> - **Windows 11 recommended for Bluetooth**: Windows 10 BLE writes take 50–60 ms, which makes rumble coarser.
+> - **Windows 11 recommended for Bluetooth**: Windows 10 BLE writes take 50–60 ms, which makes rumble coarser. If a Switch 2 controller will not connect over Bluetooth on Windows 11, remove the old pairing in Windows Bluetooth settings and press `SYNC` again (noted from Eglantine docs).
+> - **Keeping the Bluetooth link steady** (ideas from Eglantine PR #1320, tested there on Windows with a Joy-Con 2 pair and a Switch 2 Pro):
+>   - Ask for a short connection interval when you connect (WinRT: `BluetoothLEPreferredConnectionParameters::ThroughputOptimized`).
+>   - Stop the Bluetooth scanner once the pads are connected, and scan again only after one drops.
+>   - Send a small command, such as the player light, after about 1 s without a write. An idle pad may disconnect after about 10 s.
+>   - With two Joy-Con 2, write left and right about 7 ms apart. The `recomp-c` bridge already spaces them.
+>   - Send 33 bytes to a Joy-Con 2. If the link cannot carry them (ATT MTU below 36), send only the first 17.
 > - **Close Steam completely**: Steam claims the Switch 2 Pro interface if running, preventing the host from opening or sending raw reports.
-> - **Untested on real hardware by me**: I do not own a Switch 2 Pro Controller, so please report back if you test it.
+> - **Joy-Con 2 mouse mode & single Joy-Con**: Mouse mode belongs to the emulator. Entering or leaving mouse mode must not destroy the controller's RenHDrum rumble handle (**unverified**). When a game uses only a single Joy-Con, still return a valid vibration handle to avoid error `2162-0001` (**unverified**).
+> - **Experimental (feedback welcome):** I do not own a Switch 2 Pro Controller. If you test it, please send feedback through the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml).
 > - **Toggle off mid-session**: Turning the HD Rumble switch off sends three `silent_report` packets and destroys the `RenHdcPro2` handle, falling back to standard SDL rumble; replug or reconnect the controller to re-enable raw HD Rumble 2.
-> - **Credits**: Frequency law measured on a real Switch 2 Pro Controller by **101Leafy** (`Frizti/Fritchii#6`), report `0x02` / `0x70` and BLE layout from **ndeadly** (`switch2_controller_research`), **SDL** (zlib), and **BlueRetro** (`sw2.h`, Apache-2.0), and 15 ms BLE pacing from **NS2Pro-Bridge-Windows** (MIT).
+> - **Credits**: Sample encoding verified against Switch 2 console USB captures by **ndeadly** (`switch2_controller_research`) and **nxnative PR #1349** (**JakePre**, MIT); acoustic frequency verification above code 511 by **DanielZhangyc** (`smbw-mobile`); packet framing from **BlueRetro** (`sw2.h`, **Jacques Gagnon**, Apache-2.0), initial frequency law from **101Leafy** (`Frizti/Fritchii#6`), **SDL** (zlib), and 15 ms BLE pacing from **NS2Pro-Bridge-Windows** (MIT).
+
+#### E. 🧪 Joy-Con 2 (Bluetooth only, experimental)
+For `057E:2066` (right) and `057E:2067` (left), `renhdrum_device_classify` reports family `RENHDRUM_FAMILY_SWITCH2` with `RENHDRUM_DEVICE_EXPERIMENTAL | RENHDRUM_DEVICE_JOYCON2`. This path is **Experimental** — I do not own a Joy-Con 2, so if you own one, please share feedback through the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml).
+
+```c
+RenHdcJoyCon2 *jc = renhdrum_joycon2_create(is_right, 0); /* 0 = default ceiling 1002 */
+renhdrum_joycon2_set_solo(jc, is_solo);
+renhdrum_joycon2_push_half_sample(jc, now_us, is_right, al, fl, ah, fh);
+
+uint8_t pkt[RENHDRUM_JOYCON2_REPORT_SIZE]; /* 33 bytes */
+if (renhdrum_joycon2_build_report(jc, now_us, pkt) == 1) {
+    /* write without response to the BLE vibration characteristic */
+}
+```
+
+- **Packet (`33 bytes`)**: byte `0` is `0x00`, bytes `1..16` are one block (`0x70 | seq`, then three 5-byte samples, oldest first), and bytes `17..32` repeat that same block. Uses the Switch 2 Pro encoding, 15 ms pacing (`RENHDRUM_JOYCON2_PERIOD_US`), and three silent stop packets (`renhdrum_joycon2_silent_report`) on close or disable.
+- **Bluetooth only**: the host owns the Bluetooth link and writes without response to the vibration characteristic:
+  - Right (`057E:2066`): `FA19B0FB-CD1F-46A7-84A1-BBB09E00C149`
+  - Left (`057E:2067`): `289326CB-A471-485D-A8F4-240C14F18241`
+  - SDL refuses raw packets over USB for these pads, so use normal rumble on USB.
+- **When to call `renhdrum_joycon2_set_solo(jc, true)`**: call it when this Joy-Con 2 is the player's only one. It plays the stronger side of each band and keeps both bands combined within the ceiling.
+- **Never send to `057E:2073` or `057E:2068`**: `057E:2073` (GameCube controller) powers off when sent HD Rumble packets; `057E:2068` is SDL's virtual paired Joy-Con device.
+- **Mouse mode**: mouse mode belongs to the emulator. Entering or leaving mouse mode must not destroy the rumble handle (**unverified**).
+- Free handles with `renhdrum_joycon2_destroy`.
 
 ---
 

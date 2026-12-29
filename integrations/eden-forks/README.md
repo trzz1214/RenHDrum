@@ -19,7 +19,7 @@ It is a two-part `git am` series:
 - **Layout.** The code lives in `input_common/drivers/renhdrum_pad.{h,cpp}`. The SDL driver change is about 70 lines.
 - **Locking.** No SDL joystick call is made while the pad mutex is held, and pads are ticked outside the joystick map lock. SDL runs its joystick-removed watcher under the SDL joystick lock, which otherwise could deadlock against the HLE thread.
 - **CMake options:**
-  - `RENHDRUM_DOWNLOAD` fetches the v0.1.1 release DLL, SHA-256 checked.
+  - `RENHDRUM_DOWNLOAD` fetches the legacy `v0.1.1` release DLL, SHA-256 checked (for current RenHDrum `0.9.0`, download from [GitHub Releases](https://github.com/trzz1214/RenHDrum/releases) or see [`UPGRADING.md`](../../UPGRADING.md)).
   - `RENHDRUM_SDL_PATCHES` builds SDL3 with the [SDL3 patches](../sdl3/sdl3-patches/) as a separate package. It is opt-in, since `0001-hdrumble.patch` also changes SDL's default Switch rumble refresh.
 - **Side tagging.** The left/right `pad` tag is set only for SDL outputs; the native Joy-Con driver keeps its controller type in `pad`.
 - **`msvc_compat.cpp`** is left out: it only works around static Qt prebuilts.
@@ -29,7 +29,7 @@ It is a two-part `git am` series:
 - CI checks weekly that the series applies to the tips of [Frizti/Lichii](https://github.com/Frizti/Lichii), [zortos293/Lichii](https://github.com/zortos293/Lichii) and [Djihads80/Eglantine](https://github.com/Djihads80/Eglantine).
 - It builds on Windows x64 (MSVC), and on Linux with GCC 13 and `-Werror`, in Lichii's own build-check.
 - It was played with a wired DualSense Edge in Ocarina of Time and Donkey Kong Bananza.
-- The same change is proposed to Lichii as [zortos293/Lichii#213](https://github.com/zortos293/Lichii/pull/213).
+- Both Lichii (PRs #3162, #3487) and Eglantine (PR #981) have merged RenHDrum (earlier proposed to Lichii as [zortos293/Lichii#213](https://github.com/zortos293/Lichii/pull/213)).
 
 ## Switch 2 finding: amplitude scale
 

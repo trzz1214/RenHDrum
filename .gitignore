@@ -3,3 +3,15 @@
 repomix.config.json
 [Bb]in/
 [Oo]bj/
+tools/lab-bench/out/
+
+# Clean-room: never commit game haptic assets or SDK archives
+*.vib
+*.VIB
+*.bnvib
+*.szd
+*.szs
+
+# Python bytecode
+__pycache__/
+*.pyc

@@ -1,23 +1,65 @@
 name: Controller rumble test
-description: Share a Test rumble report from Brontide-NS2 (especially Switch 2 Pro or Steam Controller 2026)
+description: Share feedback from any RenHDrum build (Switch 2 Pro, Joy-Con 2, Steam Controller 2026, Steam Deck, Flydigi Apex 5, DualShock 4, Xbox 360, Joy-Con, and more)
 title: "[Controller test] "
 labels: ["controller-test"]
 body:
   - type: markdown
     attributes:
       value: |
-        1. Open **Brontide-NS2** → **HD Rumble** settings → press **Test rumble** (5 short parts, ~4 s total).
-        2. Pick how it felt (`All 5 parts were clear`, `Some notes or steps felt the same`, or `No vibration`) and press **Copy report**.
-        3. Paste the copied line below. Nothing is sent automatically; do not attach games, keys, or save files.
+        Thanks for helping test! This form works for **any** RenHDrum build (Brontide-NS2, Longshot, TotK, or another project).
+
+        - **Playing Brontide-NS2?** Open **HD Rumble** settings → press **Test rumble** (~4 s), pick how it felt, press **Copy report**, and paste the line below.
+        - **Playing another build?** Skip the Brontide-NS2 report line and tell me how it felt in the fields below.
+
+        Nothing is sent automatically; do not attach games, keys, or save files.
+
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Controller
+      description: Which controller did you test?
+      options:
+        - DualSense / DualSense Edge
+        - DualShock 4
+        - Switch Pro Controller
+        - Joy-Con (single or pair)
+        - Switch 2 Pro Controller
+        - Joy-Con 2
+        - Xbox One / Xbox Series
+        - Xbox 360 / other XInput pad
+        - Steam Controller (2026)
+        - Steam Deck (built in)
+        - Flydigi Apex 5 series
+        - Other (mention below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - USB cable
+        - Bluetooth
+        - 2.4 GHz receiver / dongle
+        - Built in (Steam Deck)
+    validations:
+      required: true
+
+  - type: input
+    id: build
+    attributes:
+      label: Build or project (optional)
+      description: For example Brontide-NS2 1.8.0, Longshot 4.3.1, TotK, dkb-pc-recomp, etc.
 
   - type: textarea
     id: report
     attributes:
-      label: Test report line
-      description: Paste the line from Copy report
-      placeholder: "Switch 2 Pro Controller | 057E:2069 | USB | RenHDrum 0.6.0 | Brontide-NS2 1.5.0 | sent 240/240, 15.0 ms avg, stuck no | All 5 parts were clear"
+      label: Brontide-NS2 test report line (optional)
+      description: Only for Brontide-NS2 — paste the line from Copy report
+      placeholder: "Switch 2 Pro Controller | 057E:2069 | USB | RenHDrum 0.9.0 | Brontide-NS2 1.8.0 | sent 240/240, 15.0 ms avg, stuck no | All 5 parts were clear"
     validations:
-      required: true
+      required: false
 
   - type: input
     id: game

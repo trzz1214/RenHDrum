@@ -105,7 +105,7 @@ int main(void) {
     effect_on[0] = 0xA0;
     effect_on[1] = 0x80;
     effect_on[5] = 100;
-    effect_on[7] = 0x30;
+    effect_on[7] = 0x38;
     effect_on[37] = 0x02;
     if (!SDL_SendGamepadEffect(gamepad, effect_on, sizeof(effect_on))) {
         fprintf(stderr, "Error: SDL_SendGamepadEffect(enable speaker) failed: %s\n", SDL_GetError());

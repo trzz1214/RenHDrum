@@ -1,5 +1,7 @@
 # `totk-pc-recomp` `0.5.1-rh070` Changes for RenHDrum 0.7.0 (HD Haptics+)
 
+> Applies to `totk-pc-recomp` `0.5.1-rh070` and RenHDrum `0.7.0`, kept as history.
+
 This page lists the changes in my `totk-pc-recomp + RenHDrum` `0.5.1-rh070` build (`VERSION 0.5.1+renhdrum.3`, fork branch `renhdrum-167`, commit `41d2b5a`) on top of upstream `totk-pc-recomp` `v0.5.1` (`889da4e7`). Everything is broken down by feature so the `totk-pc-recomp` developers can take whatever fits and skip the rest. I am not opening a pull request for these, and I am happy to answer any questions.
 
 ---

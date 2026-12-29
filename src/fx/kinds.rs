@@ -1,4 +1,4 @@
-//! Effect kind table: 24 one-shot kinds + 6 continuous layers. Hand-designed values.
+//! Effect kind table: 35 one-shot kinds + 9 continuous layers.
 
 #[derive(Clone, Copy)]
 pub enum Env {
@@ -104,7 +104,17 @@ pub const FX_CRACK: u32 = 21;
 pub const FX_COLLAPSE: u32 = 22;
 pub const FX_BUZZ: u32 = 23;
 pub const FX_LAND_SOFT: u32 = 24;
-pub const FX_KIND_COUNT: usize = 25;
+pub const FX_STEP_GRASS: u32 = 25;
+pub const FX_STEP_SAND: u32 = 26;
+pub const FX_STEP_WATER: u32 = 27;
+pub const FX_STEP_METAL: u32 = 28;
+pub const FX_STEP_WOOD: u32 = 29;
+pub const FX_STEP_ICE: u32 = 30;
+pub const FX_STEP_SNOW: u32 = 31;
+pub const FX_STEP_MUD: u32 = 32;
+pub const FX_STEP_STONE: u32 = 33;
+pub const FX_IMP_LIGHT_TAP: u32 = 34;
+pub const FX_KIND_COUNT: usize = 35;
 
 pub static KINDS: [Kind; FX_KIND_COUNT] = [
     // THUD
@@ -282,6 +292,68 @@ pub static KINDS: [Kind; FX_KIND_COUNT] = [
         ],
         Tier::T2,
     ),
+    // STEP_GRASS (25)
+    k(&[hi(0, 120, 0.35, 215.0, 245.0, Am(12.0))], Tier::T1),
+    // STEP_SAND (26)
+    k(
+        &[
+            hi(0, 140, 0.40, 180.0, 210.0, Am(20.0)),
+            lo(0, 90, 0.15, 90.0, 85.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // STEP_WATER (27)
+    k(
+        &[
+            lo(0, 200, 0.45, 70.0, 62.0, Bell),
+            hi(60, 80, 0.25, 155.0, 150.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // STEP_METAL (28)
+    k(
+        &[
+            hi(0, 180, 0.50, 150.0, 140.0, Decay),
+            hi(0, 35, 0.55, 320.0, 320.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // STEP_WOOD (29)
+    k(
+        &[
+            lo(0, 140, 0.60, 86.0, 80.0, Decay),
+            hi(0, 25, 0.45, 140.0, 140.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // STEP_ICE (30)
+    k(
+        &[
+            hi(0, 60, 0.40, 180.0, 170.0, Decay),
+            hi(20, 40, 0.25, 480.0, 480.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // STEP_SNOW (31)
+    k(
+        &[
+            lo(0, 90, 0.50, 62.0, 58.0, Am(18.0)),
+            hi(0, 30, 0.25, 300.0, 300.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // STEP_MUD (32)
+    k(&[lo(0, 220, 0.55, 52.0, 48.0, Bell)], Tier::T1),
+    // STEP_STONE (33)
+    k(
+        &[
+            hi(0, 70, 0.50, 147.0, 140.0, Decay),
+            lo(0, 60, 0.40, 70.0, 60.0, Decay),
+        ],
+        Tier::T1,
+    ),
+    // IMP_LIGHT_TAP (34)
+    k(&[lo(0, 100, 0.45, 97.7, 97.7, Decay)], Tier::T2),
 ];
 
 pub fn kind_duration_ms(kind: usize) -> u32 {
@@ -329,14 +401,28 @@ pub const LOOP_WATER_PRESSURE: u32 = 2;
 pub const LOOP_ENGINE: u32 = 3;
 pub const LOOP_HEARTBEAT: u32 = 4;
 pub const LOOP_TENSION: u32 = 5;
-pub const LOOP_COUNT: usize = 6;
+pub const LOOP_ICE_SLIDE: u32 = 6;
+pub const LOOP_WADE: u32 = 7;
+pub const LOOP_HAIL: u32 = 8;
+pub const LOOP_COUNT: usize = 9;
 
 pub fn loop_tier(loop_kind: usize) -> Tier {
     match loop_kind as u32 {
-        LOOP_WIND | LOOP_RAIN | LOOP_WATER_PRESSURE => Tier::T1,
+        LOOP_WIND | LOOP_RAIN | LOOP_WATER_PRESSURE | LOOP_ICE_SLIDE | LOOP_WADE | LOOP_HAIL => {
+            Tier::T1
+        }
         LOOP_ENGINE | LOOP_HEARTBEAT | LOOP_TENSION => Tier::T2,
         _ => Tier::T1,
     }
+}
+
+/// splitmix64 to 0..1, so rain droplets are random yet a pure function of time.
+fn unit_hash(x: u64) -> f32 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
 }
 
 /// Continuous layer sample at `level` (0..1), time `now_ms`. Amp is already multiplied by level.
@@ -345,7 +431,16 @@ pub fn loop_wave(kind: usize, level: f32, now_ms: u32) -> (f32, f32, f32, f32) {
     let sin = |p: f32| 0.5 + 0.5 * (std::f32::consts::TAU * t / p).sin();
     match kind {
         0 => (0.25 * level * (0.5 + 0.5 * sin(2300.0)), 70.0, 0.0, 0.0),
-        1 => (0.0, 0.0, 0.18 * level, 220.0),
+        1 => {
+            // Rain = tiny droplets: 30 ms cells, a cell has a droplet if its hash < density, droplet lasts the first 18 ms, high band only.
+            // Fixed-cell droplets; a stateful Poisson process would give a more natural density.
+            let cell = (now_ms / 30) as u64;
+            if level <= 0.0 || now_ms % 30 >= 18 || unit_hash(cell) >= 0.06 + 0.20 * level {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            let r2 = unit_hash(cell ^ 0xA5A5_5A5A_DEAD_BEEF);
+            (0.0, 0.0, level * (0.12 + 0.10 * r2), 260.0 + 60.0 * r2)
+        }
         2 => (0.30 * level, 50.0, 0.0, 0.0),
         3 => (
             0.30 * level * (0.6 + 0.4 * sin(120.0 - 70.0 * level)),
@@ -369,6 +464,43 @@ pub fn loop_wave(kind: usize, level: f32, now_ms: u32) -> (f32, f32, f32, f32) {
             0.10 * level * (0.7 + 0.3 * sin(180.0)),
             200.0,
         ),
+        6 => {
+            if level <= 0.0 {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            let base = 0.20 * level * (0.7 + 0.3 * sin(90.0));
+            if now_ms % 400 < 20 {
+                (0.0, 0.0, (base + 0.15 * level).min(1.0), 480.0)
+            } else {
+                (0.0, 0.0, base, 177.0)
+            }
+        }
+        7 => {
+            if level <= 0.0 {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            (0.25 * level * (0.6 + 0.4 * sin(700.0)), 62.0, 0.0, 0.0)
+        }
+        8 => {
+            // synthesized approximation: no measured hail sample exists
+            if level <= 0.0 {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            let cell = (now_ms / 40) as u64;
+            let offset = now_ms % 40;
+            let density = 0.08 + 0.72 * level;
+            if unit_hash(cell ^ 0x517C_C1B7_2722_0A95) >= density {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            let dur = 3 + (unit_hash(cell ^ 0x6C62_272E_07BB_0142) * 6.0) as u32;
+            // Offset pings away from t=0 so the first cell never gets clipped during fade-in start.
+            if !(10..10 + dur).contains(&offset) {
+                return (0.0, 0.0, 0.0, 0.0);
+            }
+            let hz = 200.0 + 250.0 * unit_hash(cell ^ 0x9E37_79B9_7F4A_7C15);
+            let amp = level * (0.20 + 0.25 * unit_hash(cell ^ 0xBF58_476D_1CE4_E5B9));
+            (0.0, 0.0, amp, hz)
+        }
         _ => (0.0, 0.0, 0.0, 0.0),
     }
 }
@@ -399,6 +531,16 @@ pub const KIND_NAMES: [&str; FX_KIND_COUNT] = [
     "COLLAPSE",
     "BUZZ",
     "LAND_SOFT",
+    "STEP_GRASS",
+    "STEP_SAND",
+    "STEP_WATER",
+    "STEP_METAL",
+    "STEP_WOOD",
+    "STEP_ICE",
+    "STEP_SNOW",
+    "STEP_MUD",
+    "STEP_STONE",
+    "IMP_LIGHT_TAP",
 ];
 pub const LOOP_NAMES: [&str; LOOP_COUNT] = [
     "WIND",
@@ -407,4 +549,7 @@ pub const LOOP_NAMES: [&str; LOOP_COUNT] = [
     "ENGINE",
     "HEARTBEAT",
     "TENSION",
+    "ICE_SLIDE",
+    "WADE",
+    "HAIL",
 ];

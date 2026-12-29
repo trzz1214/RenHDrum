@@ -3,7 +3,11 @@
 This guide explains how to integrate `renhdrum.dll` (`librenhdrum.so` on Linux, `librenhdrum.dylib` on macOS, Tier 2) into a C / C++ emulator or game engine using SDL3 (`libsdl-org/SDL`).
 
 > [!NOTE]
-> **Supported Controllers**: `✅ DualSense` · `✅ Nintendo Pro Controller` · `✅ Xbox One S` · `🧪 Steam Controller 2026 (experimental)` · `🧪 Switch 2 Pro Controller (USB, experimental)`.
+> **Supported controllers** ([full table](../../README.md#supported-controllers)):
+> - **✅ Supported:** DualSense / DualSense Edge · Switch Pro Controller · Xbox One / Xbox Series
+> - **🧪 Experimental** (feedback welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml)): DualShock 4 · Joy-Con (single, Bluetooth) · Switch 2 Pro Controller (USB, Bluetooth\*) · Joy-Con 2 (Bluetooth\*) · Xbox 360 / XInput two-motor pads · Steam Controller (2026) · Steam Deck · Flydigi Apex 5 series
+>
+> \* The host opens the Bluetooth connection; RenHDrum builds the packets.
 
 > [!WARNING]
 > **15 ms rate filter: bypass it only for pads RenHDrum drives**
@@ -51,13 +55,13 @@ High-fidelity HD Rumble requires two cooperating layers:
 
 ## 2. Upstream SDL3 Patches
 
-Upstream SDL3 (`libsdl-org/SDL`, `release-3.4.8` through `release-3.4.20`) uses patches located in `integrations/sdl3/sdl3-patches/`:
+Upstream SDL3 (`libsdl-org/SDL`, `release-3.4.22` for all three patches; `0001` also applies to `3.4.8`–`3.4.20`, while `0003` is reported incompatible from `3.5.2` onward, unverified locally) uses patches located in `integrations/sdl3/sdl3-patches/`:
 
 | Patch | Key Changes | Purpose |
 |---|---|---|
 | `0001-hdrumble.patch` | Extends BT refresh to 150 ms (`HD_RUMBLE_BT_REFRESH_MS`); adds `HDRumble_IsNeutral` and `HDRumble_IsClickPacket` so SDL does not keep refreshing neutral or click packets. | Eliminates Bluetooth 50 ms packet flooding and preserves one-shot click packets. |
 | `0002-hdrumble-idle-write.patch` | Tracks atomic `rumble_busy`; adds `HDSync_MergeSide` peak merging, Write-After-Input, idle-gated USB & BT 5 ms writes, and exports `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth`, and `SDL_HDRumbleSetBluetoothAfterInput`. | Prevents HID write queue blocking on USB, synchronizes BT writes after input reports, and unlocks idle-gated 5 ms framing over Bluetooth. |
-| `0003-switch2-raw-hd-rumble.patch` | Accepts 64-byte raw report `0x02` in `SendJoystickEffect` for Switch 2 Pro (`057E:2069`, USB only); sends immediately in `UpdateRumble` bypassing `RUMBLE_INTERVAL` (12 ms) and `RUMBLE_MAX`, with a 100 ms suppression window; Joy-Con 2, GameCube NSO, and Switch 1 are untouched. | **Experimental** Switch 2 Pro HD Rumble 2 pass-through (requires `SDL_HIDAPI_LIBUSB=ON`; zlib license like SDL). |
+| `0003-switch2-raw-hd-rumble.patch` | Accepts 64-byte raw report `0x02` in `SendJoystickEffect` for Switch 2 Pro (`057E:2069`, USB only); dispatches directly via `SDL_HIDAPI_SendRumble` bypassing `RUMBLE_INTERVAL` (12 ms) and `RUMBLE_MAX`, syncs `rumble_seq`, and suppresses legacy rumble for 100 ms; Joy-Con 2, GameCube NSO, and Switch 1 are untouched. | **Experimental** Switch 2 Pro HD Rumble 2 pass-through (requires `SDL_HIDAPI_LIBUSB=ON`; zlib license like SDL). |
 
 ### C Function Signatures in Patched SDL3
 
@@ -91,7 +95,7 @@ int SDL_HDRumbleSetBluetoothAfterInput(SDL_Joystick *joystick, int enable);
 ## 3. Seven-Step Integration Lifecycle
 
 ### Step 1: Initialize Engine on Controller Connect
-When a Nintendo Switch controller (`0x057E:0x2009` Pro Controller, `0x057E:0x2006` Joy-Con L, or `0x057E:0x2007` Joy-Con R) is opened:
+Right after loading the library, run `RENHDRUM_CHECK_ABI()` (and keep `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())`) before creating any engine handle. When a Nintendo Switch controller (`0x057E:0x2009` Pro Controller, `0x057E:0x2006` Joy-Con L, or `0x057E:0x2007` Joy-Con R) is opened:
 ```cpp
 bool is_bluetooth = (SDL_GetJoystickConnectionState(joystick) == SDL_JOYSTICK_CONNECTION_WIRELESS);
 bool is_pro = (SDL_GetJoystickProduct(joystick) == 0x2009);
@@ -194,7 +198,15 @@ SDL_CloseJoystick(joystick);
 When the player turns a family off (for example **Standard** for DualSense, or HD Rumble off for Xbox), I detach only the HD rumble part and keep tracking the controller, so the settings card and Status line stay. Likewise, when the host's own vibration layer falls back to standard rumble, it must **release** the controller (dropping only the HD rumble engine) rather than **untracking** it; only untrack and forget a pad when it physically disconnects or at shutdown. When the family is turned back on, I re-attach right away in the settings-change handler, not only when a controller is plugged in. I don't use an old "controller already claimed" flag to decide whether to re-attach: it survives a detach and blocks the re-attach. I check whether the engine is active and guard against attaching twice. Longshot `bb42c3ab9` is the worked example (`rh_release()`, `pad_sdl.c` `vib_leave()`, `rh_detect_active()`, `rh_apply_settings_live()`).
 
 ### Step 7: Fallback Path for Other Controllers
-Retain standard rumble mechanisms (e.g. `SDL_RumbleJoystick`) for unsupported or unclaimed controllers (generic DirectInput/XInput pads, paired Joy-Cons, `057E:2073`, or whenever RenHDrum is turned off or falls back). Supported families (DualSense, Switch Pro, Xbox One / Series, experimental Steam Controller 2026, and experimental Switch 2 Pro) are handled directly by RenHDrum when claimed.
+Retain standard rumble mechanisms (e.g. `SDL_RumbleJoystick`) for unsupported or unclaimed controllers (generic DirectInput/XInput pads, paired Joy-Cons `057E:2008`, GameCube `057E:2073`, or whenever RenHDrum is turned off or falls back). Supported families (**Supported:** DualSense / DualSense Edge, Switch Pro, Xbox One / Series; **Experimental:** DualShock 4, single Joy-Con, Switch 2 Pro, Joy-Con 2, Xbox 360 / XInput two-motor pads, Steam Controller 2026, Steam Deck, Flydigi Apex 5) are handled directly by RenHDrum when claimed.
+
+### Steam Deck Trackpad Tones (`28DE:1205`, experimental)
+Steam Deck trackpad tones ([full guide](steam-deck.md); `RENHDRUM_VALVE_TONE_DECK`, gated by `steam_pad_tones`, default off — experimental, [feedback welcome](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml)) drive the same two actuators as `SDL_RumbleGamepad`, so run one or the other. Once SDL or direct HID takes the first packet, stop the normal rumble; go back to it when the option is turned off or packets keep failing:
+
+- `renhdrum_valve_tone_build_report` produces a 65-byte buffer (`0x00` + 64-byte feature report `0xEA`).
+- **Send order**: try `SDL_SendJoystickEffect(joystick, report, 65)` first (accepted from `preview-3.5.2` onward; SDL `3.4.22` rejects it). If SDL refuses, or when Steam is running and exposes a Steam Input virtual pad (`SDL_GetGamepadSteamHandle != 0` on `28DE:1205`, or `28DE:11FF` as the sole connected pad — skip SDL for stand-in pads), fall back to SDL3 HID: call `SDL_hid_enumerate(0x28DE, 0x1205)`, open only `interface 2`, and send the 65-byte `0xEA` buffer with `SDL_hid_send_feature_report`.
+- **Linux guard**: opening `hidraw` on `interface 2` causes the kernel `hid-steam` driver to remove its `/dev/input` gamepad while the handle is open. On Linux, only open HID for a non-stand-in pad when `SDL_GetJoystickPath` starts with `/dev/hidraw`; if the path is `/dev/input/...` or absent, keep using `SDL_RumbleGamepad`. Steam Input stand-in pads may open `interface 2` because Steam already holds it.
+- If opening `interface 2` fails (for example permission denied), the first report fails, or 20 packets in a row fail, close the HID handle and keep using `SDL_RumbleGamepad`. On disconnect or shutdown, send stop reports for both sides before closing HID.
 
 ---
 

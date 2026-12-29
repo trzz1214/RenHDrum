@@ -1,8 +1,11 @@
 use super::game_audio::{soft_limit, GameAudioConfig, GameAudioMixer, SoundClass};
+use super::material::{MaterialVoice, RENHDRUM_MATERIAL_COUNT};
 use super::motor::{MotorPair, MotorStudio, MOTOR_BOOM_DRIVE, MOTOR_BOOM_NOISE, MOTOR_GLIDE_MS};
 use super::speaker::{SpeakerSide, SpkCoefs, SPEAKER_HP};
+use super::touch::{TouchInfo, TouchPair};
 use super::trigger_effect::DualSenseTriggerEffect;
 use crate::encoding::crisp_notes::{HdCrispNotes, HdSideSample};
+pub(crate) use crate::nx2::mode2_amp;
 use std::f64::consts::PI;
 
 /// One side target values for DualSense haptics.
@@ -53,34 +56,23 @@ pub fn curve(amplitude: f32) -> f32 {
     }
 }
 
-/// DualSense Switch 2 Mode 2 amplitude law: `a <= 0.001 -> 0`, else `min(1, 3.5 * a^0.75)`.
-#[inline]
-pub(crate) fn mode2_amp(a: f32) -> f32 {
-    if a <= 0.001 {
-        0.0
-    } else {
-        (3.5 * (a as f64).powf(0.75)).min(1.0) as f32
-    }
-}
-
 /// One-pole smoothing coefficient for a time constant in ms.
 #[inline]
 pub fn smoothing_coef(ms: f64) -> f32 {
     (1.0 - (-1000.0 / (DUALSENSE_SAMPLE_RATE as f64 * ms)).exp()) as f32
 }
 
-/// Builds one side's targets from the game's values.
-pub fn make_side(
+/// Builds one side's targets from the game's values, shaping the amplitude law with an explicit
+/// Switch 2 mode instead of reading the global `nx2` state. The DSP captures the mode per side
+/// when a target is submitted, so a later global mode switch cannot reshape an already-active side.
+pub(crate) fn make_side_with_mode(
     mut amp_low: f32,
     freq_low: f32,
     mut amp_high: f32,
     freq_high: f32,
+    nx2_mode: i32,
 ) -> DualSenseSide {
-    let shape: fn(f32) -> f32 = if crate::nx2::get_nx2_mode() == 2 {
-        mode2_amp
-    } else {
-        curve
-    };
+    let shape: fn(f32) -> f32 = if nx2_mode == 2 { mode2_amp } else { curve };
     let freq_low = if freq_low > 0.0 {
         freq_low.clamp(DUALSENSE_MIN_FREQUENCY, DUALSENSE_MAX_FREQUENCY)
     } else {
@@ -116,15 +108,37 @@ pub fn make_side(
     }
 }
 
-/// Crisp notes (0.2.6.1): one audio buffer (~5.3 ms) = one slot of the crisp notes envelope.
-pub fn crisp_side(slots_since_onset: &mut i32, raw: &HdSideSample) -> DualSenseSide {
+/// Builds one side's targets from the game's values, using the current global Switch 2 mode.
+pub fn make_side(amp_low: f32, freq_low: f32, amp_high: f32, freq_high: f32) -> DualSenseSide {
+    make_side_with_mode(
+        amp_low,
+        freq_low,
+        amp_high,
+        freq_high,
+        crate::nx2::get_nx2_mode(),
+    )
+}
+
+/// Crisp notes (0.2.6.1): one audio buffer (~5.3 ms) = one slot of the crisp notes envelope,
+/// shaped with an explicit Switch 2 mode.
+pub(crate) fn crisp_side_with_mode(
+    slots_since_onset: &mut i32,
+    raw: &HdSideSample,
+    nx2_mode: i32,
+) -> DualSenseSide {
     let (shaped, _onset, _capped) = HdCrispNotes::shape_slot(slots_since_onset, raw);
-    make_side(
+    make_side_with_mode(
         shaped.amp_low,
         shaped.freq_low,
         shaped.amp_high,
         shaped.freq_high,
+        nx2_mode,
     )
+}
+
+/// Crisp notes (0.2.6.1): one audio buffer (~5.3 ms) = one slot of the crisp notes envelope.
+pub fn crisp_side(slots_since_onset: &mut i32, raw: &HdSideSample) -> DualSenseSide {
+    crisp_side_with_mode(slots_since_onset, raw, crate::nx2::get_nx2_mode())
 }
 
 /// Zero-allocation 4-channel 48 kHz PCM real-time synthesizer for DualSense haptics.
@@ -147,6 +161,13 @@ pub struct DualSenseHapticsDsp {
     latest_raw_right: HdSideSample,
     slot_dirty_left: bool,
     slot_dirty_right: bool,
+    /// Switch 2 mode captured when each side's current target was submitted. The crisp-notes
+    /// path uses these so a global mode switch cannot reshape an already-active side.
+    nx2_mode_left: i32,
+    nx2_mode_right: i32,
+    /// Switch 2 mode of the most recent sample per side, rotated into `nx2_mode_*` at slot end.
+    latest_nx2_mode_left: i32,
+    latest_nx2_mode_right: i32,
     /// Frames since the game last set a target (counted per slot).
     frames_since_set: u32,
 
@@ -159,6 +180,8 @@ pub struct DualSenseHapticsDsp {
     slot_frames_left: usize,
 
     speaker_gain: f32,
+    speaker_taps: bool,
+    speaker_taps_volume: i32,
     speaker_explicit_off: bool,
     game_audio: GameAudioMixer,
     spk_left: SpeakerSide,
@@ -166,6 +189,9 @@ pub struct DualSenseHapticsDsp {
     spk_hp_x: [f64; 2],
     spk_hp_y: [f64; 2],
     motor: MotorPair,
+    material_on: bool,
+    material: MaterialVoice,
+    touch: Option<Box<TouchPair>>,
     #[cfg(test)]
     pub(super) boom_drive: f32,
     #[cfg(test)]
@@ -174,10 +200,14 @@ pub struct DualSenseHapticsDsp {
 
 impl DualSenseHapticsDsp {
     pub fn new(volume_percent: i32, crisp_notes: bool) -> Self {
+        Self::new_inner(volume_percent, crisp_notes, false)
+    }
+
+    fn new_inner(volume_percent: i32, crisp_notes: bool, grip: bool) -> Self {
         let mut dsp = Self {
             volume_percent: 100,
             crisp_notes,
-            grip: false,
+            grip,
             gain: DUALSENSE_OUTPUT_CEILING,
             smoothing: smoothing_coef(DUALSENSE_SMOOTHING_MS),
             motor_glide: smoothing_coef(MOTOR_GLIDE_MS),
@@ -191,6 +221,10 @@ impl DualSenseHapticsDsp {
             latest_raw_right: HdSideSample::default(),
             slot_dirty_left: false,
             slot_dirty_right: false,
+            nx2_mode_left: 0,
+            nx2_mode_right: 0,
+            latest_nx2_mode_left: 0,
+            latest_nx2_mode_right: 0,
             frames_since_set: 0,
             voice_left: DualSenseVoice {
                 freq_low: DUALSENSE_DEFAULT_LOW_FREQUENCY,
@@ -208,6 +242,8 @@ impl DualSenseHapticsDsp {
             slot_right: DualSenseSide::default(),
             slot_frames_left: 0,
             speaker_gain: 0.0,
+            speaker_taps: true,
+            speaker_taps_volume: 60,
             speaker_explicit_off: false,
             game_audio: GameAudioMixer::new(),
             spk_left: SpeakerSide::new_seeded(0x2545_F491, 0x9E37_79B9),
@@ -215,6 +251,13 @@ impl DualSenseHapticsDsp {
             spk_hp_x: [0.0; 2],
             spk_hp_y: [0.0; 2],
             motor: MotorPair::default(),
+            material_on: false,
+            material: MaterialVoice::new(),
+            touch: if grip {
+                None
+            } else {
+                Some(Box::new(TouchPair::new()))
+            },
             #[cfg(test)]
             boom_drive: MOTOR_BOOM_DRIVE,
             #[cfg(test)]
@@ -226,9 +269,7 @@ impl DualSenseHapticsDsp {
 
     /// Same synthesizer with the Valve grip profile (Steam Controller 2026).
     pub fn new_grip(volume_percent: i32, crisp_notes: bool) -> Self {
-        let mut dsp = Self::new(volume_percent, crisp_notes);
-        dsp.grip = true;
-        dsp
+        Self::new_inner(volume_percent, crisp_notes, true)
     }
 
     pub fn set_volume(&mut self, volume_percent: i32) {
@@ -250,12 +291,82 @@ impl DualSenseHapticsDsp {
             self.spk_hp_x = [0.0; 2];
             self.spk_hp_y = [0.0; 2];
             self.motor = MotorPair::default();
+            self.material.stop();
         }
+    }
+
+    /// Material sounds on the speaker (default off).
+    pub fn set_material_sounds(&mut self, enabled: bool) {
+        self.material_on = enabled;
+        if !enabled {
+            self.material.stop();
+        }
+    }
+
+    /// Starts one material sound (`0..RENHDRUM_MATERIAL_COUNT`). Returns false when nothing will be heard:
+    /// the option or the speaker is off, a real game sound is playing, or the arguments are out of range.
+    pub fn play_material(&mut self, material: i32, level: f32) -> bool {
+        if !self.material_on
+            || self.grip
+            || self.speaker_gain <= 0.0
+            || !(0..RENHDRUM_MATERIAL_COUNT).contains(&material)
+            || !level.is_finite()
+            || level <= 0.0
+            || self.has_active_game_audio()
+        {
+            return false;
+        }
+        self.material.play(material as usize, level.min(1.0));
+        true
+    }
+
+    #[inline]
+    pub(super) fn material_active(&self) -> bool {
+        self.material.active()
     }
 
     #[inline]
     pub fn speaker_enabled(&self) -> bool {
         self.speaker_gain > 0.0
+    }
+
+    /// Enables or disables synthesized speaker tap grains inferred from rumble (default true).
+    /// Disabling silences taps while keeping real game audio, studio motors, and triggers active.
+    pub fn set_speaker_taps(&mut self, enabled: bool) {
+        self.speaker_taps = enabled;
+        if !enabled {
+            self.spk_left = SpeakerSide::new_seeded(0x2545_F491, 0x9E37_79B9);
+            self.spk_right = SpeakerSide::new_seeded(0x6C07_8965, 0x7F4A_7C15);
+            self.spk_hp_x = [0.0; 2];
+            self.spk_hp_y = [0.0; 2];
+        }
+    }
+
+    #[inline]
+    pub fn speaker_taps_enabled(&self) -> bool {
+        self.speaker_taps
+    }
+
+    /// Sets speaker taps volume (0..=100; 60 is the original level, 0 disables taps).
+    /// Does not affect `speaker_gain` or the studio-motor crossover.
+    pub fn set_speaker_taps_volume(&mut self, volume: i32) {
+        self.speaker_taps_volume = volume.clamp(0, 100);
+        if self.speaker_taps_volume == 0 {
+            self.spk_left = SpeakerSide::new_seeded(0x2545_F491, 0x9E37_79B9);
+            self.spk_right = SpeakerSide::new_seeded(0x6C07_8965, 0x7F4A_7C15);
+            self.spk_hp_x = [0.0; 2];
+            self.spk_hp_y = [0.0; 2];
+        }
+    }
+
+    #[inline]
+    pub fn speaker_taps_volume(&self) -> i32 {
+        self.speaker_taps_volume
+    }
+
+    #[inline]
+    pub fn speaker_taps_active(&self) -> bool {
+        self.speaker_gain > 0.0 && self.speaker_taps && self.speaker_taps_volume > 0
     }
 
     pub fn set_speaker_explicit_off(&mut self, off: bool) {
@@ -292,6 +403,31 @@ impl DualSenseHapticsDsp {
         !self.grip && !self.speaker_explicit_off && self.game_audio.has_active_audio()
     }
 
+    /// Starts a sound-shaped haptic voice on both actuators. Returns a positive voice id, or 0
+    /// when nothing will play (grip profile or silent/invalid `info`).
+    pub fn touch_hit(&mut self, info: &TouchInfo, wait_ms: i32, fixed: f32) -> i32 {
+        match &mut self.touch {
+            Some(t) => t.hit(info, wait_ms, fixed),
+            None => 0,
+        }
+    }
+
+    /// Queues mono 48 kHz samples for an active sound-shaped haptic voice.
+    /// Returns the number of samples accepted (0 when `id` is unknown, finished, or queue full).
+    pub fn touch_push(&mut self, id: i32, samples: &[f32]) -> i32 {
+        match &mut self.touch {
+            Some(t) => t.push(id, samples),
+            None => 0,
+        }
+    }
+
+    /// Clears all active sound-shaped haptic voices, queues, and smoothing state.
+    pub fn touch_reset(&mut self) {
+        if let Some(t) = &mut self.touch {
+            t.reset();
+        }
+    }
+
     #[inline]
     fn raw_amp_sum(s: &HdSideSample) -> f32 {
         let low = if s.amp_low.is_finite() {
@@ -308,32 +444,38 @@ impl DualSenseHapticsDsp {
     }
 
     fn update_side_left(&mut self, al: f32, fl: f32, ah: f32, fh: f32) {
-        let side = make_side(al, fl, ah, fh);
+        let mode = crate::nx2::get_nx2_mode();
+        let side = make_side_with_mode(al, fl, ah, fh, mode);
         let raw = HdSideSample::new(al, fl, ah, fh);
         self.latest_left = side;
         self.latest_raw_left = raw;
+        self.latest_nx2_mode_left = mode;
         if !self.slot_dirty_left
-            || crate::nx2::get_nx2_mode() != 2
+            || mode != 2
             || Self::raw_amp_sum(&raw) >= Self::raw_amp_sum(&self.raw_left)
         {
             self.target_left = side;
             self.raw_left = raw;
+            self.nx2_mode_left = mode;
         }
         self.slot_dirty_left = true;
         self.frames_since_set = 0;
     }
 
     fn update_side_right(&mut self, al: f32, fl: f32, ah: f32, fh: f32) {
-        let side = make_side(al, fl, ah, fh);
+        let mode = crate::nx2::get_nx2_mode();
+        let side = make_side_with_mode(al, fl, ah, fh, mode);
         let raw = HdSideSample::new(al, fl, ah, fh);
         self.latest_right = side;
         self.latest_raw_right = raw;
+        self.latest_nx2_mode_right = mode;
         if !self.slot_dirty_right
-            || crate::nx2::get_nx2_mode() != 2
+            || mode != 2
             || Self::raw_amp_sum(&raw) >= Self::raw_amp_sum(&self.raw_right)
         {
             self.target_right = side;
             self.raw_right = raw;
+            self.nx2_mode_right = mode;
         }
         self.slot_dirty_right = true;
         self.frames_since_set = 0;
@@ -411,6 +553,7 @@ impl DualSenseHapticsDsp {
     /// like Ryuhdr's 256-frame SDL2 callback, whatever chunk size the host asks for. Zero heap allocation.
     pub fn fill_interleaved_f32(&mut self, out_frames: &mut [f32]) {
         let gain = self.gain;
+        let vol_scale = self.volume_percent as f32 / 100.0;
         let smoothing = self.smoothing;
         let motor_on = self.speaker_gain > 0.0 && !self.grip;
         #[cfg(test)]
@@ -432,20 +575,29 @@ impl DualSenseHapticsDsp {
 
             let base = frame * DUALSENSE_CHANNELS;
             out_frames[base] = 0.0;
-            let tap = if self.speaker_gain > 0.0 {
+            let game_active = self.has_active_game_audio();
+            let raw_tap = if self.speaker_taps_active() {
                 self.next_speaker_sample(&spk)
             } else {
                 0.0
             };
+            let mut tap = if game_active { 0.0 } else { raw_tap };
+            if self.material.active() {
+                // Keeps its own clock under a game sound, and replaces the tap guessed from the same step's rumble.
+                let m = (self.material.next_sample() * self.speaker_gain as f64) as f32;
+                if !game_active {
+                    tap = m;
+                }
+            }
             out_frames[base + 1] = if !self.grip && !self.speaker_explicit_off {
                 match self.game_audio.next_sample() {
-                    Some(game) => soft_limit(tap as f64 + game),
+                    Some(game) => soft_limit(game),
                     None => tap,
                 }
             } else {
                 tap
             };
-            out_frames[base + DUALSENSE_LEFT_CHANNEL] = Self::next_sample(
+            let mut left_sample = Self::next_sample(
                 &mut self.voice_left,
                 &self.slot_left,
                 gain,
@@ -459,7 +611,7 @@ impl DualSenseHapticsDsp {
                 boom_drive,
                 boom_noise,
             );
-            out_frames[base + DUALSENSE_RIGHT_CHANNEL] = Self::next_sample(
+            let mut right_sample = Self::next_sample(
                 &mut self.voice_right,
                 &self.slot_right,
                 gain,
@@ -473,6 +625,13 @@ impl DualSenseHapticsDsp {
                 boom_drive,
                 boom_noise,
             );
+            if let Some(touch) = &mut self.touch {
+                let (l, r) = touch.step(left_sample, right_sample, vol_scale);
+                left_sample = l;
+                right_sample = r;
+            }
+            out_frames[base + DUALSENSE_LEFT_CHANNEL] = left_sample;
+            out_frames[base + DUALSENSE_RIGHT_CHANNEL] = right_sample;
         }
     }
 
@@ -495,7 +654,12 @@ impl DualSenseHapticsDsp {
         self.spk_hp_x[0] = x;
         self.spk_hp_y[1] = self.spk_hp_y[0];
         self.spk_hp_y[0] = y;
-        (y * self.speaker_gain as f64).clamp(-0.98, 0.98) as f32
+        let scaled = if self.speaker_taps_volume == 60 {
+            y * self.speaker_gain as f64
+        } else {
+            y * self.speaker_gain as f64 * (self.speaker_taps_volume as f64 / 60.0)
+        };
+        scaled.clamp(-0.98, 0.98) as f32
     }
 
     /// Ryuhdr DualSenseHaptics.Fill, top part: one slot = one 256-frame callback there.
@@ -513,14 +677,20 @@ impl DualSenseHapticsDsp {
             self.raw_right = HdSideSample::default();
             self.latest_raw_left = HdSideSample::default();
             self.latest_raw_right = HdSideSample::default();
+            self.nx2_mode_left = 0;
+            self.nx2_mode_right = 0;
+            self.latest_nx2_mode_left = 0;
+            self.latest_nx2_mode_right = 0;
         }
-        if self.speaker_gain > 0.0 {
+        if self.speaker_taps_active() {
             self.spk_left.start_slot(&self.raw_left);
             self.spk_right.start_slot(&self.raw_right);
         }
         if self.crisp_notes {
-            self.slot_left = crisp_side(&mut self.crisp_left, &self.raw_left);
-            self.slot_right = crisp_side(&mut self.crisp_right, &self.raw_right);
+            self.slot_left =
+                crisp_side_with_mode(&mut self.crisp_left, &self.raw_left, self.nx2_mode_left);
+            self.slot_right =
+                crisp_side_with_mode(&mut self.crisp_right, &self.raw_right, self.nx2_mode_right);
         } else {
             self.crisp_left = -1;
             self.crisp_right = -1;
@@ -545,6 +715,8 @@ impl DualSenseHapticsDsp {
         self.target_right = self.latest_right;
         self.raw_left = self.latest_raw_left;
         self.raw_right = self.latest_raw_right;
+        self.nx2_mode_left = self.latest_nx2_mode_left;
+        self.nx2_mode_right = self.latest_nx2_mode_right;
         self.slot_dirty_left = false;
         self.slot_dirty_right = false;
         self.slot_frames_left = DUALSENSE_BUFFER_FRAMES;
@@ -590,6 +762,10 @@ impl DualSenseHapticsDsp {
     }
 }
 
+/// Audio path byte that opens the DualSense speaker (USB block byte 7, Bluetooth `0x36` byte 20).
+/// `0x38` is audibly louder than `0x30` on real hardware, wired and over Bluetooth.
+pub(crate) const DS5_SPEAKER_ROUTE: u8 = 0x38;
+
 /// Builds the 47-byte `DS5EffectsState_t` USB block to open (`on = true`, speaker route at
 /// volume 100) or release (`on = false`) the DualSense speaker without setting motor rumble bits
 /// (`0x01`/`0x02`).
@@ -599,7 +775,7 @@ pub fn hd_haptics_speaker_block(on: bool, out47: &mut [u8; DS5_EFFECTS_STATE_SIZ
         out47[0] = 0xA0;
         out47[1] = 0x80;
         out47[5] = 100;
-        out47[7] = 0x30;
+        out47[7] = DS5_SPEAKER_ROUTE;
         out47[37] = 0x02;
     } else {
         out47[0] = 0x80;
@@ -987,6 +1163,66 @@ mod tests {
         assert!(l2 > 0.5 && r2 > 0.5, "mode 2 holds the peak: {l2} {r2}");
     }
 
+    /// Runs `dsp` for `slots` slots in one call and returns the left actuator channel samples.
+    fn left_channel_for(dsp: &mut DualSenseHapticsDsp, slots: usize) -> Vec<f32> {
+        let frames = slots * DUALSENSE_BUFFER_FRAMES;
+        let mut buf = vec![0.0f32; frames * DUALSENSE_CHANNELS];
+        dsp.fill_interleaved_f32(&mut buf);
+        (0..frames)
+            .map(|i| buf[i * DUALSENSE_CHANNELS + DUALSENSE_LEFT_CHANNEL])
+            .collect()
+    }
+
+    /// A mode-2 left target must keep its Switch 2 shaping even after the global mode drops to 0
+    /// and the other side is stopped: the per-side snapshot stops the mode from leaking across sides.
+    #[test]
+    fn nx2_mode_does_not_leak_across_sides_with_crisp_notes() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        const SLOTS: usize = 12;
+
+        // Subject: left submitted while mode 2 is active, then global mode -> 0, right stopped.
+        crate::nx2::set_nx2_mode(2);
+        let mut subject = DualSenseHapticsDsp::new(100, true);
+        subject.set_half_target(false, 0.2, 160.0, 0.15, 320.0);
+        crate::nx2::set_nx2_mode(0);
+        subject.set_half_target(true, 0.0, 0.0, 0.0, 0.0);
+        let left_a = left_channel_for(&mut subject, SLOTS);
+
+        // Reference that never leaves mode 2: the left channel must match the subject exactly.
+        crate::nx2::set_nx2_mode(2);
+        let mut mode2 = DualSenseHapticsDsp::new(100, true);
+        mode2.set_half_target(false, 0.2, 160.0, 0.15, 320.0);
+        mode2.set_half_target(true, 0.0, 0.0, 0.0, 0.0);
+        let left_b = left_channel_for(&mut mode2, SLOTS);
+
+        // Reference that runs entirely in mode 0: a different (smaller) amplitude law.
+        crate::nx2::set_nx2_mode(0);
+        let mut mode0 = DualSenseHapticsDsp::new(100, true);
+        mode0.set_half_target(false, 0.2, 160.0, 0.15, 320.0);
+        let left_c = left_channel_for(&mut mode0, SLOTS);
+
+        crate::nx2::set_nx2_mode(0);
+
+        assert_eq!(left_a.len(), left_b.len(), "frame count mismatch");
+        for i in 0..left_a.len() {
+            assert!(
+                (left_a[i] - left_b[i]).abs() < 1e-6,
+                "left channel leaked at sample {i}: subject {} vs mode-2 reference {}",
+                left_a[i],
+                left_b[i]
+            );
+        }
+
+        let energy_a: f32 = left_a.iter().map(|s| s * s).sum();
+        let energy_c: f32 = left_c.iter().map(|s| s * s).sum();
+        assert!(
+            energy_a > energy_c * 1.2,
+            "mode-2 left energy {energy_a} should clearly exceed the mode-0 left energy {energy_c}"
+        );
+    }
+
     fn spk_run(gain: i32, al: f32, fl: f32, ah: f32, fh: f32) -> Vec<f32> {
         let mut dsp = DualSenseHapticsDsp::new(100, true);
         dsp.set_speaker(gain);
@@ -1166,5 +1402,175 @@ mod tests {
         assert!(rms(tail) > 1e-4, "rms {}", rms(tail));
         let peak = tail.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         assert!(peak <= 0.02, "peak {peak}");
+    }
+
+    #[test]
+    fn test_speaker_taps_yield_to_active_game_audio() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let tone: Vec<f32> = (0..512)
+            .map(|i| 0.35 * (2.0 * PI * 1500.0 * (i as f64) / 48_000.0).sin() as f32)
+            .collect();
+
+        let mut dsp_default = DualSenseHapticsDsp::new(100, true);
+        dsp_default.set_speaker(60);
+        dsp_default.set_target(0.0, 160.0, 0.6, 300.0, 0.0, 160.0, 0.6, 300.0);
+        dsp_default.push_game_audio(1, SoundClass::Weapon, &tone, 1, 48_000);
+
+        let mut dsp_game_only = DualSenseHapticsDsp::new(100, true);
+        dsp_game_only.set_speaker(60);
+        dsp_game_only.set_speaker_taps(false);
+        dsp_game_only.set_target(0.0, 160.0, 0.6, 300.0, 0.0, 160.0, 0.6, 300.0);
+        dsp_game_only.push_game_audio(1, SoundClass::Weapon, &tone, 1, 48_000);
+
+        let mut out_a = vec![0.0f32; 512 * DUALSENSE_CHANNELS];
+        let mut out_b = vec![0.0f32; 512 * DUALSENSE_CHANNELS];
+        dsp_default.fill_interleaved_f32(&mut out_a);
+        dsp_game_only.fill_interleaved_f32(&mut out_b);
+
+        let mut peak_ch1 = 0.0f32;
+        for f in 0..512 {
+            let a1 = out_a[f * 4 + 1];
+            let b1 = out_b[f * 4 + 1];
+            assert_eq!(
+                a1.to_bits(),
+                b1.to_bits(),
+                "frame {f}: tap leaked into game audio ({a1} vs {b1})"
+            );
+            peak_ch1 = peak_ch1.max(a1.abs());
+        }
+        assert!(
+            peak_ch1 > 0.1,
+            "expected audible game audio, peak={peak_ch1}"
+        );
+    }
+
+    #[test]
+    fn test_speaker_taps_off_silences_taps_keeps_motors_and_game_audio() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut dsp_on = DualSenseHapticsDsp::new(100, true);
+        dsp_on.set_speaker(60);
+        dsp_on.set_target(0.4, 80.0, 0.5, 320.0, 0.4, 80.0, 0.5, 320.0);
+
+        let mut dsp_off = DualSenseHapticsDsp::new(100, true);
+        dsp_off.set_speaker(60);
+        dsp_off.set_speaker_taps(false);
+        dsp_off.set_target(0.4, 80.0, 0.5, 320.0, 0.4, 80.0, 0.5, 320.0);
+
+        let mut out_on = vec![0.0f32; 2048 * DUALSENSE_CHANNELS];
+        let mut out_off = vec![0.0f32; 2048 * DUALSENSE_CHANNELS];
+        dsp_on.fill_interleaved_f32(&mut out_on);
+        dsp_off.fill_interleaved_f32(&mut out_off);
+
+        let on_spk_peak = out_on
+            .iter()
+            .skip(1)
+            .step_by(4)
+            .fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(on_spk_peak > 0.001, "default taps must still sound");
+
+        for f in 0..2048 {
+            assert_eq!(out_off[f * 4 + 1], 0.0, "speaker taps off must be silent");
+            assert_eq!(
+                out_off[f * 4 + 2].to_bits(),
+                out_on[f * 4 + 2].to_bits(),
+                "left motor changed at frame {f}"
+            );
+            assert_eq!(
+                out_off[f * 4 + 3].to_bits(),
+                out_on[f * 4 + 3].to_bits(),
+                "right motor changed at frame {f}"
+            );
+        }
+
+        // Game audio still plays while speaker_taps is off.
+        let tone: Vec<f32> = (0..512)
+            .map(|i| 0.4 * (2.0 * PI * 1200.0 * (i as f64) / 48_000.0).sin() as f32)
+            .collect();
+        dsp_off.push_game_audio(2, SoundClass::Weapon, &tone, 1, 48_000);
+        let mut out_game = vec![0.0f32; 512 * DUALSENSE_CHANNELS];
+        dsp_off.fill_interleaved_f32(&mut out_game);
+        let game_peak = out_game
+            .iter()
+            .skip(1)
+            .step_by(4)
+            .fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(game_peak > 0.1, "game audio must still play when taps off");
+    }
+
+    #[test]
+    fn test_material_sounds_disable_stops_and_keeps_take_cursor() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut dsp = DualSenseHapticsDsp::new(100, true);
+        dsp.set_speaker(60);
+        dsp.set_material_sounds(true);
+
+        let drain = |dsp: &mut DualSenseHapticsDsp| {
+            let mut buf = [0.0f32; DUALSENSE_BUFFER_FRAMES * DUALSENSE_CHANNELS];
+            for _ in 0..400 {
+                if !dsp.material_active() {
+                    break;
+                }
+                dsp.fill_interleaved_f32(&mut buf);
+            }
+            assert!(!dsp.material_active());
+        };
+        let capture = |dsp: &mut DualSenseHapticsDsp| -> Vec<f32> {
+            assert!(dsp.play_material(0, 1.0));
+            let mut buf = vec![0.0f32; 4800 * DUALSENSE_CHANNELS];
+            dsp.fill_interleaved_f32(&mut buf);
+            let ch1: Vec<f32> = buf.iter().skip(1).step_by(4).copied().collect();
+            let peak = ch1.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+            assert!(peak > 0.01, "expected audible material sound, peak={peak}");
+            ch1
+        };
+
+        let mut first = Vec::with_capacity(4);
+        for i in 0..4 {
+            if i > 0 {
+                drain(&mut dsp);
+            }
+            first.push(capture(&mut dsp));
+        }
+        assert!(dsp.material_active());
+
+        // Disabling stops the playing take immediately without resetting take order or RNG.
+        dsp.set_material_sounds(false);
+        assert!(!dsp.material_active());
+        let mut silent = [0.0f32; DUALSENSE_BUFFER_FRAMES * DUALSENSE_CHANNELS];
+        dsp.fill_interleaved_f32(&mut silent);
+        assert!(silent.iter().skip(1).step_by(4).all(|&s| s == 0.0));
+
+        dsp.set_material_sounds(true);
+        let mut second = Vec::with_capacity(4);
+        for i in 0..4 {
+            if i > 0 {
+                drain(&mut dsp);
+            }
+            second.push(capture(&mut dsp));
+        }
+        for (j, b) in second.iter().enumerate() {
+            for (i, a) in first.iter().enumerate() {
+                assert_ne!(b, a, "second take {j} matched first take {i}");
+            }
+        }
+
+        // Muting the speaker also stops immediately without resetting take order or RNG.
+        assert!(dsp.material_active());
+        dsp.set_speaker(0);
+        assert!(!dsp.material_active());
+        dsp.fill_interleaved_f32(&mut silent);
+        assert!(silent.iter().skip(1).step_by(4).all(|&s| s == 0.0));
+        dsp.set_speaker(60);
+        assert_ne!(
+            capture(&mut dsp),
+            first[0],
+            "speaker mute reset material voice"
+        );
     }
 }

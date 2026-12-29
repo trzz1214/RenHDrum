@@ -1,13 +1,16 @@
 #![allow(clippy::missing_safety_doc)]
 
+use crate::nintendo2::joycon2::{JoyCon2Rumble, JOYCON2_REPORT_SIZE};
+use crate::valve::tone::{ToneKind, ValveTone, TONE_MAX_SIZE};
 use std::slice;
 
 use crate::backend::NintendoHdEngine;
 use crate::dualsense::{
     hd_haptics_speaker_block, hd_haptics_trigger_block, pack_ds5_effects_state, route_sound,
-    DualSenseBtPacker, DualSenseHapticsDsp, DualSenseTriggerEffect, DualSenseTriggerInput,
-    DualSenseTriggerProfile, DualSenseTriggerProfileConfig, SoundClass, DS5_BT36_REPORT_SIZE,
-    DS5_BT_HAPTICS_REPORT_SIZE, DS5_EFFECTS_STATE_SIZE, RENHDRUM_ROUTE_MAIN,
+    touch_look, DualSenseBtPacker, DualSenseHapticsDsp, DualSenseTriggerEffect,
+    DualSenseTriggerInput, DualSenseTriggerProfile, DualSenseTriggerProfileConfig, SoundClass,
+    TouchInfo, DS5_BT36_REPORT_SIZE, DS5_BT_HAPTICS_REPORT_SIZE, DS5_EFFECTS_STATE_SIZE,
+    RENHDRUM_ROUTE_MAIN,
 };
 use crate::encoding::amfm::HdAmFmEncoding;
 use crate::encoding::click::{HdClickEncoding, HdClickKind, HdClickSide};
@@ -23,12 +26,14 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000801; // 0.8.1
+pub const RENHDRUM_VERSION: u32 = 0x000900; // 0.9.0
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
 pub const RENHDRUM_ERR_INVALID_ARG: i32 = -2;
 pub const RENHDRUM_ERR_DECODE_FAILED: i32 = -3;
+pub const RENHDRUM_ERR_ABI_MISMATCH: i32 = -4;
+pub const RENHDRUM_ERR_INTERNAL: i32 = -5;
 
 /// Lock a mutex, recovering the data if a previous holder panicked (engine must not go silent).
 pub(crate) fn lock_recover<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -90,6 +95,7 @@ pub struct RenHdcConfig {
     pub dualsense_crisp_notes: bool,
     pub dualsense_bt_crisp_notes: bool,
     pub dualsense_hd_haptics_off: bool,
+    pub xbox_trigger_rumble_off: bool,
 }
 
 impl From<&HdRumbleSettings> for RenHdcSettings {
@@ -183,6 +189,7 @@ impl From<&RenHdcConfig> for RumbleConfigController {
             dualsense_crisp_notes: c.dualsense_crisp_notes,
             dualsense_bt_crisp_notes: c.dualsense_bt_crisp_notes,
             dualsense_hd_haptics_off: c.dualsense_hd_haptics_off,
+            xbox_trigger_rumble_off: c.xbox_trigger_rumble_off,
         }
     }
 }
@@ -217,6 +224,7 @@ impl From<&RumbleConfigController> for RenHdcConfig {
             dualsense_crisp_notes: c.dualsense_crisp_notes,
             dualsense_bt_crisp_notes: c.dualsense_bt_crisp_notes,
             dualsense_hd_haptics_off: c.dualsense_hd_haptics_off,
+            xbox_trigger_rumble_off: c.xbox_trigger_rumble_off,
         }
     }
 }
@@ -260,6 +268,7 @@ pub(crate) struct RawRenHdcConfig {
     pub dualsense_crisp_notes: u8,
     pub dualsense_bt_crisp_notes: u8,
     pub dualsense_hd_haptics_off: u8,
+    pub xbox_trigger_rumble_off: u8,
 }
 
 #[repr(C)]
@@ -320,6 +329,7 @@ impl From<RawRenHdcConfig> for RenHdcConfig {
             dualsense_crisp_notes: r.dualsense_crisp_notes != 0,
             dualsense_bt_crisp_notes: r.dualsense_bt_crisp_notes != 0,
             dualsense_hd_haptics_off: r.dualsense_hd_haptics_off != 0,
+            xbox_trigger_rumble_off: r.xbox_trigger_rumble_off != 0,
         }
     }
 }
@@ -387,14 +397,142 @@ pub struct RenHdClickSide {
     pub freq_is_high: bool,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RawRenHdClickSide {
+    pub kind: i32,
+    pub res_high_code: i32,
+    pub res_low_code: i32,
+    pub pulse1_code: i32,
+    pub pulse2_code: i32,
+    pub res_high_off: u8,
+    pub res_low_off: u8,
+    pub pulse1_off: u8,
+    pub pulse2_off: u8,
+    pub amp7: i32,
+    pub freq7: i32,
+    pub freq_is_high: u8,
+}
+
+const _: () =
+    assert!(std::mem::size_of::<RawRenHdClickSide>() == std::mem::size_of::<RenHdClickSide>());
+
+impl From<RawRenHdClickSide> for RenHdClickSide {
+    fn from(r: RawRenHdClickSide) -> Self {
+        Self {
+            kind: r.kind,
+            res_high_code: r.res_high_code,
+            res_low_code: r.res_low_code,
+            pulse1_code: r.pulse1_code,
+            pulse2_code: r.pulse2_code,
+            res_high_off: r.res_high_off != 0,
+            res_low_off: r.res_low_off != 0,
+            pulse1_off: r.pulse1_off != 0,
+            pulse2_off: r.pulse2_off != 0,
+            amp7: r.amp7,
+            freq7: r.freq7,
+            freq_is_high: r.freq_is_high != 0,
+        }
+    }
+}
+
+/// Reads a host-supplied `RenHdClickSide` through the `u8` mirror: any byte in a
+/// `bool` slot decodes legally, flags normalise with `!= 0`.
+pub(crate) unsafe fn read_click_side_sanitized(ptr: *const RenHdClickSide) -> RenHdClickSide {
+    let raw = std::ptr::read_unaligned(ptr.cast::<RawRenHdClickSide>());
+    raw.into()
+}
+
 #[no_mangle]
 pub extern "C" fn renhdrum_version() -> u32 {
     RENHDRUM_VERSION
 }
 
+fn check_abi_inner(
+    header_version: u32,
+    sizeof_config: u32,
+    sizeof_settings: u32,
+    sizeof_option: u32,
+    sizeof_device_info: u32,
+) -> Result<(), String> {
+    if (header_version >> 16) != (RENHDRUM_VERSION >> 16) || header_version > RENHDRUM_VERSION {
+        return Err(format!(
+            "header version 0x{header_version:06X} is not usable with DLL version 0x{RENHDRUM_VERSION:06X}"
+        ));
+    }
+    let exact_sizes = [
+        (
+            "RenHdcConfig",
+            sizeof_config,
+            std::mem::size_of::<RenHdcConfig>(),
+        ),
+        (
+            "RenHdcSettings",
+            sizeof_settings,
+            std::mem::size_of::<RenHdcSettings>(),
+        ),
+    ];
+    for (name, host, dll) in exact_sizes {
+        if host as usize != dll {
+            return Err(format!(
+                "sizeof({name}) is {host} in the host header but {dll} in the DLL (must match exactly)"
+            ));
+        }
+    }
+    let min_sizes = [
+        (
+            "RenHdcOption",
+            sizeof_option,
+            std::mem::size_of::<crate::options::RenHdcOption>(),
+        ),
+        (
+            "RenHdcDeviceInfo",
+            sizeof_device_info,
+            std::mem::size_of::<crate::device::RenHdcDeviceInfo>(),
+        ),
+    ];
+    for (name, host, dll) in min_sizes {
+        if dll < host as usize {
+            return Err(format!(
+                "sizeof({name}) is {host} in the host header but {dll} in the DLL (DLL must be >= host)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Checks that a host built against `renhdrum.h` can use this DLL: same major, header not newer
+/// than the DLL, exact `sizeof` for `RenHdcConfig`/`RenHdcSettings`, and DLL `sizeof` >= host
+/// for `RenHdcOption`/`RenHdcDeviceInfo`. Returns `RENHDRUM_OK` or `RENHDRUM_ERR_ABI_MISMATCH`
+/// (reason written to stderr). Use via `RENHDRUM_CHECK_ABI()`.
+#[no_mangle]
+pub extern "C" fn renhdrum_check_abi(
+    header_version: u32,
+    sizeof_config: u32,
+    sizeof_settings: u32,
+    sizeof_option: u32,
+    sizeof_device_info: u32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_ABI_MISMATCH, || {
+        match check_abi_inner(
+            header_version,
+            sizeof_config,
+            sizeof_settings,
+            sizeof_option,
+            sizeof_device_info,
+        ) {
+            Ok(()) => RENHDRUM_OK,
+            Err(why) => {
+                eprintln!("renhdrum: ABI mismatch: {why}");
+                RENHDRUM_ERR_ABI_MISMATCH
+            }
+        }
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_settings_default(out_settings: *mut RenHdcSettings) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_settings.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -409,7 +547,7 @@ pub unsafe extern "C" fn renhdrum_settings_resolve(
     config: *const RenHdcConfig,
     out_settings: *mut RenHdcSettings,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_settings.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -432,7 +570,7 @@ pub unsafe extern "C" fn renhdrum_settings_resolve_pure(
     config: *const RenHdcConfig,
     out_settings: *mut RenHdcSettings,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_settings.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -449,7 +587,7 @@ pub unsafe extern "C" fn renhdrum_settings_resolve_pure(
 
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_preset_apply(kind: i32, config: *mut RenHdcConfig) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if config.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -471,7 +609,7 @@ pub unsafe extern "C" fn renhdrum_preset_detect(
     config: *const RenHdcConfig,
     out_kind: *mut i32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if config.is_null() || out_kind.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -490,7 +628,7 @@ pub unsafe extern "C" fn renhdrum_encode_standard_side(
     high_amp: f32,
     out_bytes4: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_bytes4.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -514,7 +652,7 @@ pub unsafe extern "C" fn renhdrum_encode_standard_packet(
     right_ha: f32,
     out_bytes8: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_bytes8.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -530,7 +668,7 @@ pub unsafe extern "C" fn renhdrum_encode_standard_packet(
 
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_amfm_game_amplitude(code: i32, out_amp: *mut f32) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_amp.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -574,7 +712,7 @@ pub unsafe extern "C" fn renhdrum_amfm_pack_three(
     hi2: i32,
     out_val: *mut u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_val.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -599,7 +737,7 @@ pub unsafe extern "C" fn renhdrum_amfm_pack_three_7bit(
     hi2: i32,
     out_val: *mut u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_val.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -623,7 +761,7 @@ pub unsafe extern "C" fn renhdrum_amfm_pack_two_14bit(
     hi1: i32,
     out_val: *mut u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_val.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -647,7 +785,7 @@ pub unsafe extern "C" fn renhdrum_amfm_pack_two_14bit_level(
     hi1: i32,
     out_val: *mut u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_val.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -679,7 +817,7 @@ pub unsafe extern "C" fn renhdrum_amfm_pack_two_14bit_reach(
     hi1: i32,
     out_val: *mut u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_val.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -732,7 +870,7 @@ pub unsafe extern "C" fn renhdrum_click_build_packet(
     amp_r: f32,
     out_packet10: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_packet10.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -751,11 +889,11 @@ pub unsafe extern "C" fn renhdrum_click_encode_side(
     side: *const RenHdClickSide,
     out_bytes4: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if side.is_null() || out_bytes4.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
-        let s = &*side;
+        let s = read_click_side_sanitized(side);
         let click_side = HdClickSide {
             kind: if s.kind == 1 {
                 HdClickKind::SingleWaveResonance
@@ -785,7 +923,7 @@ pub unsafe extern "C" fn renhdrum_click_decode_side(
     in_bytes4: *const u8,
     out_side: *mut RenHdClickSide,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if in_bytes4.is_null() || out_side.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -858,7 +996,7 @@ pub unsafe extern "C" fn renhdrum_crisp_apply(
     out_sample: *mut RenHdSideSample,
     out_capped: *mut i32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if s.is_null() || out_sample.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -886,7 +1024,7 @@ pub unsafe extern "C" fn renhdrum_crisp_shape_slot(
     out_onset: *mut i32,
     out_capped: *mut i32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if slots_since_onset.is_null() || s.is_null() || out_sample.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -941,6 +1079,7 @@ pub struct RenHdcDualSenseDsp {
     pub(crate) is_grip: bool,
     pub(crate) speaker_explicit: std::sync::atomic::AtomicBool,
     pub(crate) speaker_on: std::sync::atomic::AtomicBool,
+    pub(crate) game_speaker: std::sync::atomic::AtomicBool,
     pub(crate) headphones_plugged: std::sync::atomic::AtomicBool,
     pub(crate) bt_auto_speaker: std::sync::atomic::AtomicBool,
     /// Saved `dualsense_hd_haptics_off` read once from file at creation; live changes come from shared memory.
@@ -978,12 +1117,13 @@ pub extern "C" fn renhdrum_engine_create(
     is_pro_controller: bool,
 ) -> *mut RenHdcEngine {
     ffi_guard(std::ptr::null_mut(), || {
-        crate::ipc::note_controller(is_bluetooth, is_pro_controller);
-        Box::into_raw(Box::new(RenHdcEngine::new_in(
+        let ptr = Box::into_raw(Box::new(RenHdcEngine::new_in(
             is_bluetooth,
             is_pro_controller,
             None,
-        )))
+        )));
+        crate::ipc::note_controller_owned(ptr as usize, is_bluetooth, is_pro_controller);
+        ptr
     })
 }
 
@@ -991,6 +1131,7 @@ pub extern "C" fn renhdrum_engine_create(
 pub unsafe extern "C" fn renhdrum_engine_destroy(engine: *mut RenHdcEngine) {
     ffi_guard((), || {
         if !engine.is_null() {
+            crate::ipc::clear_controller_owned(engine as usize);
             drop(Box::from_raw(engine));
         }
     });
@@ -1001,7 +1142,7 @@ pub unsafe extern "C" fn renhdrum_engine_apply_settings(
     engine: *mut RenHdcEngine,
     settings: *const RenHdcSettings,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if engine.is_null() || settings.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1027,7 +1168,7 @@ pub unsafe extern "C" fn renhdrum_engine_push_sample(
     mut right_ah: f32,
     mut right_fh: f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if engine.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1098,7 +1239,7 @@ pub unsafe extern "C" fn renhdrum_engine_push_half_sample(
     mut ah: f32,
     mut fh: f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if engine.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1201,6 +1342,7 @@ pub extern "C" fn renhdrum_dualsense_dsp_create(
             is_grip: false,
             speaker_explicit: std::sync::atomic::AtomicBool::new(false),
             speaker_on: std::sync::atomic::AtomicBool::new(false),
+            game_speaker: std::sync::atomic::AtomicBool::new(false),
             headphones_plugged: std::sync::atomic::AtomicBool::new(false),
             bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
             hd_off_saved,
@@ -1246,6 +1388,7 @@ pub extern "C" fn renhdrum_valve_grip_dsp_create_ex(
             is_grip: true,
             speaker_explicit: std::sync::atomic::AtomicBool::new(false),
             speaker_on: std::sync::atomic::AtomicBool::new(false),
+            game_speaker: std::sync::atomic::AtomicBool::new(false),
             headphones_plugged: std::sync::atomic::AtomicBool::new(false),
             bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
             hd_off_saved,
@@ -1277,7 +1420,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_target(
     mut right_ah: f32,
     right_fh: f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1310,7 +1453,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_half_target(
     mut ah: f32,
     fh: f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1334,7 +1477,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_speaker(
     dsp: *mut RenHdcDualSenseDsp,
     percent: i32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1350,10 +1493,38 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_speaker(
             (*dsp)
                 .bt_auto_speaker
                 .store(false, std::sync::atomic::Ordering::Relaxed);
+            let game_speaker = (*dsp)
+                .game_speaker
+                .load(std::sync::atomic::Ordering::Relaxed);
             guard.set_speaker(p);
-            guard.set_speaker_explicit_off(p == 0);
+            guard.set_speaker_explicit_off(p == 0 && !game_speaker);
             RENHDRUM_OK
         }
+    })
+}
+
+/// Allows real game audio (`renhdrum_game_audio_*`) through while the speaker level is 0,
+/// keeping synthesized taps and material sounds silent. Headphones still mute game audio.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_dualsense_dsp_set_game_speaker(
+    dsp: *mut RenHdcDualSenseDsp,
+    on: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if dsp.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let mut guard = lock_recover(&(*dsp).inner);
+        let game_speaker = on != 0;
+        (*dsp)
+            .game_speaker
+            .store(game_speaker, std::sync::atomic::Ordering::Relaxed);
+        let speaker_explicit = (*dsp)
+            .speaker_explicit
+            .load(std::sync::atomic::Ordering::Relaxed);
+        let speaker_on = (*dsp).speaker_on.load(std::sync::atomic::Ordering::Relaxed);
+        guard.set_speaker_explicit_off(speaker_explicit && !speaker_on && !game_speaker);
+        RENHDRUM_OK
     })
 }
 
@@ -1362,6 +1533,7 @@ pub struct RenHdcTriTrigger {
     inner: std::sync::Mutex<crate::dualsense::TriTrigger>,
     /// Last Xbox level returned by `renhdrum_tri_trigger_update_xbox` (same lock as `inner`).
     xbox_last: std::sync::atomic::AtomicU16,
+    xbox_enabled: std::sync::atomic::AtomicBool,
 }
 
 #[no_mangle]
@@ -1370,6 +1542,7 @@ pub extern "C" fn renhdrum_tri_trigger_create() -> *mut RenHdcTriTrigger {
         Box::into_raw(Box::new(RenHdcTriTrigger {
             inner: std::sync::Mutex::new(crate::dualsense::TriTrigger::new()),
             xbox_last: std::sync::atomic::AtomicU16::new(0),
+            xbox_enabled: std::sync::atomic::AtomicBool::new(true),
         }))
     })
 }
@@ -1397,7 +1570,7 @@ pub unsafe extern "C" fn renhdrum_tri_trigger_update(
     fresh: bool,
     out11: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if h.is_null() || out11.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1433,7 +1606,7 @@ pub unsafe extern "C" fn renhdrum_tri_trigger_update_xbox(
     fresh: bool,
     out_level: *mut u16,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if h.is_null() || out_level.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1446,17 +1619,67 @@ pub unsafe extern "C" fn renhdrum_tri_trigger_update_xbox(
             fresh,
             &mut buf,
         );
-        let level = match guard.active_pulse() {
-            Some((kind, start)) => {
-                crate::xbox::impulse::xbox_impulse_level(Some(kind), now_ms.wrapping_sub(start))
+        let level = if (*h).xbox_enabled.load(std::sync::atomic::Ordering::Relaxed) {
+            match guard.active_pulse() {
+                Some((kind, start)) => {
+                    crate::xbox::impulse::xbox_impulse_level(Some(kind), now_ms.wrapping_sub(start))
+                }
+                None => 0,
             }
-            None => 0,
+        } else {
+            0
         };
         *out_level = level;
         let prev = (*h)
             .xbox_last
             .swap(level, std::sync::atomic::Ordering::Relaxed);
         (prev != level) as i32
+    })
+}
+
+/// Named Xbox trigger-motor effect shapes (`RENHDRUM_XTRG_*`, starting points for hand tuning).
+pub use crate::xbox::impulse::{
+    RENHDRUM_XTRG_BOW_RELEASE, RENHDRUM_XTRG_BOW_TENSION, RENHDRUM_XTRG_CONTINUOUS_GRIP,
+    RENHDRUM_XTRG_JETPACK_VACUUM, RENHDRUM_XTRG_SPRING_COIL, RENHDRUM_XTRG_WEAPON_DETENT,
+};
+
+/// Evaluates a named Xbox trigger-motor effect shape (`RENHDRUM_XTRG_*`).
+/// Writes a multiple of 655 to `out_level` (always 0 at `age_ms >= 3000`).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_xbox_trigger_effect(
+    effect: i32,
+    pull01: f32,
+    age_ms: u32,
+    out_level: *mut u16,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if out_level.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        match crate::xbox::impulse::xbox_trigger_effect_level(effect, pull01, age_ms) {
+            Some(level) => {
+                *out_level = level;
+                RENHDRUM_OK
+            }
+            None => RENHDRUM_ERR_INVALID_ARG,
+        }
+    })
+}
+
+/// Enables or disables Xbox reactive trigger output on this handle (default: enabled).
+/// When disabled, `renhdrum_tri_trigger_update_xbox` writes 0 (returning 1 once if previously non-zero).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_tri_trigger_set_xbox_enabled(
+    h: *mut RenHdcTriTrigger,
+    enabled: bool,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*h).xbox_enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+        RENHDRUM_OK
     })
 }
 
@@ -1473,6 +1696,64 @@ pub unsafe extern "C" fn renhdrum_tri_trigger_note_action(h: *mut RenHdcTriTrigg
             guard.note_action(now_ms);
         }
     });
+}
+
+/// Scales only the force encoded in an 11-byte DualSense trigger effect (`percent` clamped to `0..=125`).
+/// `0` writes Off, `100` copies `in11`. Supports in-place calls (`in11 == out11`).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_scale_force(
+    in11: *const u8,
+    percent: i32,
+    out11: *mut u8,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if in11.is_null() || out11.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let mut buf = [0u8; crate::dualsense::DualSenseTriggerEffect::SIZE];
+        std::ptr::copy_nonoverlapping(in11, buf.as_mut_ptr(), buf.len());
+        let scaled = crate::dualsense::DualSenseTriggerEffect::scale_force(&buf, percent);
+        std::ptr::copy_nonoverlapping(scaled.as_ptr(), out11, scaled.len());
+        RENHDRUM_OK
+    })
+}
+
+/// Scales an Xbox trigger motor level by `percent` (clamped to `0..=125`), preserving multiples of `655`.
+#[no_mangle]
+pub extern "C" fn renhdrum_trigger_scale_xbox(level: u16, percent: i32) -> u16 {
+    ffi_guard(0, || {
+        crate::dualsense::DualSenseTriggerEffect::scale_xbox_level(level, percent)
+    })
+}
+
+/// Selects the pulse force table on a `RenHdcTriTrigger`: `0` = standard, `1` = firm.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_tri_trigger_set_force_set(
+    h: *mut RenHdcTriTrigger,
+    set: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*h).inner).set_force_set(set);
+        RENHDRUM_OK
+    })
+}
+
+/// Selects detection sensitivity on a `RenHdcTriTrigger`: `0` = Low, `1` = Normal, `2` = High.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_tri_trigger_set_sensitivity(
+    h: *mut RenHdcTriTrigger,
+    level: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*h).inner).set_sensitivity(level);
+        RENHDRUM_OK
+    })
 }
 
 /// Shared adaptive trigger preset state machine (Tier 2). One handle per trigger.
@@ -1542,7 +1823,7 @@ pub unsafe extern "C" fn renhdrum_trigger_preset_tick(
     now_ms: u32,
     out11: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if h.is_null() || out11.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1632,7 +1913,7 @@ pub unsafe extern "C" fn renhdrum_trigger_director_set_item_rules(
     d: *mut RenHdcTriggerDirector,
     rules: *const std::ffi::c_char,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if d.is_null() || rules.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1704,6 +1985,48 @@ pub unsafe extern "C" fn renhdrum_trigger_director_set_strength(
     });
 }
 
+/// Chooses who drives the DualSense trigger of `side` (`0 = L2`, `1 = R2`):
+/// `RENHDRUM_TRIGGER_OWNER_RENHDRUM = 0` or `RENHDRUM_TRIGGER_OWNER_EXTERNAL = 1`.
+/// While external, `renhdrum_trigger_director_tick` writes no trigger packet for that side
+/// (HD haptics and speaker keep running). Returns `RENHDRUM_OK`, `RENHDRUM_ERR_NULL_PTR` or
+/// `RENHDRUM_ERR_INVALID_ARG` (bad side / owner).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_owner_set(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    owner: i32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if d.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if side > 1 || !(0..=1).contains(&owner) {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        lock_recover(&(*d).inner).set_trigger_external(side, owner == 1);
+        RENHDRUM_OK
+    })
+}
+
+/// Reports kart racing inputs (`steer` in `-1.0..=1.0`, `accel`: `-1 = unknown, 0 = off, 1 = held`,
+/// `in_race`, monotonic `now_ms`). Null-safe.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_racing(
+    d: *mut RenHdcTriggerDirector,
+    steer: f32,
+    accel: i8,
+    in_race: bool,
+    now_ms: u32,
+) {
+    ffi_guard((), || {
+        if d.is_null() {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.racing(steer, accel, in_race, now_ms);
+    });
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_trigger_director_tick(
     d: *mut RenHdcTriggerDirector,
@@ -1711,7 +2034,7 @@ pub unsafe extern "C" fn renhdrum_trigger_director_tick(
     now_ms: u32,
     out11: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if d.is_null() || out11.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1729,11 +2052,38 @@ pub unsafe extern "C" fn renhdrum_trigger_director_tick(
     })
 }
 
+/// Advances kart Xbox trigger output for `side` (`0 = L2`, `1 = R2`).
+/// Returns `1` when a new level (multiple of 655, scaled by strength) is written to `out_level`,
+/// `0` when unchanged or `side` is not `ITEM_KART`, or a negative error code on null/invalid input.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_tick_xbox(
+    d: *mut RenHdcTriggerDirector,
+    side: u8,
+    now_ms: u32,
+    out_level: *mut u16,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if d.is_null() || out_level.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if side > 1 {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        if let Some(level) = guard.tick_xbox(side, now_ms) {
+            *out_level = level;
+            1
+        } else {
+            0
+        }
+    })
+}
+
 /// Builds a 47-byte `DS5EffectsState_t` USB block to open (`on != 0`) or release (`on == 0`) the
 /// DualSense speaker. Returns `0` on success, `-1` (`RENHDRUM_ERR_NULL_PTR`) if `out47` is null.
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_hd_haptics_speaker_block(on: i32, out47: *mut u8) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out47.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1752,7 +2102,7 @@ pub unsafe extern "C" fn renhdrum_hd_haptics_trigger_block(
     effect11_or_null: *const u8,
     out47: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out47.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1775,14 +2125,22 @@ pub extern "C" fn renhdrum_set_nx2_mode(mode: i32) {
 
 pub struct RenHdcXboxRumble {
     pub(crate) inner: std::sync::Mutex<XboxRumbleMapper>,
+    pub(crate) trigger_rumble_explicit: std::sync::atomic::AtomicBool,
+    pub(crate) trigger_off_saved: bool,
 }
 
 #[no_mangle]
 pub extern "C" fn renhdrum_xbox_rumble_create(is_bluetooth: bool) -> *mut RenHdcXboxRumble {
     ffi_guard(std::ptr::null_mut(), || {
-        let mapper = XboxRumbleMapper::new(is_bluetooth, XboxRumbleTuning::load_in(None));
+        let trigger_off_saved = crate::ipc::app_config().is_some_and(|c| c.xbox_trigger_rumble_off);
+        let mut mapper = XboxRumbleMapper::new(is_bluetooth, XboxRumbleTuning::load_in(None));
+        if trigger_off_saved {
+            mapper.set_trigger_rumble(false);
+        }
         Box::into_raw(Box::new(RenHdcXboxRumble {
             inner: std::sync::Mutex::new(mapper),
+            trigger_rumble_explicit: std::sync::atomic::AtomicBool::new(false),
+            trigger_off_saved,
         }))
     })
 }
@@ -1794,10 +2152,16 @@ pub extern "C" fn renhdrum_xbox_rumble_create_motors(
     motors: i32,
 ) -> *mut RenHdcXboxRumble {
     ffi_guard(std::ptr::null_mut(), || {
+        let trigger_off_saved = crate::ipc::app_config().is_some_and(|c| c.xbox_trigger_rumble_off);
         let mut mapper = XboxRumbleMapper::new(is_bluetooth, XboxRumbleTuning::load_in(None));
         mapper.set_two_motor(motors == 2);
+        if trigger_off_saved && !mapper.is_two_motor() {
+            mapper.set_trigger_rumble(false);
+        }
         Box::into_raw(Box::new(RenHdcXboxRumble {
             inner: std::sync::Mutex::new(mapper),
+            trigger_rumble_explicit: std::sync::atomic::AtomicBool::new(false),
+            trigger_off_saved,
         }))
     })
 }
@@ -1821,7 +2185,7 @@ pub unsafe extern "C" fn renhdrum_xbox_rumble_push_half_sample(
     high_amp: f32,
     high_freq: f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if rumble.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1856,11 +2220,23 @@ pub unsafe extern "C" fn renhdrum_xbox_rumble_tick(
     now_us: i64,
     out_motors4: *mut u16,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if rumble.is_null() || out_motors4.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
         let mut guard = lock_recover(&(*rumble).inner);
+        if !guard.is_two_motor()
+            && !(*rumble)
+                .trigger_rumble_explicit
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            let trig_off = crate::ipc::shared()
+                .and_then(|s| s.read_config())
+                .map_or((*rumble).trigger_off_saved, |c| c.xbox_trigger_rumble_off);
+            if guard.trigger_rumble_enabled() == trig_off {
+                guard.set_trigger_rumble(!trig_off);
+            }
+        }
         match guard.tick(now_us) {
             Some(motors) => {
                 slice::from_raw_parts_mut(out_motors4, 4).copy_from_slice(&motors);
@@ -1873,7 +2249,7 @@ pub unsafe extern "C" fn renhdrum_xbox_rumble_tick(
 
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_xbox_rumble_resend(rumble: *mut RenHdcXboxRumble) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if rumble.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1882,6 +2258,25 @@ pub unsafe extern "C" fn renhdrum_xbox_rumble_resend(rumble: *mut RenHdcXboxRumb
             guard.resend();
             RENHDRUM_OK
         }
+    })
+}
+
+/// Enables or disables LT/RT trigger rumble on this converter (default: enabled).
+/// When disabled, `out_motors4[2..4]` stay 0 (not folded into grips).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_xbox_rumble_set_trigger_rumble(
+    rumble: *mut RenHdcXboxRumble,
+    enabled: bool,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if rumble.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        (*rumble)
+            .trigger_rumble_explicit
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        lock_recover(&(*rumble).inner).set_trigger_rumble(enabled);
+        RENHDRUM_OK
     })
 }
 
@@ -1918,7 +2313,7 @@ pub unsafe extern "C" fn renhdrum_pro2_push_half_sample(
     ah: f32,
     fh: f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if h.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1938,7 +2333,7 @@ pub unsafe extern "C" fn renhdrum_pro2_build_report(
     now_us: i64,
     out_report64: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if h.is_null() || out_report64.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1958,7 +2353,7 @@ pub unsafe extern "C" fn renhdrum_pro2_silent_report(
     h: *mut RenHdcPro2,
     out_report64: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if h.is_null() || out_report64.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -1970,13 +2365,177 @@ pub unsafe extern "C" fn renhdrum_pro2_silent_report(
     })
 }
 
+/// One Joy-Con 2 (057E:2066 right, 057E:2067 left).
+pub struct RenHdcJoyCon2 {
+    inner: std::sync::Mutex<JoyCon2Rumble>,
+}
+
+#[no_mangle]
+pub extern "C" fn renhdrum_joycon2_create(is_right: bool, amp_ceiling: u16) -> *mut RenHdcJoyCon2 {
+    ffi_guard(std::ptr::null_mut(), || {
+        Box::into_raw(Box::new(RenHdcJoyCon2 {
+            inner: std::sync::Mutex::new(JoyCon2Rumble::new(is_right, amp_ceiling)),
+        }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_joycon2_destroy(h: *mut RenHdcJoyCon2) {
+    ffi_guard((), || {
+        if !h.is_null() {
+            drop(Box::from_raw(h));
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_joycon2_set_solo(h: *mut RenHdcJoyCon2, solo: bool) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*h).inner).set_solo(solo);
+        RENHDRUM_OK
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_joycon2_push_half_sample(
+    h: *mut RenHdcJoyCon2,
+    now_us: i64,
+    is_right: bool,
+    al: f32,
+    fl: f32,
+    ah: f32,
+    fh: f32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*h).inner).push_half_sample(now_us, is_right, al, fl, ah, fh);
+        RENHDRUM_OK
+    })
+}
+
+/// Returns 1 when `out_report33` must be sent, 0 when nothing to send, < 0 on error.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_joycon2_build_report(
+    h: *mut RenHdcJoyCon2,
+    now_us: i64,
+    out_report33: *mut u8,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() || out_report33.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let out = &mut *(out_report33 as *mut [u8; JOYCON2_REPORT_SIZE]);
+        i32::from(lock_recover(&(*h).inner).build_report(now_us, out))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_joycon2_silent_report(
+    h: *mut RenHdcJoyCon2,
+    out_report33: *mut u8,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() || out_report33.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let out = &mut *(out_report33 as *mut [u8; JOYCON2_REPORT_SIZE]);
+        lock_recover(&(*h).inner).silent_report(out);
+        RENHDRUM_OK
+    })
+}
+
+/// Trackpad tones of a Valve pad.
+pub struct RenHdcValveTone {
+    inner: std::sync::Mutex<ValveTone>,
+}
+
+/// `kind`: 1 = Steam Deck, 2 = Steam Controller 2026 trackpads; NULL for anything else.
+#[no_mangle]
+pub extern "C" fn renhdrum_valve_tone_create(kind: i32) -> *mut RenHdcValveTone {
+    ffi_guard(std::ptr::null_mut(), || {
+        let kind = match kind {
+            1 => ToneKind::Deck,
+            2 => ToneKind::Trackpad,
+            _ => return std::ptr::null_mut(),
+        };
+        Box::into_raw(Box::new(RenHdcValveTone {
+            inner: std::sync::Mutex::new(ValveTone::new(kind)),
+        }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_valve_tone_destroy(h: *mut RenHdcValveTone) {
+    ffi_guard((), || {
+        if !h.is_null() {
+            drop(Box::from_raw(h));
+        }
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_valve_tone_push_half_sample(
+    h: *mut RenHdcValveTone,
+    now_us: i64,
+    is_right: bool,
+    al: f32,
+    fl: f32,
+    ah: f32,
+    fh: f32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        lock_recover(&(*h).inner).push_half_sample(now_us, is_right, al, fl, ah, fh);
+        RENHDRUM_OK
+    })
+}
+
+/// Returns the number of bytes to send (call again until 0), < 0 on error.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_valve_tone_build_report(
+    h: *mut RenHdcValveTone,
+    now_us: i64,
+    out65: *mut u8,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() || out65.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let out = &mut *(out65 as *mut [u8; TONE_MAX_SIZE]);
+        lock_recover(&(*h).inner).build_report(now_us, out) as i32
+    })
+}
+
+/// Writes the packet that stops one side; returns its length, < 0 on error.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_valve_tone_stop_report(
+    h: *mut RenHdcValveTone,
+    is_right: bool,
+    out65: *mut u8,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if h.is_null() || out65.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let out = &mut *(out65 as *mut [u8; TONE_MAX_SIZE]);
+        lock_recover(&(*h).inner).stop_report(is_right, out) as i32
+    })
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_dualsense_dsp_fill_f32(
     dsp: *mut RenHdcDualSenseDsp,
     out_interleaved_4ch: *mut f32,
     frame_count: usize,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if frame_count == 0 {
             return RENHDRUM_OK;
         }
@@ -2007,7 +2566,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_build_bt_report(
     buffer_length: u8,
     out_report142: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() || out_report142.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2047,7 +2606,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_dsp_build_bt36_report(
     _seq: u8,
     out_report398: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() || out_report398.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2096,14 +2655,40 @@ pub unsafe extern "C" fn renhdrum_game_audio_sync_store(
     dsp: *mut RenHdcDualSenseDsp,
     store: *const crate::options::RenHdcStore,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() || store.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
         let cfg = (*store).game_audio_config();
+        let speaker_taps = (*store).speaker_taps_enabled();
+        let speaker_taps_volume = (*store).speaker_taps_volume();
+        let material_sounds = (*store).material_sounds_enabled();
         let mut inner = lock_recover(&(*dsp).inner);
+        inner.set_material_sounds(material_sounds);
         inner.set_game_audio_config(cfg);
+        inner.set_speaker_taps(speaker_taps);
+        inner.set_speaker_taps_volume(speaker_taps_volume);
         RENHDRUM_OK
+    })
+}
+
+/// Plays one recorded material sound (`RENHDRUM_MATERIAL_*`) on the DualSense speaker.
+/// Returns 1 = started, 0 = option or speaker off, or a game sound is playing; < 0 on error.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_dualsense_dsp_play_material(
+    dsp: *mut RenHdcDualSenseDsp,
+    material: i32,
+    level: f32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if dsp.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if !(0..crate::dualsense::RENHDRUM_MATERIAL_COUNT).contains(&material) || !level.is_finite()
+        {
+            return RENHDRUM_ERR_INVALID_ARG;
+        }
+        i32::from(lock_recover(&(*dsp).inner).play_material(material, level))
     })
 }
 
@@ -2124,10 +2709,14 @@ pub unsafe extern "C" fn renhdrum_game_audio_route(
         let speaker_on = dsp_ref
             .speaker_on
             .load(std::sync::atomic::Ordering::Relaxed);
+        let game_speaker = dsp_ref
+            .game_speaker
+            .load(std::sync::atomic::Ordering::Relaxed);
         let headphones = dsp_ref
             .headphones_plugged
             .load(std::sync::atomic::Ordering::Relaxed);
-        let dsp_pad_ok = !dsp_ref.is_grip && !headphones && !(speaker_explicit && !speaker_on);
+        let dsp_pad_ok =
+            !dsp_ref.is_grip && !headphones && !(speaker_explicit && !speaker_on && !game_speaker);
         let (store_pad_ok, mode) = if !store.is_null() {
             (*store).route_for_class(cls)
         } else {
@@ -2149,7 +2738,7 @@ pub unsafe extern "C" fn renhdrum_game_audio_push(
     channels: i32,
     rate: i32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2189,6 +2778,9 @@ pub unsafe extern "C" fn renhdrum_game_audio_push(
                 .load(std::sync::atomic::Ordering::Relaxed)
                 && !dsp_ref
                     .speaker_on
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                && !dsp_ref
+                    .game_speaker
                     .load(std::sync::atomic::Ordering::Relaxed))
         {
             return RENHDRUM_OK;
@@ -2205,7 +2797,7 @@ pub unsafe extern "C" fn renhdrum_game_audio_headphones(
     dsp: *mut RenHdcDualSenseDsp,
     plugged: i32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2217,6 +2809,95 @@ pub unsafe extern "C" fn renhdrum_game_audio_headphones(
         inner.set_game_audio_headphones(is_plugged);
         RENHDRUM_OK
     })
+}
+
+/// Sound-shaped haptics acoustic descriptor (`RenHdcTouchInfo` in `renhdrum.h`).
+pub type RenHdcTouchInfo = TouchInfo;
+
+/// Measures a mono 48 kHz sound clip once (call off the audio thread) and writes its descriptor to `out`.
+/// Returns `RENHDRUM_OK` (0) on success, or `RENHDRUM_ERR_NULL_PTR` on null pointers.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_touch_look(
+    x: *const f32,
+    n: usize,
+    out: *mut RenHdcTouchInfo,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if x.is_null() || out.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        let len = n.min(crate::dualsense::touch::TC_LOOK);
+        let samples = if len == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(x, len)
+        };
+        *out = touch_look(samples);
+        RENHDRUM_OK
+    })
+}
+
+/// Starts one sound-shaped haptic voice on a DualSense DSP.
+/// Returns a positive voice id, `0` when nothing will play (silent/invalid `info` or grip handle),
+/// or `RENHDRUM_ERR_NULL_PTR` on null pointers.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_dualsense_dsp_touch_hit(
+    dsp: *mut RenHdcDualSenseDsp,
+    info: *const RenHdcTouchInfo,
+    wait_ms: i32,
+    fixed: f32,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if dsp.is_null() || info.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if (*dsp).is_grip {
+            return 0;
+        }
+        let info = *info;
+        let wait = wait_ms.clamp(0, crate::dualsense::touch::TC_WAIT_MAX_MS);
+        let fixed = if fixed.is_finite() && fixed > 0.0 {
+            fixed
+        } else {
+            0.0
+        };
+        let mut inner = lock_recover(&(*dsp).inner);
+        inner.touch_hit(&info, wait, fixed)
+    })
+}
+
+/// Pushes mono 48 kHz samples into an active sound-shaped haptic voice's 8192-sample ring buffer.
+/// Returns the number of samples accepted (`<= 0` when `id` is unknown/expired or on null pointer).
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_dualsense_dsp_touch_push(
+    dsp: *mut RenHdcDualSenseDsp,
+    id: i32,
+    x: *const f32,
+    n: usize,
+) -> i32 {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
+        if dsp.is_null() || x.is_null() {
+            return RENHDRUM_ERR_NULL_PTR;
+        }
+        if id <= 0 || (*dsp).is_grip || n == 0 {
+            return 0;
+        }
+        let len = n.min(crate::dualsense::touch::TC_QUEUE_CAP);
+        let samples = slice::from_raw_parts(x, len);
+        let mut inner = lock_recover(&(*dsp).inner);
+        inner.touch_push(id, samples)
+    })
+}
+
+/// Resets all sound-shaped haptic voices, queues, and smoothing state on a DualSense DSP. Null-safe.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_dualsense_dsp_touch_reset(dsp: *mut RenHdcDualSenseDsp) {
+    ffi_guard((), || {
+        if dsp.is_null() || (*dsp).is_grip {
+            return;
+        }
+        lock_recover(&(*dsp).inner).touch_reset();
+    });
 }
 
 /// BARS / BWAV sound-name lookup and class-rule table.
@@ -2277,7 +2958,7 @@ pub unsafe extern "C" fn renhdrum_sound_table_set_rules(
     t: *mut RenHdcSoundTable,
     rules: *const std::ffi::c_char,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if t.is_null() || rules.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2316,7 +2997,7 @@ pub unsafe extern "C" fn renhdrum_sound_table_name_of(
     buf: *mut std::ffi::c_char,
     buflen: usize,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if t.is_null() || buf.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2349,7 +3030,7 @@ pub unsafe extern "C" fn renhdrum_valve_grip_build_report(
     format: u8,
     out_report64: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() || out_report64.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2378,7 +3059,7 @@ pub unsafe extern "C" fn renhdrum_valve_grip_mode_tick(
     stalled: bool,
     out_reports8: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if dsp.is_null() || out_reports8.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2400,7 +3081,7 @@ pub unsafe extern "C" fn renhdrum_valve_grip_mode_tick(
 /// for detach / shutdown / error-exit paths. Accepts `format` `0`, `8`, or `9`; returns `2`, or < 0 on error.
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_valve_grip_mode_off(format: u8, out_reports8: *mut u8) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_reports8.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2424,7 +3105,7 @@ pub unsafe extern "C" fn renhdrum_dualsense_evaluate_triggers(
     pulse_age_ms: i64,
     out_ds5_effects47: *mut u8,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if out_ds5_effects47.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2524,7 +3205,7 @@ pub unsafe extern "C" fn renhdrum_fx_play(
     front: f32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2546,7 +3227,7 @@ pub unsafe extern "C" fn renhdrum_fx_loop(
     pan: f32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2562,7 +3243,7 @@ pub unsafe extern "C" fn renhdrum_fx_loop(
 
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_fx_state(fx: *mut RenHdcFx, flags: u32, now_ms: u32) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2582,7 +3263,7 @@ pub unsafe extern "C" fn renhdrum_fx_mix(
     out_l: *mut RenHdSideSample,
     out_r: *mut RenHdSideSample,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() || out_l.is_null() || out_r.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2610,7 +3291,7 @@ pub unsafe extern "C" fn renhdrum_fx_take_trigger_pulse(
     now_ms: u32,
     out_level: *mut f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() || out_level.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2635,7 +3316,7 @@ pub unsafe extern "C" fn renhdrum_fx_grab(
     level: f32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2651,7 +3332,7 @@ pub unsafe extern "C" fn renhdrum_fx_take_trigger_hold(
     now_ms: u32,
     out_level: *mut f32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() || out_level.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2675,7 +3356,7 @@ pub unsafe extern "C" fn renhdrum_fx_gate(
     cooldown_ms: u32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2691,7 +3372,7 @@ pub unsafe extern "C" fn renhdrum_fx_settle(
     hold_ms: u32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2709,7 +3390,7 @@ pub unsafe extern "C" fn renhdrum_fx_tone(
     pan: f32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2726,7 +3407,7 @@ pub unsafe extern "C" fn renhdrum_fx_play_curated(
     pan: f32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -2748,7 +3429,7 @@ pub unsafe extern "C" fn renhdrum_fx_loop_curated(
     pan: f32,
     now_ms: u32,
 ) -> i32 {
-    ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if fx.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -3148,7 +3829,7 @@ mod tests {
             assert_eq!(report[13] & 0xA0, 0xA0);
             assert_eq!(report[14] & 0x80, 0x80);
             assert_eq!(report[18], 100);
-            assert_eq!(report[20], 0x30);
+            assert_eq!(report[20], 0x38);
             assert_eq!(report[50], 0x02);
             assert_eq!(&report[142..144], &[0x93, 200]);
             assert_eq!(&report[144..147], &[0xF4, 0xFF, 0xFE]);
@@ -3202,6 +3883,228 @@ mod tests {
             assert_eq!(&report[142..394], &[0u8; 252]);
 
             renhdrum_dualsense_dsp_destroy(dsp);
+        }
+    }
+
+    #[test]
+    fn test_dualsense_game_speaker_bt36_ffi() {
+        use crate::{RENHDRUM_ROUTE_PAD, RENHDRUM_SND_WEAPON};
+        use std::f64::consts::TAU;
+        unsafe {
+            assert_eq!(
+                renhdrum_dualsense_dsp_set_game_speaker(std::ptr::null_mut(), 1),
+                RENHDRUM_ERR_NULL_PTR
+            );
+
+            let silence: Vec<u8> = [0xF4u8, 0xFF, 0xFE]
+                .into_iter()
+                .chain(std::iter::repeat_n(0u8, 197))
+                .collect();
+            let tone: Vec<f32> = (0..2048)
+                .map(|i| 0.5 * (TAU * 1000.0 * (i as f64) / 48_000.0).sin() as f32)
+                .collect();
+
+            let dsp = renhdrum_dualsense_dsp_create(100, false);
+            let ref_dsp = renhdrum_dualsense_dsp_create(100, false);
+            assert!(!dsp.is_null() && !ref_dsp.is_null());
+
+            // Default (game_speaker = 0): set_speaker(0) blocks game audio and omits 0x93.
+            assert_eq!(renhdrum_dualsense_dsp_set_speaker(dsp, 0), RENHDRUM_OK);
+            assert_eq!(renhdrum_dualsense_dsp_set_speaker(ref_dsp, 0), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_game_audio_route(dsp, std::ptr::null(), RENHDRUM_SND_WEAPON),
+                RENHDRUM_ROUTE_MAIN
+            );
+            assert_eq!(
+                renhdrum_game_audio_push(
+                    dsp,
+                    1,
+                    RENHDRUM_SND_WEAPON,
+                    tone.as_ptr(),
+                    tone.len(),
+                    1,
+                    48_000
+                ),
+                RENHDRUM_OK
+            );
+            let mut r = [0u8; DS5_BT36_REPORT_SIZE];
+            let mut r_ref = [0u8; DS5_BT36_REPORT_SIZE];
+            assert_eq!(
+                renhdrum_dualsense_dsp_build_bt36_report(dsp, std::ptr::null(), 0, r.as_mut_ptr()),
+                1
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_build_bt36_report(
+                    ref_dsp,
+                    std::ptr::null(),
+                    0,
+                    r_ref.as_mut_ptr()
+                ),
+                1
+            );
+            assert_eq!(r[142], 0x00);
+
+            // Enable game_speaker: without game audio pushed, no 0x93 even with rumble active.
+            assert_eq!(renhdrum_dualsense_dsp_set_game_speaker(dsp, 1), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_game_audio_route(dsp, std::ptr::null(), RENHDRUM_SND_WEAPON),
+                RENHDRUM_ROUTE_MAIN | RENHDRUM_ROUTE_PAD
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_set_target(
+                    dsp, 0.35, 140.0, 0.45, 280.0, 0.35, 140.0, 0.45, 280.0
+                ),
+                RENHDRUM_OK
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_set_target(
+                    ref_dsp, 0.35, 140.0, 0.45, 280.0, 0.35, 140.0, 0.45, 280.0
+                ),
+                RENHDRUM_OK
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_build_bt36_report(dsp, std::ptr::null(), 0, r.as_mut_ptr()),
+                1
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_build_bt36_report(
+                    ref_dsp,
+                    std::ptr::null(),
+                    0,
+                    r_ref.as_mut_ptr()
+                ),
+                1
+            );
+            assert_eq!(r[142], 0x00);
+            assert_eq!(r[78..142], r_ref[78..142]);
+            assert_eq!(renhdrum_dualsense_dsp_play_material(dsp, 0, 1.0), 0);
+
+            // Push game audio: 0x93 carries non-silent Opus while 64 rumble bytes stay identical.
+            assert_eq!(
+                renhdrum_game_audio_push(
+                    dsp,
+                    2,
+                    RENHDRUM_SND_WEAPON,
+                    tone.as_ptr(),
+                    tone.len(),
+                    1,
+                    48_000
+                ),
+                RENHDRUM_OK
+            );
+            let mut saw_active_opus = false;
+            for _ in 0..3 {
+                assert_eq!(
+                    renhdrum_dualsense_dsp_build_bt36_report(
+                        dsp,
+                        std::ptr::null(),
+                        0,
+                        r.as_mut_ptr()
+                    ),
+                    1
+                );
+                assert_eq!(
+                    renhdrum_dualsense_dsp_build_bt36_report(
+                        ref_dsp,
+                        std::ptr::null(),
+                        0,
+                        r_ref.as_mut_ptr()
+                    ),
+                    1
+                );
+                assert_eq!(r[78..142], r_ref[78..142]);
+                assert_eq!(&r[142..144], &[0x93, 200]);
+                if r[144..344] != silence[..] {
+                    saw_active_opus = true;
+                }
+            }
+            assert!(
+                saw_active_opus,
+                "expected non-silent Opus 0x93 with game_speaker on"
+            );
+
+            // Turning game_speaker back off silences immediately.
+            assert_eq!(renhdrum_dualsense_dsp_set_game_speaker(dsp, 0), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_game_audio_route(dsp, std::ptr::null(), RENHDRUM_SND_WEAPON),
+                RENHDRUM_ROUTE_MAIN
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_build_bt36_report(dsp, std::ptr::null(), 0, r.as_mut_ptr()),
+                1
+            );
+            assert_eq!(r[142], 0x00);
+
+            // Headphones still block routing and pushed game audio when game_speaker is on.
+            assert_eq!(renhdrum_dualsense_dsp_set_game_speaker(dsp, 1), RENHDRUM_OK);
+            assert_eq!(renhdrum_game_audio_headphones(dsp, 1), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_game_audio_route(dsp, std::ptr::null(), RENHDRUM_SND_WEAPON),
+                RENHDRUM_ROUTE_MAIN
+            );
+            assert_eq!(
+                renhdrum_game_audio_push(
+                    dsp,
+                    3,
+                    RENHDRUM_SND_WEAPON,
+                    tone.as_ptr(),
+                    tone.len(),
+                    1,
+                    48_000
+                ),
+                RENHDRUM_OK
+            );
+            assert_eq!(
+                renhdrum_dualsense_dsp_build_bt36_report(dsp, std::ptr::null(), 0, r.as_mut_ptr()),
+                1
+            );
+            assert_eq!(r[142], 0x00);
+
+            renhdrum_dualsense_dsp_destroy(ref_dsp);
+            renhdrum_dualsense_dsp_destroy(dsp);
+
+            // Reverse order: set_game_speaker(1) before set_speaker(0) yields the same result.
+            let rev = renhdrum_dualsense_dsp_create(100, false);
+            assert!(!rev.is_null());
+            assert_eq!(renhdrum_dualsense_dsp_set_game_speaker(rev, 1), RENHDRUM_OK);
+            assert_eq!(renhdrum_dualsense_dsp_set_speaker(rev, 0), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_game_audio_route(rev, std::ptr::null(), RENHDRUM_SND_WEAPON),
+                RENHDRUM_ROUTE_MAIN | RENHDRUM_ROUTE_PAD
+            );
+            assert_eq!(
+                renhdrum_game_audio_push(
+                    rev,
+                    4,
+                    RENHDRUM_SND_WEAPON,
+                    tone.as_ptr(),
+                    tone.len(),
+                    1,
+                    48_000
+                ),
+                RENHDRUM_OK
+            );
+            let mut rev_active = false;
+            for _ in 0..3 {
+                assert_eq!(
+                    renhdrum_dualsense_dsp_build_bt36_report(
+                        rev,
+                        std::ptr::null(),
+                        0,
+                        r.as_mut_ptr()
+                    ),
+                    1
+                );
+                assert_eq!(&r[142..144], &[0x93, 200]);
+                if r[144..344] != silence[..] {
+                    rev_active = true;
+                }
+            }
+            assert!(
+                rev_active,
+                "expected non-silent Opus 0x93 with reverse call order"
+            );
+            renhdrum_dualsense_dsp_destroy(rev);
         }
     }
 
@@ -3461,6 +4364,7 @@ FX,0,play,0,0.8,-0.5,0.6
                 is_grip: false,
                 speaker_explicit: std::sync::atomic::AtomicBool::new(false),
                 speaker_on: std::sync::atomic::AtomicBool::new(false),
+                game_speaker: std::sync::atomic::AtomicBool::new(false),
                 headphones_plugged: std::sync::atomic::AtomicBool::new(false),
                 bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
                 hd_off_saved: false,
@@ -3620,8 +4524,10 @@ FX,0,play,0,0.8,-0.5,0.6
         assert_eq!(std::mem::size_of::<RenHdcConfig>(), 48);
         let ctrl = RumbleConfigController::default();
         assert!(!ctrl.dualsense_hd_haptics_off);
+        assert!(!ctrl.xbox_trigger_rumble_off);
         let ffi_cfg = RenHdcConfig::from(&ctrl);
         assert!(!ffi_cfg.dualsense_hd_haptics_off);
+        assert!(!ffi_cfg.xbox_trigger_rumble_off);
     }
 
     #[test]
@@ -3654,6 +4560,7 @@ FX,0,play,0,0.8,-0.5,0.6
             dualsense_crisp_notes: false,
             dualsense_bt_crisp_notes: true,
             dualsense_hd_haptics_off: false,
+            xbox_trigger_rumble_off: true,
         };
         let back = unsafe { read_config_sanitized(&cfg as *const RenHdcConfig) };
         assert_eq!(back, cfg);
@@ -3692,7 +4599,47 @@ FX,0,play,0,0.8,-0.5,0.6
         assert!(cfg.enable_rumble);
         // Untouched 0x00 bytes stay false (no collateral damage).
         assert!(!cfg.hd_rumble_usb_auto_slow);
-        assert!(!cfg.dualsense_hd_haptics_off);
+        assert!(!cfg.xbox_trigger_rumble_off);
+    }
+
+    #[test]
+    fn config_byte_47_is_xbox_trigger_rumble_off_and_resolve_safe() {
+        // Byte 47 of the 48-byte RenHdcConfig is `xbox_trigger_rumble_off`.
+        // Hosts MUST zero-init RenHdcConfig: a non-zero garbage byte (0xFF) decodes as
+        // `xbox_trigger_rumble_off = true` (disabling Xbox trigger rumble), though it does
+        // not corrupt `RenHdcSettings` resolved by `renhdrum_settings_resolve_pure`.
+        assert_eq!(std::mem::size_of::<RenHdcConfig>(), 48);
+        assert_eq!(
+            std::mem::offset_of!(RenHdcConfig, xbox_trigger_rumble_off),
+            47
+        );
+
+        let raw_zero = [0u8; 48];
+        let mut raw_one = [0u8; 48];
+        raw_one[47] = 0x01;
+        let mut raw_ff = [0u8; 48];
+        raw_ff[47] = 0xFF;
+
+        let cfg0 = unsafe { read_config_sanitized(raw_zero.as_ptr().cast()) };
+        let cfg1 = unsafe { read_config_sanitized(raw_one.as_ptr().cast()) };
+        let cfg_ff = unsafe { read_config_sanitized(raw_ff.as_ptr().cast()) };
+        assert!(!cfg0.xbox_trigger_rumble_off);
+        assert!(cfg1.xbox_trigger_rumble_off);
+        assert!(cfg_ff.xbox_trigger_rumble_off);
+
+        let mut s0 = std::mem::MaybeUninit::<RenHdcSettings>::uninit();
+        let mut s_ff = std::mem::MaybeUninit::<RenHdcSettings>::uninit();
+        unsafe {
+            assert_eq!(
+                renhdrum_settings_resolve_pure(raw_zero.as_ptr().cast(), s0.as_mut_ptr()),
+                RENHDRUM_OK
+            );
+            assert_eq!(
+                renhdrum_settings_resolve_pure(raw_ff.as_ptr().cast(), s_ff.as_mut_ptr()),
+                RENHDRUM_OK
+            );
+            assert_eq!(s0.assume_init(), s_ff.assume_init());
+        }
     }
 
     #[test]
@@ -3702,7 +4649,7 @@ FX,0,play,0,0.8,-0.5,0.6
         expected_speaker_on[0] = 0xA0;
         expected_speaker_on[1] = 0x80;
         expected_speaker_on[5] = 100;
-        expected_speaker_on[7] = 0x30;
+        expected_speaker_on[7] = 0x38; // louder speaker route than the 0x30 of the original
         expected_speaker_on[37] = 0x02;
 
         let mut expected_speaker_off = [0u8; 47];
@@ -3841,8 +4788,8 @@ FX,0,play,0,0.8,-0.5,0.6
 
     #[test]
     fn ffi_guard_catches_panic_and_returns_fallback() {
-        let got = ffi_guard(RENHDRUM_ERR_INVALID_ARG, || -> i32 { panic!("boom") });
-        assert_eq!(got, RENHDRUM_ERR_INVALID_ARG);
+        let got = ffi_guard(RENHDRUM_ERR_INTERNAL, || -> i32 { panic!("boom") });
+        assert_eq!(got, RENHDRUM_ERR_INTERNAL);
     }
 
     #[test]
@@ -3946,6 +4893,7 @@ FX,0,play,0,0.8,-0.5,0.6
             is_grip: false,
             speaker_explicit: std::sync::atomic::AtomicBool::new(false),
             speaker_on: std::sync::atomic::AtomicBool::new(false),
+            game_speaker: std::sync::atomic::AtomicBool::new(false),
             headphones_plugged: std::sync::atomic::AtomicBool::new(false),
             bt_auto_speaker: std::sync::atomic::AtomicBool::new(false),
             hd_off_saved: true,
@@ -4056,6 +5004,394 @@ FX,0,play,0,0.8,-0.5,0.6
                 RENHDRUM_OK
             );
             renhdrum_fx_destroy(fx);
+        }
+    }
+
+    #[test]
+    fn xbox_rumble_set_trigger_rumble_ffi_and_saved_default() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::nx2::set_nx2_mode(0);
+        unsafe {
+            assert_eq!(
+                renhdrum_xbox_rumble_set_trigger_rumble(std::ptr::null_mut(), false),
+                RENHDRUM_ERR_NULL_PTR
+            );
+
+            let r = renhdrum_xbox_rumble_create_motors(false, 4);
+            assert!(!r.is_null());
+            assert_eq!(
+                renhdrum_xbox_rumble_set_trigger_rumble(r, false),
+                RENHDRUM_OK
+            );
+            assert!(!lock_recover(&(*r).inner).trigger_rumble_enabled());
+            assert_eq!(
+                renhdrum_xbox_rumble_push_half_sample(r, 0, false, 0.90, 160.0, 0.0, 320.0),
+                RENHDRUM_OK
+            );
+            let mut motors = [0u16; 4];
+            assert_eq!(renhdrum_xbox_rumble_tick(r, 0, motors.as_mut_ptr()), 1);
+            assert_eq!((motors[2], motors[3]), (0, 0));
+            assert!(motors[0] > 0 || motors[1] > 0);
+
+            assert_eq!(
+                renhdrum_xbox_rumble_set_trigger_rumble(r, true),
+                RENHDRUM_OK
+            );
+            assert!(lock_recover(&(*r).inner).trigger_rumble_enabled());
+            renhdrum_xbox_rumble_destroy(r);
+
+            // Simulate trigger_off_saved = true without explicit override: tick enforces off.
+            let mut mapper = XboxRumbleMapper::new(false, XboxRumbleTuning::default());
+            mapper.set_trigger_rumble(false);
+            let saved_off = RenHdcXboxRumble {
+                inner: std::sync::Mutex::new(mapper),
+                trigger_rumble_explicit: std::sync::atomic::AtomicBool::new(false),
+                trigger_off_saved: true,
+            };
+            let ptr = &saved_off as *const RenHdcXboxRumble as *mut RenHdcXboxRumble;
+            assert_eq!(
+                renhdrum_xbox_rumble_push_half_sample(ptr, 0, false, 0.90, 160.0, 0.0, 320.0),
+                RENHDRUM_OK
+            );
+            assert_eq!(renhdrum_xbox_rumble_tick(ptr, 0, motors.as_mut_ptr()), 1);
+            assert_eq!((motors[2], motors[3]), (0, 0));
+
+            // Two-motor pads fold trigger pulses into grips, so saved xbox_trigger_rumble_off
+            // must not auto-disable them (only an explicit set_trigger_rumble(false) does).
+            let mut two_m = XboxRumbleMapper::new(false, XboxRumbleTuning::default());
+            two_m.set_two_motor(true);
+            let two_saved_off = RenHdcXboxRumble {
+                inner: std::sync::Mutex::new(two_m),
+                trigger_rumble_explicit: std::sync::atomic::AtomicBool::new(false),
+                trigger_off_saved: true,
+            };
+            let two_ptr = &two_saved_off as *const RenHdcXboxRumble as *mut RenHdcXboxRumble;
+            assert_eq!(
+                renhdrum_xbox_rumble_push_half_sample(two_ptr, 0, false, 0.90, 160.0, 0.0, 320.0),
+                RENHDRUM_OK
+            );
+            assert_eq!(
+                renhdrum_xbox_rumble_tick(two_ptr, 0, motors.as_mut_ptr()),
+                1
+            );
+            assert!(lock_recover(&(*two_ptr).inner).trigger_rumble_enabled());
+            assert_eq!((motors[2], motors[3]), (0, 0));
+        }
+        crate::nx2::set_nx2_mode(0);
+    }
+
+    #[test]
+    fn tri_trigger_set_xbox_enabled_ffi_toggle() {
+        unsafe {
+            assert_eq!(
+                renhdrum_tri_trigger_set_xbox_enabled(std::ptr::null_mut(), false),
+                RENHDRUM_ERR_NULL_PTR
+            );
+
+            let h = renhdrum_tri_trigger_create();
+            assert!(!h.is_null());
+            let mut lv = 999u16;
+
+            // Default enabled: quiet then sharp hit while held triggers non-zero level.
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(h, 0, 200, 0.0, 160.0, 0.0, 320.0, true, &mut lv),
+                0
+            );
+            assert_eq!(lv, 0);
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 20, 200, 0.20, 180.0, 0.01, 250.0, true, &mut lv
+                ),
+                1
+            );
+            assert!(lv > 0);
+
+            // Disable mid-pulse: writes 0 and returns 1 once, then 0 thereafter even on fresh hits.
+            assert_eq!(renhdrum_tri_trigger_set_xbox_enabled(h, false), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 30, 200, 0.20, 180.0, 0.01, 250.0, true, &mut lv
+                ),
+                1
+            );
+            assert_eq!(lv, 0);
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 40, 200, 0.20, 180.0, 0.01, 250.0, true, &mut lv
+                ),
+                0
+            );
+            assert_eq!(lv, 0);
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 200, 200, 0.0, 160.0, 0.0, 320.0, true, &mut lv
+                ),
+                0
+            );
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 220, 200, 0.20, 180.0, 0.01, 250.0, true, &mut lv
+                ),
+                0
+            );
+            assert_eq!(lv, 0);
+
+            // Re-enable and hit after quiet: level returns > 0.
+            assert_eq!(renhdrum_tri_trigger_set_xbox_enabled(h, true), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 400, 200, 0.0, 160.0, 0.0, 320.0, true, &mut lv
+                ),
+                0
+            );
+            assert_eq!(
+                renhdrum_tri_trigger_update_xbox(
+                    h, 420, 200, 0.20, 180.0, 0.01, 250.0, true, &mut lv
+                ),
+                1
+            );
+            assert!(lv > 0);
+
+            renhdrum_tri_trigger_destroy(h);
+        }
+    }
+
+    #[test]
+    fn test_check_abi_ok_and_mismatch() {
+        use std::mem::size_of;
+        let cfg = size_of::<RenHdcConfig>() as u32;
+        let set = size_of::<RenHdcSettings>() as u32;
+        let opt = size_of::<crate::options::RenHdcOption>() as u32;
+        let dev = size_of::<crate::device::RenHdcDeviceInfo>() as u32;
+
+        // Version checks
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION + 1, cfg, set, opt, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+        assert_eq!(
+            renhdrum_check_abi(0x010000, cfg, set, opt, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+
+        // Config: exact match required (smaller, equal, larger)
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg - 1, set, opt, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg + 1, set, opt, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+
+        // Settings: exact match required (smaller, equal, larger)
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set - 1, opt, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set + 1, opt, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+
+        // Option: DLL >= host allowed (host smaller, equal, host larger)
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt - 1, dev),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt + 1, dev),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+
+        // DeviceInfo: DLL >= host allowed (host smaller, equal, host larger)
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev - 1),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev),
+            RENHDRUM_OK
+        );
+        assert_eq!(
+            renhdrum_check_abi(RENHDRUM_VERSION, cfg, set, opt, dev + 1),
+            RENHDRUM_ERR_ABI_MISMATCH
+        );
+    }
+
+    #[test]
+    fn test_trigger_owner_set_ffi() {
+        unsafe {
+            assert_eq!(
+                renhdrum_trigger_owner_set(std::ptr::null_mut(), 0, 1),
+                RENHDRUM_ERR_NULL_PTR
+            );
+            let d = renhdrum_trigger_director_create();
+            assert_eq!(
+                renhdrum_trigger_owner_set(d, 2, 1),
+                RENHDRUM_ERR_INVALID_ARG
+            );
+            assert_eq!(
+                renhdrum_trigger_owner_set(d, 1, 2),
+                RENHDRUM_ERR_INVALID_ARG
+            );
+
+            let mut out11 = [0u8; 11];
+            renhdrum_trigger_director_item(d, 1, crate::dualsense::trigger_director::ITEM_KART);
+            renhdrum_trigger_director_pull(d, 1, 0.0, 0);
+            renhdrum_trigger_director_racing(d, 0.0, 1, true, 0);
+            assert_eq!(renhdrum_trigger_owner_set(d, 1, 1), RENHDRUM_OK);
+            renhdrum_trigger_director_pull(d, 1, 0.0, 80);
+            renhdrum_trigger_director_racing(d, 0.0, 1, true, 80);
+            assert_eq!(
+                renhdrum_trigger_director_tick(d, 1, 80, out11.as_mut_ptr()),
+                0
+            );
+            // Back to RenHDrum: the same notch is emitted again.
+            assert_eq!(renhdrum_trigger_owner_set(d, 1, 0), RENHDRUM_OK);
+            assert_eq!(
+                renhdrum_trigger_director_tick(d, 1, 90, out11.as_mut_ptr()),
+                1
+            );
+            assert_eq!(out11[0], 0x25);
+            renhdrum_trigger_director_destroy(d);
+        }
+    }
+
+    #[test]
+    fn test_trigger_director_kart_ffi() {
+        unsafe {
+            // Null pointers are safe / return RENHDRUM_ERR_NULL_PTR.
+            renhdrum_trigger_director_racing(std::ptr::null_mut(), 1.0, 1, true, 0);
+            let mut lv = 0u16;
+            assert_eq!(
+                renhdrum_trigger_director_tick_xbox(std::ptr::null_mut(), 1, 0, &mut lv),
+                RENHDRUM_ERR_NULL_PTR
+            );
+
+            let d = renhdrum_trigger_director_create();
+            assert!(!d.is_null());
+            assert_eq!(
+                renhdrum_trigger_director_tick_xbox(d, 1, 0, std::ptr::null_mut()),
+                RENHDRUM_ERR_NULL_PTR
+            );
+            assert_eq!(
+                renhdrum_trigger_director_tick_xbox(d, 2, 0, &mut lv),
+                RENHDRUM_ERR_INVALID_ARG
+            );
+
+            // Full cycle: item(1, ITEM_KART) -> pull -> racing -> tick / tick_xbox.
+            let mut out11 = [0u8; 11];
+            renhdrum_trigger_director_item(d, 1, crate::dualsense::trigger_director::ITEM_KART);
+            renhdrum_trigger_director_pull(d, 1, 0.0, 0);
+            renhdrum_trigger_director_racing(d, 0.0, 1, true, 0);
+            assert_eq!(
+                renhdrum_trigger_director_tick(d, 1, 50, out11.as_mut_ptr()),
+                0
+            );
+
+            // After 80 ms hold, R2 hop notch activates and Xbox stays at 0.
+            renhdrum_trigger_director_pull(d, 1, 0.0, 80);
+            renhdrum_trigger_director_racing(d, 0.0, 1, true, 80);
+            assert_eq!(
+                renhdrum_trigger_director_tick(d, 1, 80, out11.as_mut_ptr()),
+                1
+            );
+            assert_eq!(out11[0], 0x25);
+            assert_eq!(renhdrum_trigger_director_tick_xbox(d, 1, 80, &mut lv), 0);
+
+            // Hold R2 with full steer + accel -> drift feedback and Xbox impulse level.
+            renhdrum_trigger_director_pull(d, 1, 1.0, 120);
+            renhdrum_trigger_director_racing(d, 1.0, 1, true, 120);
+            assert_eq!(
+                renhdrum_trigger_director_tick(d, 1, 120, out11.as_mut_ptr()),
+                1
+            );
+            assert_eq!(out11[0], 0x21);
+            assert_eq!(renhdrum_trigger_director_tick_xbox(d, 1, 120, &mut lv), 1);
+            assert_eq!(lv, 25 * 655);
+            assert_eq!(renhdrum_trigger_director_tick_xbox(d, 1, 130, &mut lv), 0);
+
+            // Leaving race releases DualSense immediately and resets Xbox to 0.
+            renhdrum_trigger_director_racing(d, 1.0, 1, false, 135);
+            assert_eq!(
+                renhdrum_trigger_director_tick(d, 1, 135, out11.as_mut_ptr()),
+                1
+            );
+            assert_eq!(out11, [0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(renhdrum_trigger_director_tick_xbox(d, 1, 135, &mut lv), 1);
+            assert_eq!(lv, 0);
+
+            renhdrum_trigger_director_destroy(d);
+        }
+    }
+
+    #[test]
+    fn test_click_encode_side_sanitizes_bool_bytes() {
+        for kind in [0, 1] {
+            let make = |flag: u8| RawRenHdClickSide {
+                kind,
+                res_high_code: 3,
+                res_low_code: 4,
+                pulse1_code: 5,
+                pulse2_code: 6,
+                res_high_off: flag,
+                res_low_off: flag,
+                pulse1_off: flag,
+                pulse2_off: flag,
+                amp7: 40,
+                freq7: 60,
+                freq_is_high: flag,
+            };
+            let mut b1 = [0u8; 4];
+            let mut b2 = [0u8; 4];
+            let mut b255 = [0u8; 4];
+            let r1 = make(1);
+            let r2 = make(2);
+            let r255 = make(255);
+            unsafe {
+                assert_eq!(
+                    renhdrum_click_encode_side(
+                        (&r1 as *const RawRenHdClickSide).cast::<RenHdClickSide>(),
+                        b1.as_mut_ptr()
+                    ),
+                    RENHDRUM_OK
+                );
+                assert_eq!(
+                    renhdrum_click_encode_side(
+                        (&r2 as *const RawRenHdClickSide).cast::<RenHdClickSide>(),
+                        b2.as_mut_ptr()
+                    ),
+                    RENHDRUM_OK
+                );
+                assert_eq!(
+                    renhdrum_click_encode_side(
+                        (&r255 as *const RawRenHdClickSide).cast::<RenHdClickSide>(),
+                        b255.as_mut_ptr()
+                    ),
+                    RENHDRUM_OK
+                );
+            }
+            assert_eq!(b2, b1, "byte 2 must match byte 1 for kind={kind}");
+            assert_eq!(b255, b1, "byte 255 must match byte 1 for kind={kind}");
         }
     }
 }

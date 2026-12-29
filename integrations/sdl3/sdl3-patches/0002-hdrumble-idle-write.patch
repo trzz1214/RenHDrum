@@ -16,17 +16,23 @@
  static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
  {
      SDL_HIDAPI_RumbleContext *ctx = (SDL_HIDAPI_RumbleContext *)data;
-@@ -77,6 +86,9 @@ static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
+@@ -77,20 +86,24 @@ static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
          SDL_UnlockMutex(SDL_HIDAPI_rumble_lock);
  
          if (request) {
 +            const int pause_setting = SDL_GetAtomicInt(&request->device->hd_pause_ms);
 +            const Uint32 pause_ms = pause_setting > 0 ? (Uint32)pause_setting : 10;
 +
-             SDL_LockMutex(request->device->dev_lock);
              if (request->device->dev) {
  #ifdef DEBUG_RUMBLE
-@@ -92,7 +104,8 @@ static int SDLCALL SDL_HIDAPI_RumbleThread(void *data)
+                 HIDAPI_DumpPacket("Rumble packet: size = %d", request->data, request->size);
+ #endif
+                 SDL_hid_write(request->device->dev, request->data, request->size);
+             }
+             if (request->callback) {
+                 request->callback(request->userdata);
+             }
+             (void)SDL_AtomicDecRef(&request->device->rumble_pending);
              SDL_free(request);
  
              // Make sure we're not starving report reads when there's lots of rumble
@@ -36,7 +42,7 @@
          }
      }
      return 0;
-@@ -124,6 +137,7 @@ static void SDL_HIDAPI_StopRumbleThread(SDL_HIDAPI_RumbleContext *ctx)
+@@ -122,6 +135,7 @@ static void SDL_HIDAPI_StopRumbleThread(SDL_HIDAPI_RumbleContext *ctx)
              request->callback(request->userdata);
          }
          (void)SDL_AtomicDecRef(&request->device->rumble_pending);
@@ -44,7 +50,7 @@
          SDL_free(request);
      }
      SDL_UnlockMutex(SDL_HIDAPI_rumble_lock);
-@@ -226,6 +240,7 @@ int SDL_HIDAPI_SendRumbleWithCallbackAndUnlock(SDL_HIDAPI_Device *device, const
+@@ -224,6 +238,7 @@ int SDL_HIDAPI_SendRumbleWithCallbackAndUnlock(SDL_HIDAPI_Device *device, const
      request->userdata = userdata;
  
      SDL_AtomicIncRef(&device->rumble_pending);
@@ -93,7 +99,7 @@
      bool m_bSensorsSupported;
      bool m_bReportSensors;
      bool m_bHasSensorData;
-@@ -1766,6 +1781,9 @@ static bool HIDAPI_DriverSwitch_RumbleJoystick(SDL_HIDAPI_Device *device, SDL_Jo
+@@ -1802,6 +1817,9 @@ static bool HIDAPI_DriverSwitch_RumbleJoystick(SDL_HIDAPI_Device *device, SDL_Jo
          }
      }
  
@@ -103,7 +109,7 @@
      if (ctx->m_bRumblePending) {
          if (!HIDAPI_DriverSwitch_SendPendingRumble(ctx)) {
              return false;
-@@ -1851,6 +1869,233 @@ static bool HDRumble_IsClickPacket(const Uint8 *packet8)
+@@ -1892,6 +1910,233 @@ static bool HDRumble_IsClickPacket(const Uint8 *packet8)
      return !((packet8[0] & 0x03) == 0 && (packet8[3] & 0xC0) == 0x40);
  }
  
@@ -337,7 +343,7 @@
  static bool HIDAPI_DriverSwitch_SendJoystickEffect(SDL_HIDAPI_Device *device, SDL_Joystick *joystick, const void *data, int size)
  {
      SDL_DriverSwitch_Context *ctx = (SDL_DriverSwitch_Context *)device->context;
-@@ -1866,6 +2111,19 @@ static bool HIDAPI_DriverSwitch_SendJoystickEffect(SDL_HIDAPI_Device *device, SD
+@@ -1907,6 +2152,19 @@ static bool HIDAPI_DriverSwitch_SendJoystickEffect(SDL_HIDAPI_Device *device, SD
          SDL_copyp(&ctx->m_RumblePacket.rumbleData[0], &packet->rumbleData[0]);
          SDL_copyp(&ctx->m_RumblePacket.rumbleData[1], &packet->rumbleData[1]);
          ctx->m_bRumbleActive = (!is_click && !(HDRumble_IsNeutral(&packet->rumbleData[0]) && HDRumble_IsNeutral(&packet->rumbleData[1])));
@@ -357,7 +363,7 @@
          if (!WriteRumble(ctx)) {
              return false;
          }
-@@ -2836,7 +3094,11 @@ static bool HIDAPI_DriverSwitch_UpdateDevice(SDL_HIDAPI_Device *device)
+@@ -2871,7 +3129,11 @@ static bool HIDAPI_DriverSwitch_UpdateDevice(SDL_HIDAPI_Device *device)
              }
          }
  
@@ -370,7 +376,7 @@
              HIDAPI_DriverSwitch_SendPendingRumble(ctx);
          } else if (ctx->m_bRumbleActive &&
                     now >= (ctx->m_ulRumbleSent + (device->is_bluetooth ? HD_RUMBLE_BT_REFRESH_MS : RUMBLE_REFRESH_FREQUENCY_MS))) {
-@@ -2865,6 +3127,11 @@ static void HIDAPI_DriverSwitch_CloseJoystick(SDL_HIDAPI_Device *device, SDL_Joy
+@@ -2900,6 +3162,11 @@ static void HIDAPI_DriverSwitch_CloseJoystick(SDL_HIDAPI_Device *device, SDL_Joy
  {
      SDL_DriverSwitch_Context *ctx = (SDL_DriverSwitch_Context *)device->context;
  
@@ -384,7 +390,7 @@
          if (!ctx->m_nInitialInputMode ||
 --- a/src/joystick/hidapi/SDL_hidapijoystick.c
 +++ b/src/joystick/hidapi/SDL_hidapijoystick.c
-@@ -1754,6 +1754,70 @@ static bool HIDAPI_JoystickGetGamepadMapping(int device_index, SDL_GamepadMappin
+@@ -1757,6 +1757,70 @@ static bool HIDAPI_JoystickGetGamepadMapping(int device_index, SDL_GamepadMappin
      return false;
  }
  
@@ -457,8 +463,8 @@
      HIDAPI_JoystickGetCount,
 --- a/src/joystick/hidapi/SDL_hidapijoystick_c.h
 +++ b/src/joystick/hidapi/SDL_hidapijoystick_c.h
-@@ -102,6 +102,15 @@ typedef struct SDL_HIDAPI_Device
-     SDL_Mutex *dev_lock;
+@@ -101,6 +101,15 @@ typedef struct SDL_HIDAPI_Device
+     void *context;
      SDL_hid_device *dev;
      SDL_AtomicInt rumble_pending;
 +
@@ -473,7 +479,7 @@
      int num_joysticks;
      SDL_JoystickID *joysticks;
  
-@@ -212,6 +221,10 @@ extern void HIDAPI_UpdateDeviceProperties(SDL_HIDAPI_Device *device);
+@@ -208,6 +217,10 @@ extern void HIDAPI_UpdateDeviceProperties(SDL_HIDAPI_Device *device);
  
  extern void HIDAPI_DumpPacket(const char *prefix, const Uint8 *data, int size);
  

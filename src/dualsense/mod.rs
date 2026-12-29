@@ -1,6 +1,9 @@
 pub mod bt_haptics;
 pub mod game_audio;
 pub mod haptics;
+pub mod kart_trigger;
+mod material;
+mod material_clips;
 mod motor;
 #[cfg(test)]
 mod motor_replay;
@@ -10,6 +13,7 @@ pub mod settings;
 mod speaker;
 #[cfg(test)]
 mod speaker_replay;
+pub mod touch;
 #[cfg(test)]
 mod tri_replay;
 pub mod tri_trigger;
@@ -39,7 +43,10 @@ pub use haptics::{
     DUALSENSE_RIGHT_CHANNEL, DUALSENSE_SAMPLE_RATE, DUALSENSE_SMOOTHING_MS,
     HD_HAPTICS_SPEAKER_PERCENT,
 };
+pub use kart_trigger::{KartCmd, KartTrigger};
+pub use material::RENHDRUM_MATERIAL_COUNT;
 pub use settings::{DualSenseSettings, DualSenseSettingsFull};
+pub use touch::{touch_look, Touch, TouchInfo, TouchPair};
 pub use tri_trigger::TriTrigger;
 pub use trigger_director::TriggerDirector;
 pub use trigger_effect::DualSenseTriggerEffect;

@@ -1,9 +1,5 @@
-use crate::dualsense::haptics::mode2_amp;
-use crate::nx2::get_nx2_mode;
-
-// ponytail: codes > 511 not yet measured on Pro 2 (bit 9 may be a flag); open up to 1023 once measured
-pub const PRO2_FREQ_CODE_MAX: u16 = 511;
-pub const PRO2_AMP_CEILING_DEFAULT: u16 = 450;
+pub const PRO2_FREQ_CODE_MAX: u16 = 1023;
+pub const PRO2_AMP_CEILING_DEFAULT: u16 = 1002;
 pub const PRO2_SLOT_US: i64 = 5_000;
 pub const PRO2_REPORT_SIZE: usize = 64;
 
@@ -17,44 +13,54 @@ const SLOT_HISTORY: usize = 8;
 
 /// Converts frequency in Hz to 10-bit Switch 2 Pro HD Rumble 2 code (`0..=PRO2_FREQ_CODE_MAX`).
 /// Non-finite inputs fall back to `default_hz`.
-/// Code layout and the `96 * log2(f / 10)` mapping per BlueRetro `sw2.h` / Frizti/Fritchii#6.
+/// Maps `110 * 2^((code - 333) / 96)` (96 steps/octave, clamped to 9.935..=16034 Hz).
+/// Matches Switch 2 console captures (ndeadly/switch2_controller_research) and nxnative PR #1349.
 pub fn freq_code(hz: f32, default_hz: f32) -> u16 {
-    let eff = if hz.is_finite() { hz } else { default_hz };
-    let clamped_hz = (eff as f64).max(10.0);
-    let raw = (96.0 * (clamped_hz / 10.0).log2()).round();
-    raw.clamp(0.0, PRO2_FREQ_CODE_MAX as f64) as u16
+    let hz = if hz.is_finite() { hz } else { default_hz };
+    let hz = (hz as f64).clamp(9.935, 16_034.0);
+    let code = (96.0 * (hz / 110.0).log2() + 333.0)
+        .floor()
+        .clamp(0.0, 1023.0) as u16;
+    if code >= PRO2_FREQ_CODE_MAX {
+        return PRO2_FREQ_CODE_MAX;
+    }
+    let to_hz = |c: u16| 110.0 * ((c as f64 - 333.0) / 96.0).exp2();
+    if (to_hz(code + 1) - hz).abs() < (to_hz(code) - hz).abs() {
+        code + 1
+    } else {
+        code
+    }
 }
 
-/// Scales normalized amplitude `[0, 1]` linearly to `0..=min(ceiling, 1023)`.
-/// Non-finite inputs return `0`.
-pub fn amp_code(a: f32, ceiling: u16) -> u16 {
-    if !a.is_finite() {
-        return 0;
+/// Linear, both bands together at most 0.98 of full, then scaled down together to `ceiling`.
+pub fn amp_codes(low: f32, high: f32, ceiling: u16) -> (u16, u16) {
+    let clean = |a: f32| {
+        if a.is_finite() {
+            (a as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let (low, high) = (clean(low), clean(high));
+    let sum = low + high;
+    let mut k = if sum > 1.0 { 0.98 / sum } else { 0.98 };
+    let limit = ceiling.min(1023) as f64 / 1023.0;
+    if sum * k > limit {
+        k = limit / sum;
     }
-    let ceil = ceiling.min(1023);
-    let clamped = (a as f64).clamp(0.0, 1.0);
-    (clamped * ceil as f64).round().clamp(0.0, ceil as f64) as u16
+    ((low * k * 1023.0) as u16, (high * k * 1023.0) as u16)
 }
 
 /// Packs one 40-bit (5-byte, little-endian) Switch 2 Pro HD Rumble 2 sample from 10-bit codes.
 pub fn encode_sample(hf: u16, ha: u16, lf: u16, la: u16) -> [u8; 5] {
-    let hf = hf & 0x3FF;
-    let ha = ha & 0x3FF;
-    let lf = lf & 0x3FF;
-    let la = la & 0x3FF;
-    let ha16 = ha << 6;
-    let la16 = la << 6;
-    [
-        (hf & 0xFF) as u8,
-        (((ha16 >> 4) & 0xFC) | ((hf >> 8) & 0x03)) as u8,
-        (((ha16 >> 12) & 0x0F) | ((lf << 4) & 0xF0)) as u8,
-        ((la16 & 0xC0) | ((lf >> 4) & 0x3F)) as u8,
-        ((la16 >> 8) & 0xFF) as u8,
-    ]
+    let f = |v: u16| (v & 0x3FF) as u64;
+    let x = f(lf) | f(la) << 10 | f(hf) << 20 | f(ha) << 30;
+    let b = x.to_le_bytes();
+    [b[0], b[1], b[2], b[3], b[4]]
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct CodedSample {
+pub(crate) struct CodedSample {
     hf: u16,
     ha: u16,
     lf: u16,
@@ -68,7 +74,7 @@ impl CodedSample {
     }
 
     #[inline]
-    fn merge_peak(&mut self, other: Self) {
+    pub(crate) fn merge_peak(&mut self, other: Self) {
         if other.la > self.la {
             self.la = other.la;
             self.lf = other.lf;
@@ -79,10 +85,30 @@ impl CodedSample {
         }
     }
 
+    /// Scales both bands down together so their sum stays within `ceiling`.
+    pub(crate) fn limit(&mut self, ceiling: u16) {
+        let sum = u32::from(self.la) + u32::from(self.ha);
+        let ceiling = u32::from(ceiling);
+        if sum > ceiling {
+            self.la = (u32::from(self.la) * ceiling / sum) as u16;
+            self.ha = (u32::from(self.ha) * ceiling / sum) as u16;
+        }
+    }
+
     #[inline]
     fn encode(self) -> [u8; 5] {
         encode_sample(self.hf, self.ha, self.lf, self.la)
     }
+}
+
+/// One 16-byte block: header `0x70 | sequence`, then three 5-byte samples.
+pub(crate) fn encode_block(tid: u8, samples: &[CodedSample; 3]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    out[0] = 0x70 | (tid & 0x0F);
+    for (chunk, s) in out[1..].chunks_exact_mut(5).zip(samples) {
+        chunk.copy_from_slice(&s.encode());
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -208,19 +234,6 @@ impl Pro2Rumble {
         }
     }
 
-    #[inline]
-    fn shape_amp(amp: f32, nx2_mode: i32) -> f32 {
-        if !amp.is_finite() {
-            return 0.0;
-        }
-        let clamped = amp.clamp(0.0, 1.0);
-        if nx2_mode == 2 {
-            mode2_amp(clamped)
-        } else {
-            clamped
-        }
-    }
-
     pub fn push_half_sample(
         &mut self,
         now_us: i64,
@@ -230,14 +243,12 @@ impl Pro2Rumble {
         ah: f32,
         fh: f32,
     ) {
-        let nx2_mode = get_nx2_mode();
-        let shaped_l = Self::shape_amp(al, nx2_mode);
-        let shaped_h = Self::shape_amp(ah, nx2_mode);
+        let (la, ha) = amp_codes(al, ah, self.amp_ceiling);
         let sample = CodedSample {
             hf: freq_code(fh, PRO2_DEFAULT_HIGH_FREQ_HZ),
-            ha: amp_code(shaped_h, self.amp_ceiling),
+            ha,
             lf: freq_code(fl, PRO2_DEFAULT_LOW_FREQ_HZ),
-            la: amp_code(shaped_l, self.amp_ceiling),
+            la,
         };
         let slot = now_us.div_euclid(PRO2_SLOT_US);
         self.last_push_us = Some(now_us);
@@ -254,9 +265,10 @@ impl Pro2Rumble {
         }
     }
 
-    pub fn build_report(&mut self, now_us: i64, out: &mut [u8; PRO2_REPORT_SIZE]) -> bool {
+    /// The next three 5 ms samples per side (`[left, right]`), or `None` when nothing must be sent.
+    pub(crate) fn next_samples(&mut self, now_us: i64) -> Option<[[CodedSample; 3]; 2]> {
         if self.silent_packets_sent >= PRO2_SILENT_TRAIL_PACKETS {
-            return false;
+            return None;
         }
 
         if let Some(lp) = self.last_push_us {
@@ -267,35 +279,18 @@ impl Pro2Rumble {
         }
 
         let cur_slot = now_us.div_euclid(PRO2_SLOT_US);
-        let Some(anchor) = self.anchor_slot else {
-            return false;
-        };
+        let anchor = self.anchor_slot?;
         if !cur_slot
             .checked_sub(anchor)
             .is_some_and(|delta| delta >= PRO2_SLOTS_PER_REPORT)
         {
-            return false;
+            return None;
         }
 
-        let s0 = cur_slot - 3;
-        let s1 = cur_slot - 2;
-        let s2 = cur_slot - 1;
+        let take = |s: &SideState| [3, 2, 1].map(|back| s.sample_at(cur_slot - back));
+        let sides = [take(&self.left), take(&self.right)];
 
-        let left_samples = [
-            self.left.sample_at(s0),
-            self.left.sample_at(s1),
-            self.left.sample_at(s2),
-        ];
-        let right_samples = [
-            self.right.sample_at(s0),
-            self.right.sample_at(s1),
-            self.right.sample_at(s2),
-        ];
-
-        let all_silent = left_samples.iter().all(|s| s.is_silent())
-            && right_samples.iter().all(|s| s.is_silent());
-
-        if all_silent {
+        if sides.iter().flatten().all(|s| s.is_silent()) {
             self.silent_packets_sent = self.silent_packets_sent.saturating_add(1);
             if self.silent_packets_sent >= PRO2_SILENT_TRAIL_PACKETS {
                 self.anchor_slot = None;
@@ -306,21 +301,30 @@ impl Pro2Rumble {
             self.silent_packets_sent = 0;
             self.anchor_slot = Some(cur_slot);
         }
+        Some(sides)
+    }
 
+    /// Forgets the samples of one side (its next samples are silent).
+    pub(crate) fn clear_side(&mut self, is_right: bool) {
+        if is_right {
+            self.right.clear();
+        } else {
+            self.left.clear();
+        }
+    }
+
+    pub(crate) fn amp_ceiling(&self) -> u16 {
+        self.amp_ceiling
+    }
+
+    pub fn build_report(&mut self, now_us: i64, out: &mut [u8; PRO2_REPORT_SIZE]) -> bool {
+        let Some([left, right]) = self.next_samples(now_us) else {
+            return false;
+        };
         out.fill(0);
         out[0] = 0x02;
-        let hdr = 0x70 | (self.tid & 0x0F);
-
-        out[1] = hdr;
-        out[2..7].copy_from_slice(&left_samples[0].encode());
-        out[7..12].copy_from_slice(&left_samples[1].encode());
-        out[12..17].copy_from_slice(&left_samples[2].encode());
-
-        out[17] = hdr;
-        out[18..23].copy_from_slice(&right_samples[0].encode());
-        out[23..28].copy_from_slice(&right_samples[1].encode());
-        out[28..33].copy_from_slice(&right_samples[2].encode());
-
+        out[1..17].copy_from_slice(&encode_block(self.tid, &left));
+        out[17..33].copy_from_slice(&encode_block(self.tid, &right));
         self.tid = (self.tid + 1) & 0x0F;
         true
     }
@@ -341,39 +345,45 @@ mod tests {
     use crate::nx2::{set_nx2_mode, NX2_TEST_LOCK};
 
     fn decode_sample(b: &[u8]) -> (u16, u16, u16, u16) {
-        let hf = (b[0] as u16) | (((b[1] & 0x03) as u16) << 8);
-        let ha16 = (((b[1] & 0xFC) as u16) << 4) | (((b[2] & 0x0F) as u16) << 12);
-        let ha = ha16 >> 6;
-        let lf = (((b[2] & 0xF0) as u16) >> 4) | (((b[3] & 0x3F) as u16) << 4);
-        let la16 = ((b[3] & 0xC0) as u16) | ((b[4] as u16) << 8);
-        let la = la16 >> 6;
+        let x = b.iter().rev().fold(0u64, |acc, &v| (acc << 8) | v as u64);
+        let lf = (x & 0x3FF) as u16;
+        let la = ((x >> 10) & 0x3FF) as u16;
+        let hf = ((x >> 20) & 0x3FF) as u16;
+        let ha = ((x >> 30) & 0x3FF) as u16;
         (hf, ha, lf, la)
     }
 
     #[test]
-    fn encode_matches_sdl_test_vector() {
-        let got = encode_sample(0x187, 0x71, 0x112, 0xE2);
-        assert_eq!(got, [0x87, 0xC5, 0x21, 0x91, 0x38]);
-        assert_eq!(decode_sample(&got), (0x187, 0x71, 0x112, 0xE2));
+    fn encode_matches_console_capture() {
+        let got = encode_sample(475, 91, 385, 247);
+        assert_eq!(got, [0x81, 0xdd, 0xb3, 0xdd, 0x16]);
+        assert_eq!(decode_sample(&got), (475, 91, 385, 247));
+        assert_eq!(
+            encode_sample(481, 0, 385, 0),
+            [0x81, 0x01, 0x10, 0x1e, 0x00]
+        );
     }
 
     #[test]
     fn freq_code_values_and_clamp() {
-        assert_eq!(freq_code(10.0, 160.0), 0);
-        assert_eq!(freq_code(20.0, 160.0), 96);
-        assert_eq!(freq_code(160.0, 160.0), 384);
-        assert_eq!(freq_code(1000.0, 160.0), 511);
-        assert_eq!(freq_code(f32::NAN, 160.0), 384);
-        assert_eq!(freq_code(f32::INFINITY, 80.0), 288);
+        assert_eq!(freq_code(1.0, 160.0), 0);
+        assert_eq!(freq_code(110.0, 160.0), 333);
+        assert_eq!(freq_code(160.0, 160.0), 385);
+        assert_eq!(freq_code(320.0, 320.0), 481);
+        assert_eq!(freq_code(1000.0, 160.0), 639);
+        assert_eq!(freq_code(20_000.0, 160.0), 1023);
+        assert_eq!(freq_code(f32::NAN, 160.0), 385);
+        assert_eq!(freq_code(f32::INFINITY, 80.0), 289);
     }
 
     #[test]
     fn amp_code_scaling_and_non_finite() {
-        assert_eq!(amp_code(1.0, 450), 450);
-        assert_eq!(amp_code(0.5, 450), 225);
-        assert_eq!(amp_code(f32::NAN, 450), 0);
-        assert_eq!(amp_code(f32::NEG_INFINITY, 450), 0);
-        assert_eq!(amp_code(1.0, 2000), 1023);
+        assert_eq!(amp_codes(0.2, 0.1, 450), (200, 100));
+        assert_eq!(amp_codes(1.0, 0.0, 450), (450, 0));
+        assert_eq!(amp_codes(0.5, 0.5, 450), (225, 225));
+        assert_eq!(amp_codes(f32::NAN, 0.1, 450), (0, 100));
+        assert_eq!(amp_codes(f32::NEG_INFINITY, f32::NAN, 450), (0, 0));
+        assert_eq!(amp_codes(1.0, 0.0, 2000), (1002, 0));
     }
 
     #[test]
@@ -396,9 +406,9 @@ mod tests {
         let l0 = decode_sample(&out[2..7]);
         let l1 = decode_sample(&out[7..12]);
         let l2 = decode_sample(&out[12..17]);
-        assert_eq!(l0.1, amp_code(0.2, 450));
-        assert_eq!(l1.1, amp_code(0.4, 450));
-        assert_eq!(l2.1, amp_code(0.6, 450));
+        assert_eq!(l0.1, amp_codes(0.1, 0.2, PRO2_AMP_CEILING_DEFAULT).1);
+        assert_eq!(l1.1, amp_codes(0.3, 0.4, PRO2_AMP_CEILING_DEFAULT).1);
+        assert_eq!(l2.1, amp_codes(0.5, 0.6, PRO2_AMP_CEILING_DEFAULT).1);
         assert_ne!(l0, l1);
         assert_ne!(l1, l2);
 
@@ -430,7 +440,7 @@ mod tests {
         p.push_half_sample(0, false, 0.5, 80.0, 0.0, 160.0);
         let mut out = [0u8; PRO2_REPORT_SIZE];
         assert!(p.build_report(15_000, &mut out));
-        assert_eq!(decode_sample(&out[2..7]).3, 225);
+        assert_eq!(decode_sample(&out[2..7]).3, amp_codes(0.5, 0.0, 450).0);
 
         p.push_half_sample(15_000, false, 0.0, 80.0, 0.0, 160.0);
         for step in 0..3 {
@@ -467,9 +477,12 @@ mod tests {
 
         let mut out = [0u8; PRO2_REPORT_SIZE];
         assert!(p.build_report(50_000, &mut out));
-        assert_eq!(decode_sample(&out[2..7]).3, amp_code(amps[7], 450));
-        assert_eq!(decode_sample(&out[7..12]).3, amp_code(amps[8], 450));
-        assert_eq!(decode_sample(&out[12..17]).3, amp_code(amps[9], 450));
+        assert_eq!(decode_sample(&out[2..7]).3, amp_codes(amps[7], 0.0, 450).0);
+        assert_eq!(decode_sample(&out[7..12]).3, amp_codes(amps[8], 0.0, 450).0);
+        assert_eq!(
+            decode_sample(&out[12..17]).3,
+            amp_codes(amps[9], 0.0, 450).0
+        );
         // Next call 5 ms later must wait for another 15 ms window
         assert!(!p.build_report(55_000, &mut out));
         set_nx2_mode(0);
@@ -504,24 +517,24 @@ mod tests {
 
         set_nx2_mode(2);
         let mut p2 = Pro2Rumble::new(450);
-        p2.push_half_sample(0, false, 0.001, 80.0, 0.006, 160.0);
-        p2.push_half_sample(5_000, false, 1.0, 80.0, 5.0, 160.0);
+        p2.push_half_sample(0, false, 0.2, 160.0, 0.1, 320.0);
+        p2.push_half_sample(5_000, false, 1.0, 160.0, 5.0, 320.0);
         let mut out = [0u8; PRO2_REPORT_SIZE];
         assert!(p2.build_report(15_000, &mut out));
         let s0 = decode_sample(&out[2..7]);
         let s1 = decode_sample(&out[7..12]);
-        assert_eq!(s0.3, 0);
-        let expected_006 = (3.5_f64 * 0.006_f64.powf(0.75) * 450.0).round() as u16;
-        assert_eq!(s0.1, expected_006);
-        assert!(s1.3 <= 450 && s1.1 <= 450);
+        assert_eq!((s0.3, s0.1), (200, 100));
+        assert!(s1.3 + s1.1 <= 450);
 
         set_nx2_mode(0);
         let mut p0 = Pro2Rumble::new(450);
-        p0.push_half_sample(0, false, 0.5, 80.0, 2.0, 160.0);
+        p0.push_half_sample(0, false, 0.2, 160.0, 0.1, 320.0);
+        p0.push_half_sample(5_000, false, 1.0, 160.0, 5.0, 320.0);
         assert!(p0.build_report(15_000, &mut out));
         let m0 = decode_sample(&out[2..7]);
-        assert_eq!(m0.3, 225);
-        assert_eq!(m0.1, 450);
+        let m1 = decode_sample(&out[7..12]);
+        assert_eq!((m0.3, m0.1), (s0.3, s0.1));
+        assert_eq!((m1.3, m1.1), (s1.3, s1.1));
 
         set_nx2_mode(0);
     }

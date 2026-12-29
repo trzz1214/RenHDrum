@@ -1,5 +1,7 @@
 # `SpaceAnimalsRecomp` `1.3.1-renhdrum.1` Changes for RenHDrum 0.8.0
 
+> Applies to `SpaceAnimalsRecomp` `1.3.1-renhdrum.1` (PR #127, closed without merging) and RenHDrum `0.8.0`, kept as history.
+
 This page documents the RenHDrum integration in [PR #127](https://github.com/SerenityG4K/SpaceAnimalsRecomp/pull/127) against upstream [`SpaceAnimalsRecomp`](https://github.com/SerenityG4K/SpaceAnimalsRecomp) `v1.3.1` (`c1931a5`), plus the small early-access packaging commit on top of it: 4 PR commits on branch `renhdrum` in [my fork](https://github.com/trzz1214/SpaceAnimalsRecomp-RenHDrum) (39 files changed across the PR) and 1 packaging commit on branch `renhdrum-web`. Everything is broken down by feature so upstream maintainers, or anyone integrating RenHDrum into a Wwise-based recompiled port, can see how each piece hooks in and take or skip parts independently. I do not distribute any built game or game data: the early-access Windows package only contains the launcher, scripts, and compiler toolchain, and compiles the game locally from the player's own `.nup` dump; it is listed on the [download page](https://ryuhdr.threedola.workers.dev/download.html#dl-starfox).
 
 | | |

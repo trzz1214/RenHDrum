@@ -6,7 +6,10 @@
 use std::ffi::CStr;
 use std::os::raw::c_char;
 
-use crate::ffi::{RenHdcConfig, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR, RENHDRUM_OK};
+use crate::ffi::{
+    RenHdcConfig, RENHDRUM_ERR_INTERNAL, RENHDRUM_ERR_INVALID_ARG, RENHDRUM_ERR_NULL_PTR,
+    RENHDRUM_OK,
+};
 use crate::preset::{HdRumblePreset, HdRumblePresetKind};
 use crate::settings::RumbleConfigController;
 
@@ -16,6 +19,8 @@ pub const RENHDRUM_OPT_NEEDS_GAME_LAYER: u32 = 1;
 /// Only meaningful when the host can feed per-sound game audio to the controller speaker.
 /// Hosts without that hook hide the row.
 pub const RENHDRUM_OPT_NEEDS_GAME_AUDIO: u32 = 2;
+/// Legacy option kept in the table for older hosts and saved files; new hosts hide it.
+pub const RENHDRUM_OPT_LEGACY: u32 = 4;
 
 #[repr(C)]
 pub struct RenHdcOption {
@@ -29,7 +34,7 @@ pub struct RenHdcOption {
     pub max: i32,
     pub step: i32,
     pub def: i32,
-    /// bit: 1 Switch, 2 DualSense, 4 Xbox, 8 Steam
+    /// bit: 1 Switch, 2 DualSense, 4 Xbox, 8 Steam, 16 DualShock 4, 32 Flydigi
     pub devices: u32,
     /// 0 Basic, 1 Advanced
     pub tier: i32,
@@ -79,7 +84,8 @@ const SW: u32 = 1;
 const DS: u32 = 2;
 const XB: u32 = 4;
 const DS4: u32 = 16;
-const ALL: u32 = 15;
+const FLY: u32 = 32;
+const ALL: u32 = 15 | DS4 | FLY;
 
 /// `usb_interval_ms` is a CHOICE: value = index into this list.
 const USB_INTERVALS_MS: [i32; 4] = [10, 15, 20, 30];
@@ -119,12 +125,32 @@ const I_DS_TRIGGER_STRENGTH: usize = 37;
 /// DualShock 4 rows, appended after the trigger strength.
 #[cfg(test)]
 const I_DS4_ENABLED: usize = 38;
+/// Xbox LT/RT trigger rumble toggle, appended last so older row indexes stay put.
+pub(crate) const I_XBOX_TRIGGER_RUMBLE: usize = 40;
+/// Xbox DualSense-style vibration-reactive trigger kicks toggle (requires `xbox_trigger_rumble`).
+#[cfg(test)]
+const I_XBOX_REACTIVE_TRIGGERS: usize = 41;
+/// DualSense synthesized speaker taps inferred from rumble (requires `dualsense_hd_haptics`).
+pub(crate) const I_DS_SPEAKER_TAPS: usize = 42;
+/// DualSense speaker taps volume 0..=100 (default 60 = earlier level, requires `dualsense_speaker_taps`).
+pub(crate) const I_DS_SPEAKER_TAPS_VOLUME: usize = 43;
+/// Experimental material sounds on the DualSense speaker, off by default (requires `dualsense_hd_haptics`).
+pub(crate) const I_DS_MATERIAL_SOUNDS: usize = 44;
+/// Flydigi Apex 5 force-trigger mode, appended last so older row indexes stay put.
+#[cfg(test)]
+const I_FLYDIGI_TRIGGERS: usize = 46;
+/// Shared trigger strength (0..=125 %, step 25, 0 = Off), appended at the end.
+#[cfg(test)]
+const I_TRIGGER_STRENGTH: usize = 47;
+/// Shared trigger sensitivity (0 = Low, 1 = Normal, 2 = High), appended at the end.
+#[cfg(test)]
+const I_TRIGGER_SENSITIVITY: usize = 48;
 
 const GAME_SOUND_PRESET_MINIMAL: [i32; 10] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const GAME_SOUND_PRESET_STANDARD: [i32; 10] = [1, 2, 2, 2, 2, 1, 0, 2, 2, 2];
 const GAME_SOUND_PRESET_EXTENDED: [i32; 10] = [1, 2, 2, 2, 2, 1, 2, 2, 2, 2];
 
-static OPTIONS: [RenHdcOption; 40] = [
+static OPTIONS: [RenHdcOption; 49] = [
     opt!("enable_hd_rumble", "HD Rumble", "Plays the game's HD Rumble in full detail. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, ALL, 0, 0, -1, 0),
     opt!("switch_bt_mode", "Bluetooth mode", "Detailed (5 ms): every detail, like wired. Compatible: works on every Bluetooth adapter; used automatically when Detailed cannot run.", "Detailed (5 ms)|Compatible", CHOICE, 0, 1, 1, 0, SW, 0, 2, -1, 0),
     opt!("dualsense_haptics", "Haptics", "Rumble through the two haptic voice coils. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, -1, 0),
@@ -162,9 +188,18 @@ static OPTIONS: [RenHdcOption; 40] = [
     opt!("dualsense_snd_instrument", "Speaker: instruments", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_race", "Speaker: race countdown / lap", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_snd_drift", "Speaker: drift / rail / wall", "", "Off|Controller only|Both", CHOICE, 0, 2, 1, 2, DS, 1, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
-    opt!("dualsense_trigger_strength", "Trigger strength", "How hard the L2/R2 trigger effects push back. Lower it if they feel too stiff. Timing and positions do not change.", "25%|50%|75%|100%", CHOICE, 0, 3, 1, 3, DS, 0, 0, 4, RENHDRUM_OPT_NEEDS_GAME_LAYER),
+    opt!("dualsense_trigger_strength", "Trigger strength", "How hard the L2/R2 trigger effects push back. Lower it if they feel too stiff. Timing and positions do not change.", "25%|50%|75%|100%", CHOICE, 0, 3, 1, 3, DS, 0, 0, 4, RENHDRUM_OPT_NEEDS_GAME_LAYER | RENHDRUM_OPT_LEGACY),
     opt!("ds4_enabled", "HD Rumble on DualShock 4", "The game's HD Rumble translated for the two DualShock 4 motors. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, DS4, 0, 0, -1, 0),
     opt!("ds4_strength", "Motor strength", "100% = as the game sends it. Raise it if the rumble feels weak.", "", INT, 0, 200, 10, 100, DS4, 1, 0, 38, 0),
+    opt!("xbox_trigger_rumble", "Trigger rumble", "Lets the Xbox LT/RT trigger motors join in on four-motor controllers. Off: grip motors only.", "", BOOL, 0, 1, 1, 1, XB, 0, 0, 6, 0),
+    opt!("xbox_reactive_triggers", "Reactive triggers", "LT/RT triggers pulse in sync with game rumble while held (like DualSense HD Haptics+). Off: keeps standard Xbox trigger rumble only.", "", BOOL, 0, 1, 1, 1, XB, 0, 0, 40, 0),
+    opt!("dualsense_speaker_taps", "Speaker taps", "Short click sounds on the controller speaker inferred from rumble. Off: plays real game audio only; triggers stay on.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, 3, 0),
+    opt!("dualsense_speaker_taps_volume", "Speaker taps volume", "Volume of the short click sounds on the controller speaker inferred from rumble (0 = off, 60 = earlier level, 100 = loudest).", "", INT, 0, 100, 10, 60, DS, 0, 0, 42, 0),
+    opt!("dualsense_material_sounds", "Material sounds (experimental)", "Short recorded sounds on the controller speaker for the surface you touch: metal, wood, stone, sand, gravel, grass, snow, water. Game sounds always win.", "", BOOL, 0, 1, 1, 0, DS, 1, 0, 3, RENHDRUM_OPT_NEEDS_GAME_LAYER),
+    opt!("steam_pad_tones", "Trackpad tones (experimental)", "Steam Deck: trackpad tones replace the normal rumble. Steam Controller (2026): tones on the trackpads on top of the grip rumble.", "", BOOL, 0, 1, 1, 0, 8, 1, 0, -1, 0),
+    opt!("flydigi_triggers", "Flydigi triggers", "How LT and RT push back. Rumble only: short kicks from the vibration. Light to Strong: they also follow the item in hand.", "Off|Rumble only|Light|Medium|Strong", CHOICE, 0, 4, 1, 4, FLY, 0, 0, -1, RENHDRUM_OPT_NEEDS_GAME_LAYER | RENHDRUM_OPT_LEGACY),
+    opt!("trigger_strength", "Trigger strength", "How hard L2 and R2 push back while you hold them. 0 turns it off.", "", INT, 0, 125, 25, 100, DS | XB | FLY, 0, 0, -1, 0),
+    opt!("trigger_sensitivity", "Trigger sensitivity", "How hard a hit must be before the trigger reacts. High can kick when you do not expect it.", "Low|Normal|High", CHOICE, 0, 2, 1, 1, DS | XB | FLY, 1, 0, 47, 0),
 ];
 
 pub struct RenHdcStore {
@@ -190,6 +225,28 @@ impl RenHdcStore {
         self.values[idx]
     }
 
+    /// Intensity (`gain`), then a power curve lifting weak rumble (`low_boost`): exponent 1.0 at 0
+    /// down to 0.4 at 100. Below a small knee the curve turns quadratic so near-silent values between
+    /// hits do not become a constant buzz. Same formula as lichii `ShapeAmplitude`.
+    pub(crate) fn shape_amplitude(&self, amplitude: f32) -> f32 {
+        if !amplitude.is_finite() || amplitude <= 0.0 {
+            return 0.0;
+        }
+        let gain = self.at(I_GAIN) as f32;
+        let boost = self.at(I_LOW_BOOST);
+        let x = (amplitude * gain / 100.0).min(1.0);
+        if x <= 0.0 || boost <= 0 {
+            return x;
+        }
+        let exponent = 1.0 - 0.006 * boost as f32;
+        const KNEE: f32 = 0.02;
+        if x < KNEE {
+            let r = x / KNEE;
+            return KNEE.powf(exponent) * r * r;
+        }
+        x.powf(exponent)
+    }
+
     pub(crate) fn game_audio_config(&self) -> crate::dualsense::GameAudioConfig {
         use crate::dualsense::{SoundMode, SOUND_CLASS_COUNT};
         let mut modes = [SoundMode::Off; SOUND_CLASS_COUNT];
@@ -204,6 +261,18 @@ impl RenHdcStore {
             volume_percent: self.values[I_DS_GAME_SOUNDS_VOLUME].clamp(0, 200),
             modes,
         }
+    }
+
+    pub(crate) fn speaker_taps_enabled(&self) -> bool {
+        self.values[I_DS_SPEAKER_TAPS] != 0
+    }
+
+    pub(crate) fn material_sounds_enabled(&self) -> bool {
+        self.values[I_DS_MATERIAL_SOUNDS] != 0
+    }
+
+    pub(crate) fn speaker_taps_volume(&self) -> i32 {
+        self.values[I_DS_SPEAKER_TAPS_VOLUME].clamp(0, 100)
     }
 
     pub(crate) fn route_for_class(&self, cls: i32) -> (bool, crate::dualsense::SoundMode) {
@@ -252,6 +321,7 @@ impl RenHdcStore {
         c.hd_rumble_experimental_bt_after_input = b(I_BT_AFTER_INPUT);
         c.hd_rumble_experimental_bt_crisp_notes = b(I_BT_CRISP);
         c.dualsense_crisp_notes = b(I_DS_CRISP);
+        c.xbox_trigger_rumble_off = !b(I_XBOX_TRIGGER_RUMBLE);
         RenHdcConfig::from(&c)
     }
 }
@@ -294,7 +364,7 @@ pub unsafe extern "C" fn renhdrum_store_get(
     key: *const c_char,
     out: *mut i32,
 ) -> i32 {
-    crate::ffi::ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    crate::ffi::ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if s.is_null() || key.is_null() || out.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -314,7 +384,7 @@ pub unsafe extern "C" fn renhdrum_store_set(
     key: *const c_char,
     value: i32,
 ) -> i32 {
-    crate::ffi::ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    crate::ffi::ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if s.is_null() || key.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -340,7 +410,7 @@ pub unsafe extern "C" fn renhdrum_store_set(
 
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_store_reset(s: *mut RenHdcStore) -> i32 {
-    crate::ffi::ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    crate::ffi::ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if s.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -354,7 +424,7 @@ pub unsafe extern "C" fn renhdrum_store_is_recommended(
     s: *const RenHdcStore,
     out: *mut bool,
 ) -> i32 {
-    crate::ffi::ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    crate::ffi::ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if s.is_null() || out.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -368,7 +438,7 @@ pub unsafe extern "C" fn renhdrum_store_to_config(
     s: *const RenHdcStore,
     out: *mut RenHdcConfig,
 ) -> i32 {
-    crate::ffi::ffi_guard(RENHDRUM_ERR_INVALID_ARG, || {
+    crate::ffi::ffi_guard(RENHDRUM_ERR_INTERNAL, || {
         if s.is_null() || out.is_null() {
             return RENHDRUM_ERR_NULL_PTR;
         }
@@ -377,9 +447,8 @@ pub unsafe extern "C" fn renhdrum_store_to_config(
     })
 }
 
-/// Intensity (`gain`), then a power curve lifting weak rumble (`low_boost`): exponent 1.0 at 0
-/// down to 0.4 at 100. Below a small knee the curve turns quadratic so near-silent values between
-/// hits do not become a constant buzz. Same formula as lichii `ShapeAmplitude`.
+/// Amplitude shaping via `RenHdcStore::shape_amplitude`; a NULL store passes the amplitude
+/// through unchanged (after the non-positive / non-finite guard).
 #[no_mangle]
 pub unsafe extern "C" fn renhdrum_store_shape_amplitude(
     s: *const RenHdcStore,
@@ -392,19 +461,7 @@ pub unsafe extern "C" fn renhdrum_store_shape_amplitude(
         if s.is_null() {
             return amplitude;
         }
-        let gain = (*s).at(I_GAIN) as f32;
-        let boost = (*s).at(I_LOW_BOOST);
-        let x = (amplitude * gain / 100.0).min(1.0);
-        if x <= 0.0 || boost <= 0 {
-            return x;
-        }
-        let exponent = 1.0 - 0.006 * boost as f32;
-        const KNEE: f32 = 0.02;
-        if x < KNEE {
-            let r = x / KNEE;
-            return KNEE.powf(exponent) * r * r;
-        }
-        x.powf(exponent)
+        (*s).shape_amplitude(amplitude)
     })
 }
 
@@ -462,6 +519,13 @@ mod tests {
         assert_eq!(OPTIONS[19].max, 1);
         assert_eq!(opt_key(I_DS4_ENABLED), "ds4_enabled");
         assert_eq!(opt_key(I_DS4_ENABLED + 1), "ds4_strength");
+        assert_eq!(opt_key(I_XBOX_TRIGGER_RUMBLE), "xbox_trigger_rumble");
+        assert_eq!(opt_key(I_XBOX_REACTIVE_TRIGGERS), "xbox_reactive_triggers");
+        assert_eq!(opt_key(I_DS_SPEAKER_TAPS), "dualsense_speaker_taps");
+        assert_eq!(
+            opt_key(I_DS_SPEAKER_TAPS_VOLUME),
+            "dualsense_speaker_taps_volume"
+        );
         assert_eq!(opt_key(I_GAIN), "gain");
         assert_eq!(opt_key(I_LOW_BOOST), "low_boost");
         assert_eq!(opt_key(I_XBOX_STRENGTH), "xbox_strength");
@@ -486,9 +550,21 @@ mod tests {
             opt_key(OPTIONS[I_DS_TRIGGERS].requires as usize),
             "dualsense_hd_haptics"
         );
+        assert_eq!(opt_key(I_FLYDIGI_TRIGGERS), "flydigi_triggers");
+        assert_eq!(opt_key(I_TRIGGER_STRENGTH), "trigger_strength");
+        assert_eq!(opt_key(I_TRIGGER_SENSITIVITY), "trigger_sensitivity");
         for (i, o) in OPTIONS.iter().enumerate() {
-            if i == I_DS_TRIGGERS || i == I_DS_TRIGGER_STRENGTH {
+            if i == I_DS_TRIGGERS
+                || i == I_DS_TRIGGER_STRENGTH
+                || i == I_DS_MATERIAL_SOUNDS
+                || i == I_FLYDIGI_TRIGGERS
+            {
                 assert_ne!(o.flags & RENHDRUM_OPT_NEEDS_GAME_LAYER, 0);
+                if i == I_DS_TRIGGER_STRENGTH || i == I_FLYDIGI_TRIGGERS {
+                    assert_ne!(o.flags & RENHDRUM_OPT_LEGACY, 0);
+                } else {
+                    assert_eq!(o.flags & RENHDRUM_OPT_LEGACY, 0);
+                }
             } else if i >= I_DS4_ENABLED {
                 assert_eq!(o.flags, 0);
             } else if i >= I_DS_GAME_SOUNDS {
@@ -520,6 +596,12 @@ mod tests {
             ("dualsense_snd_drift", "dualsense_game_sounds"),
             ("dualsense_trigger_strength", "dualsense_hd_triggers"),
             ("ds4_strength", "ds4_enabled"),
+            ("xbox_trigger_rumble", "xbox_enabled"),
+            ("xbox_reactive_triggers", "xbox_trigger_rumble"),
+            ("dualsense_speaker_taps", "dualsense_hd_haptics"),
+            ("dualsense_speaker_taps_volume", "dualsense_speaker_taps"),
+            ("dualsense_material_sounds", "dualsense_hd_haptics"),
+            ("trigger_sensitivity", "trigger_strength"),
         ];
         let mut actual_requires = Vec::new();
         for (i, o) in OPTIONS.iter().enumerate() {
@@ -632,12 +714,19 @@ mod tests {
     #[test]
     fn mapped_keys_reach_config() {
         let s = renhdrum_store_create();
+        assert_eq!(get(s, "xbox_trigger_rumble"), 1);
+        let mut default_cfg = unsafe { std::mem::zeroed::<RenHdcConfig>() };
+        unsafe { renhdrum_store_to_config(s, &mut default_cfg) };
+        assert!(!default_cfg.xbox_trigger_rumble_off);
+
         set(s, "dualsense_hd_haptics", 0);
         set(s, "usb_interval_ms", 3);
         set(s, "dualsense_volume", 40);
+        set(s, "xbox_trigger_rumble", 0);
         let mut cfg = unsafe { std::mem::zeroed::<RenHdcConfig>() };
         unsafe { renhdrum_store_to_config(s, &mut cfg) };
         assert!(cfg.dualsense_hd_haptics_off);
+        assert!(cfg.xbox_trigger_rumble_off);
         assert_eq!(cfg.hd_rumble_usb_interval_ms, 30);
         assert_eq!(cfg.dualsense_haptics_volume, 40);
         unsafe { renhdrum_store_destroy(s) };
@@ -814,6 +903,120 @@ mod tests {
         assert_eq!(cfg_before, cfg_after);
 
         assert_eq!(unsafe { renhdrum_store_reset(s) }, RENHDRUM_OK);
+        assert!(recommended(s));
+        unsafe { renhdrum_store_destroy(s) };
+    }
+
+    #[test]
+    fn xbox_reactive_triggers_row_roundtrip_and_config_unchanged() {
+        let s = renhdrum_store_create();
+        let mut cfg_before = unsafe { std::mem::zeroed::<RenHdcConfig>() };
+        assert_eq!(
+            unsafe { renhdrum_store_to_config(s, &mut cfg_before) },
+            RENHDRUM_OK
+        );
+        assert_eq!(get(s, "xbox_reactive_triggers"), 1);
+        assert!(recommended(s));
+
+        assert_eq!(set(s, "xbox_reactive_triggers", 0), RENHDRUM_OK);
+        assert_eq!(get(s, "xbox_reactive_triggers"), 0);
+        assert!(!recommended(s));
+
+        let mut cfg_after = unsafe { std::mem::zeroed::<RenHdcConfig>() };
+        assert_eq!(
+            unsafe { renhdrum_store_to_config(s, &mut cfg_after) },
+            RENHDRUM_OK
+        );
+        assert_eq!(cfg_before, cfg_after);
+
+        assert_eq!(set(s, "xbox_reactive_triggers", 9), RENHDRUM_OK);
+        assert_eq!(get(s, "xbox_reactive_triggers"), 1);
+        assert!(recommended(s));
+
+        assert_eq!(set(s, "xbox_reactive_triggers", 0), RENHDRUM_OK);
+        assert_eq!(unsafe { renhdrum_store_reset(s) }, RENHDRUM_OK);
+        assert_eq!(get(s, "xbox_reactive_triggers"), 1);
+        assert!(recommended(s));
+        unsafe { renhdrum_store_destroy(s) };
+    }
+
+    #[test]
+    fn speaker_taps_row_roundtrip_and_config_unchanged() {
+        let s = renhdrum_store_create();
+        let mut cfg_before = unsafe { std::mem::zeroed::<RenHdcConfig>() };
+        assert_eq!(
+            unsafe { renhdrum_store_to_config(s, &mut cfg_before) },
+            RENHDRUM_OK
+        );
+        assert_eq!(get(s, "dualsense_speaker_taps"), 1);
+        assert!(recommended(s));
+
+        assert_eq!(set(s, "dualsense_speaker_taps", 0), RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_speaker_taps"), 0);
+        assert!(!recommended(s));
+
+        let mut cfg_after = unsafe { std::mem::zeroed::<RenHdcConfig>() };
+        assert_eq!(
+            unsafe { renhdrum_store_to_config(s, &mut cfg_after) },
+            RENHDRUM_OK
+        );
+        assert_eq!(cfg_before, cfg_after);
+
+        assert_eq!(set(s, "dualsense_speaker_taps", 9), RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_speaker_taps"), 1);
+        assert!(recommended(s));
+
+        assert_eq!(set(s, "dualsense_speaker_taps", 0), RENHDRUM_OK);
+        assert_eq!(unsafe { renhdrum_store_reset(s) }, RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_speaker_taps"), 1);
+        assert!(recommended(s));
+        unsafe { renhdrum_store_destroy(s) };
+    }
+
+    #[test]
+    fn speaker_taps_volume_row_roundtrip() {
+        let s = renhdrum_store_create();
+        assert_eq!(get(s, "dualsense_speaker_taps_volume"), 60);
+        assert_eq!(set(s, "dualsense_speaker_taps_volume", 30), RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_speaker_taps_volume"), 30);
+        assert!(!recommended(s));
+        assert_eq!(set(s, "dualsense_speaker_taps_volume", 150), RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_speaker_taps_volume"), 100);
+        assert_eq!(unsafe { renhdrum_store_reset(s) }, RENHDRUM_OK);
+        assert_eq!(get(s, "dualsense_speaker_taps_volume"), 60);
+        assert!(recommended(s));
+        unsafe { renhdrum_store_destroy(s) };
+    }
+
+    #[test]
+    fn flydigi_triggers_row_and_common_masks() {
+        for idx in [I_ENABLE, I_GAIN, I_LOW_BOOST] {
+            assert_eq!(OPTIONS[idx].devices & (DS4 | FLY), DS4 | FLY);
+        }
+        let row = &OPTIONS[I_FLYDIGI_TRIGGERS];
+        assert_eq!(
+            unsafe { CStr::from_ptr(row.key) }.to_str().unwrap(),
+            "flydigi_triggers"
+        );
+        assert_eq!(row.kind, CHOICE);
+        assert_eq!((row.min, row.max, row.step, row.def), (0, 4, 1, 4));
+        assert_eq!(row.devices, FLY);
+        assert_eq!(
+            row.flags,
+            RENHDRUM_OPT_NEEDS_GAME_LAYER | RENHDRUM_OPT_LEGACY
+        );
+        assert_eq!(
+            unsafe { CStr::from_ptr(row.choices) }.to_str().unwrap(),
+            "Off|Rumble only|Light|Medium|Strong"
+        );
+        let s = renhdrum_store_create();
+        assert_eq!(get(s, "flydigi_triggers"), 4);
+        assert!(recommended(s));
+        assert_eq!(set(s, "flydigi_triggers", 1), RENHDRUM_OK);
+        assert_eq!(get(s, "flydigi_triggers"), 1);
+        assert!(!recommended(s));
+        assert_eq!(set(s, "flydigi_triggers", 9), RENHDRUM_OK);
+        assert_eq!(get(s, "flydigi_triggers"), 4);
         assert!(recommended(s));
         unsafe { renhdrum_store_destroy(s) };
     }

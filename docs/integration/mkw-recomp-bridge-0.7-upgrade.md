@@ -1,5 +1,7 @@
 # `mkw-recomp`: Upgrading the RenHDrum `0.5` Bridge to `0.7.2`
 
+> Applies to the `mkw-recomp` RenHDrum `0.5` bridge (upgrading to `0.7.2`), kept as history. For current `0.9.0` hosts, see [`UPGRADING.md`](../../UPGRADING.md).
+
 This page is for the [`mkw-recomp`](https://github.com/adriadam10/mkw-recomp) developers. `mkw-recomp` ships its own integration on the `0.5` bridge, which accepts `renhdrum.dll` `0.5.0` only. I am not opening a pull request: take whatever is useful, and I am happy to answer questions.
 
 ---
@@ -59,7 +61,7 @@ The shared bridge handles all of these. If you keep your own bridge, please cove
 | Nintendo Switch Pro Controller | USB and Bluetooth | Apply SDL3 patches `0001` and `0002` from [`sdl3-patches/`](../../integrations/sdl3/sdl3-patches/) if you build `SDL3.dll`. |
 | Xbox One S / Series | RenHDrum and Direct modes | Trigger motors depend on the SDL driver, see [xbox.md](xbox.md). |
 | Steam Controller (2026) | Experimental | Never claim the Steam Input stand-in pad. |
-| Switch 2 Pro Controller | USB, experimental | Needs SDL3 patches `0001` to `0003` with libusb, or a host-managed virtual joystick; Steam must be closed. See the [bridge README](../../integrations/recomp-c/README.md#5-the-five-supported-controllers). |
+| Switch 2 Pro Controller | USB, experimental | Needs SDL3 patches `0001` to `0003` with libusb, or a host-managed virtual joystick; Steam must be closed. See the [bridge README](../../integrations/recomp-c/README.md#5-the-supported-controllers). |
 
 ## 4. Test checklist
 

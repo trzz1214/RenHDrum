@@ -1,5 +1,7 @@
 # Longshot `4.1.0` + RenHDrum 0.8.0: Changes Against Upstream
 
+> Applies to Longshot `4.1.0` and RenHDrum `0.8.0`, kept as history.
+
 This page lists what my "Longshot 4.1.0 - RenHDrum 0.8.0" build changes on top of upstream Longshot `v4.1.0` (`73526462e`): 33 commits, 102 files. Everything is broken down by feature so the Longshot developers can take whatever fits and skip the rest. The full list is `git log --oneline v4.1.0..<branch>` in my fork.
 
 | | |

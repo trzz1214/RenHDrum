@@ -98,6 +98,20 @@ body:
       required: true
 
   - type: textarea
+    id: doctor_report
+    attributes:
+      label: renhdrum-doctor report
+      description: >
+        Paste the full renhdrum-doctor report here. If you could not run renhdrum-doctor
+        (no build available, it crashed, your host does not bundle it yet), explain why
+        instead — do not leave this empty.
+      placeholder: |
+        <paste renhdrum-doctor output here, or explain why it could not be run>
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
     id: logs
     attributes:
       label: Log or report file
