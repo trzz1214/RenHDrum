@@ -209,7 +209,7 @@ Longshot runs on Windows 11 and was played through on DualSense; Xbox / DualShoc
 
 ## 6. Community example: `dkb-pc-recomp` PR #834
 
-For another example of mapping player actions to triggers in a different game, see [`dkb-pc-recomp` PR #834](https://github.com/Lucas-blip-png/dkb-pc-recomp/pull/834) by `wazerxo`, which adds adaptive triggers that react to Donkey Kong's actions. **Status: open** (checked 27 December 2026, not merged yet). I only link to it as a design reference; check the pull request directly for its license and current state.
+For another example of mapping player actions to triggers in a different game, see [`dkb-pc-recomp` PR #834](https://github.com/Lucas-blip-png/dkb-pc-recomp/pull/834) by `wazerxo`, which adds adaptive triggers that react to Donkey Kong's actions. **Status: merged** on 29 December 2026. I only link to it as a design reference; check the pull request directly for its license and current state.
 
 ---
 

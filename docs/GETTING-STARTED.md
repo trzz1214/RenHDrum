@@ -22,7 +22,7 @@ Rules that prevent most setup issues:
 
 - **Do not drop a loose `renhdrum.dll` into a plain emulator.** Unpatched Eden, Lichii, Fritchii, Ryubing, or older Longshot builds do not have the matching bridge code, so nothing happens or the DLL is rejected.
 - **Read `INSTALL.txt` inside the zip archive.** Each Windows recomp package from the website already includes `INSTALL.txt` and `renhdrum.dll` in the right spot so you do not have to download or copy DLLs yourself.
-- **DLL compatibility:** Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer (`0.6.x` and `0.7.x`). Older builds using the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp <= v0.5.4`) need `0.5.0` specifically (`dkb-pc-recomp v0.5.5+` uses `0.7.x`). Do not copy an older DLL over a newer build (a `0.7.x` build rejects a `0.6` DLL, and older Longshot `0.4.0` builds reject newer DLLs).
+- **DLL compatibility:** Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer (`0.6.x` to `0.9.x`). Older builds using the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp <= v0.5.4`) need `0.5.0` specifically (`dkb-pc-recomp v0.5.5+` uses `0.7.x`). Do not copy an older DLL over a newer build (a `0.7.x` build rejects a `0.6` DLL, and older Longshot `0.4.0` builds reject newer DLLs).
 - **Hookshot is retired.** I no longer support or host my old Hookshot pack. Use Longshot for Ocarina of Time.
 - **Personal experiments, no games or keys.** The builds on my website are personal experiments, not official releases. They contain no games or keys -- you need your own legally obtained game files.
 
@@ -46,7 +46,7 @@ Rules that prevent most setup issues:
 
 <sub>* The emulator or port opens the Bluetooth connection itself. RenHDrum gives it the data to send. The Steam Controller grips and the Flydigi Apex 5 were tried on real controllers by the people who helped add them, iafx and victoria4dx.</sub>
 
-Switch 2 Pro: USB HD Rumble 2 works in Brontide-NS2 and Longshot (and other recomp ports when their SDL3 includes patch `0003` + libusb). Bluetooth works in Brontide-NS2 only (Windows 11 recommended — Windows 10 Bluetooth writes take 50–60 ms, making rumble coarser — and close Steam completely).
+Switch 2 Pro: **It is off by default:** turn on **Switch 2 Pro HD Rumble** in the **HDrumble** settings first (Brontide-NS2 `1.8.0` and my Longshot + RenHDrum build), otherwise you only get standard rumble. USB HD Rumble 2 works in Brontide-NS2 and Longshot (and other recomp ports when their SDL3 includes patch `0003` + libusb). Bluetooth works in Brontide-NS2 only (Windows 11 recommended — Windows 10 Bluetooth writes take 50–60 ms, making rumble coarser — and close Steam completely).
 
 **Try a USB cable first.** It is the simplest and most tested path. Once USB works, try Bluetooth.
 
@@ -87,7 +87,7 @@ If you see **`"Motors: no RenHDrum"`**, HD Rumble is switched on in the menu, **
 
 If you want to check that your controller receives clean HD Rumble -- or help me test a controller I do not own, like a **Switch 2 Pro Controller** or **Steam Controller (2026)**:
 
-1. Open **Brontide-NS2** (`1.5.0` or newer), open the **HD Rumble** settings dialog, and press **Test rumble**.
+1. Open **Brontide-NS2** (`1.8.0`), open the **HDrumble** settings, and press **Test vibration**. On a Switch 2 Pro Controller, turn on **Switch 2 Pro HD Rumble** first (it is off by default).
 2. The checkup plays **5 short parts** (~4 seconds total): light taps, a 40-160 Hz sweep, 4 notes (160, 240, 320, 480 Hz), 4 rising strength steps, and a clean stop.
 3. Choose what you felt (`All 5 parts were clear`, `Some notes or steps felt the same`, or `No vibration`) and press **Copy report**.
 4. Paste the copied line into the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) (you can also add an optional link to a short phone recording).
@@ -97,15 +97,15 @@ Nothing is sent automatically. The copied report line only contains the controll
 ## 8. Frequently asked questions (FAQ)
 
 **How can I help if my controller feels wrong?**
-I do not own every controller (especially the Switch 2 Pro Controller and Steam Controller 2026), so real hardware reports help a lot. Run **Test rumble** in Brontide-NS2's **HD Rumble** dialog, press **Copy report**, and paste the line into the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) (plus an optional phone recording link if something sounds or feels off).
+I do not own every controller (especially the Switch 2 Pro Controller and Steam Controller 2026), so real hardware reports help a lot. Run **Test vibration** in Brontide-NS2's **HDrumble** settings, press **Copy report**, and paste the line into the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml) (plus an optional phone recording link if something sounds or feels off).
 
 **Which `renhdrum.dll` works with which game or emulator?**
 
 | Build | `renhdrum.dll` needed | Notes |
 |---|---|---|
-| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.8.0`** (drop-in) | Works without rebuilding the game or emulator. |
-| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.8.0`** (drop-in, `>=` build version) | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). `dkb-pc-recomp` `v0.5.5+` downloads it automatically. |
-| `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | `0.6+` / `0.7.x` / `0.8.0` is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp <= v0.5.4` reads `0.5.0` beside `dkb.exe`. |
+| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.9.0`** (drop-in) | Works without rebuilding the game or emulator. |
+| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.0`** (drop-in, `>=` build version) | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). `dkb-pc-recomp` `v0.5.5+` downloads it automatically. |
+| `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | Every version from `0.6` up is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp <= v0.5.4` reads `0.5.0` beside `dkb.exe`. |
 
 Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
@@ -116,7 +116,7 @@ No. Plain upstream builds do not contain the hook code that loads and feeds `ren
 Yes. Both the standard DualSense and the DualSense Edge are supported over USB and Bluetooth.
 
 **Is the Switch 2 Pro Controller supported?**
-Experimentally, yes (see Section 3). USB HD Rumble 2 works in Brontide-NS2 and Longshot (and other recomp ports when their SDL3 includes patch `0003` + libusb); Bluetooth works in Brontide-NS2 only. I do not own one, so if you do, please tell me how it feels in a GitHub issue.
+Experimentally, yes (see Section 3). **It is off by default:** turn on **Switch 2 Pro HD Rumble** in the **HDrumble** settings first (Brontide-NS2 `1.8.0` and my Longshot + RenHDrum build), otherwise you only get standard rumble. USB HD Rumble 2 works in Brontide-NS2 and Longshot (and other recomp ports when their SDL3 includes patch `0003` + libusb); Bluetooth works in Brontide-NS2 only. I do not own one, so if you do, please tell me how it feels in a GitHub issue.
 
 **Why is my DualSense weaker on USB than on Bluetooth?**
 Most likely the Windows volume of "DualSense Wireless Controller" is below 100 % or muted. Over USB it also scales the vibration. See Section 4.
@@ -125,7 +125,7 @@ Most likely the Windows volume of "DualSense Wireless Controller" is below 100 %
 Steam Controller (2015) is still in research and not supported yet. Steam Deck (`28DE:1205`) has experimental trackpad tones that replace the normal rumble, off by default (experimental; SDL accepts the 65-byte `0xEA` report from `preview-3.5.2` onward; [details](integration/steam-deck.md)). Feedback from Steam Deck owners is welcome via the [controller test form](https://github.com/trzz1214/RenHDrum/issues/new?template=controller-test.yml). Experimental grip haptics exist for the 2026 Steam Controller, with trackpad tones off by default.
 
 **Can I turn off or soften the DualSense speaker sound and L2/R2 trigger kicks?**
-Yes. Switch **Rumble type** from **HD Haptics+** to **HD Haptics** in the HD Rumble settings to keep the detailed voice-coil rumble without speaker taps, game sounds, or trigger kicks. If you only want softer game-aware triggers while keeping **HD Haptics+** on, lower **Trigger strength** (`25% / 50% / 75% / 100%`).
+Yes. In Brontide-NS2 `1.8.0`, open **HDrumble** and turn **HD Haptics+** off to keep the detailed voice-coil rumble without speaker taps or trigger kicks. If you only want softer triggers, keep **HD Haptics+** on and lower **Trigger strength** (`0-125%` in `25%` steps, `0` is off). My Longshot and TotK builds still use earlier menu names, so look for the DualSense trigger and speaker rows there.
 
 **Do I need to install anything extra for Bluetooth (including DualSense Bluetooth speaker)?**
 No. There is no extra driver or virtual sound card to install -- the Opus encoder and Bluetooth packet builder are built directly into `renhdrum.dll`.

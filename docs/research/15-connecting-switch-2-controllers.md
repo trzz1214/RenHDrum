@@ -91,7 +91,7 @@ The `mkw-recomp` author states they do not own Switch 2 controllers. On 2026-11-
 
 ### 4.1 `dkb-pc-recomp` (GPL-3.0)
 
-`dkb-pc-recomp` ([runtime/switch2.c](https://github.com/Lucas-blip-png/dkb-pc-recomp/blob/main/runtime/switch2.c), `switch2_bluez.c`, `switch2_win.c`; local snapshot `44ba6b1`, GitHub `75e470d`) ports the BlueZ and WinRT architecture directly from `mkw-recomp` (credited in the file header) and upgrades the rumble path to real HD Rumble 2.
+`dkb-pc-recomp` ([runtime/switch2.c](https://github.com/Lucas-blip-png/dkb-pc-recomp/blob/75e470d/runtime/switch2.c), `switch2_bluez.c`, `switch2_win.c`; local snapshot `44ba6b1`, GitHub `75e470d`) ports the BlueZ and WinRT architecture directly from `mkw-recomp` (credited in the file header) and upgrades the rumble path to real HD Rumble 2.
 
 Instead of repeating fixed 160 / 320 Hz values, it logs the game's per-side low and high amplitudes and frequencies with timestamps, keeping two-motor SDL rumble only as a fallback. Every ~15 ms it pulls three 5 ms slots delayed by a 20 ms lag window so samples generated during the previous window are already in the ring before packing. If the game sends no vibration update for 250 ms, the stream is treated as silent and followed by 3 silent packets. The file header notes that encoding and sample scheduling are checked without hardware via `tests/switch2_rumble_test.c`; I did not find real-hardware test reports in the files I read.
 

@@ -84,9 +84,9 @@ These are **not** counted in the 47 integrated projects above:
 | Project | Status | Notes / links |
 |---|---|---|
 | [Brontide](../../integrations/brontide/README.md) | Three-Dola Switch 1 reference build | Earlier Eden-based build (`0.5.0` bundled; HD Rumble Studio UI) |
-| [Brontide-NS2](brontide-ns2-1.7.0-changes.md) | Three-Dola Switch 2 reference build | Lichii-based build (`1.7.0`, RenHDrum `0.8.0`) |
+| [Brontide-NS2](brontide-ns2-1.8.0-changes.md) | Three-Dola Switch 2 reference build | Lichii-based build (`1.8.0`, RenHDrum `0.9.0`) · history: [1.7.0](brontide-ns2-1.7.0-changes.md) |
 | RyuHDR | Native C# / SDL2 port | Implements the same HD Rumble pipeline without loading `renhdrum.dll` |
-| `totk-pc-recomp` | PR #596 open (not merged upstream) | Historical notes: [0.5.1-rh070](totk-hd-haptics-plus-changes.md) · [0.5.2+renhdrum.1](totk-recomp-0.5.2-renhdrum.1-changes.md) |
+| `totk-pc-recomp` | PR #596 open (not merged upstream) | Current build notes: [0.6.0-rc2](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md) · history: [0.5.1-rh070](totk-hd-haptics-plus-changes.md) · [0.5.2+renhdrum.1](totk-recomp-0.5.2-renhdrum.1-changes.md) |
 | `Fritchii` | PR #4 open (not merged upstream) | Not listed as integrated |
 | `SpaceAnimalsRecomp` | PR #127 closed (not merged) | Historical notes: [1.3.1-renhdrum.1](starfox-spaceanimals-1.3.1-renhdrum-changes.md) |
 | [Recompia](recompia-changes.md) | Developer guide | Guide for adding RenHDrum (`0.7.2` snapshot); no PR opened |

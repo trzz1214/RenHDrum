@@ -184,11 +184,11 @@ RenHDrum stands on the shoulders of open-source reverse-engineering and emulatio
    - **Foundation**: DualSense Bluetooth haptics report 0x32 layout (packet 0x11 + 0x12, s8 3 kHz PCM, CRC seed 0xA2).
    - **RenHDrum Refinement**: Engineered zero-allocation report packaging module (`src/dualsense/bt_haptics.rs`) and C ABI export (`renhdrum_dualsense_dsp_build_bt_report`) converting internal 48 kHz DSP output to 3 kHz s8 with 16:1 block averaging and Sony CRC32 checksum.
 
-9. **Franseven ([`PokeDinner`](https://github.com/Franseven/PokeDinner))**
+9. **Franseven ([`PokeDinner`](https://git.eden-emu.dev/Franseven/PokeDinner-a-Eglantine-Fork))**
    - **Foundation**: Created PokeDinner 2.5.0 (`216b5034c6`), the baseline Switch 2 emulator testbed used for Brontide-NS2.
    - **RenHDrum Refinement**: Serves as the host emulator base for validating RenHDrum multi-controller HD Rumble on retail Switch 2 games.
 
-10. **neo Luigi ([Eglantine PR #155](https://github.com/eglantine-emu/eglantine/pull/155))**
+10. **neo Luigi ([Eglantine PR #155](https://github.com/Eglantine-Community/Eglantine/pull/155))**
     - **Foundation**: Implemented genuine `nn::hid::IHidServer` command 214 (`SendVibrationValuesInMode`) dispatching (`2b413a46a2`, `465aa33077`), capturing guest Switch 2 vibration handles and values and forwarding them into the emulator core.
     - **RenHDrum Refinement**: Integrated command 214 routing into the Brontide-NS2 input layer, channeling vibration parameters directly into RenHDrum's `_half_` C ABI functions to eliminate hanging rumble loops and preserve parametric frequency response.
 
@@ -196,7 +196,7 @@ RenHDrum stands on the shoulders of open-source reverse-engineering and emulatio
     - **Foundation**: Created experimental patch adaptations porting RenHDrum into Eglantine and Lichii, captured independent in-game vibration traces for Switch 2 titles, and resolved Raw Input SDL deadlocks.
     - **RenHDrum Refinement**: Informed the Switch 2 amplitude scaling investigation and empirical calibration for per-controller piecewise response curves (`src/nx2.rs`).
 
-12. **Frizti ([`Fritchii`](https://github.com/frizti)), zortos293 ([`Lichii`](https://github.com/zortos293/Lichii)), Dark ([`Dynamic FPS`](https://github.com/darkxex/dynamic-fps))**
+12. **Frizti ([`Fritchii`](https://github.com/frizti)), zortos293 ([`Lichii`](https://github.com/zortos293/Lichii)), Dark (`Dynamic FPS`)**
     - **Foundation**: Created Fritchii v5.5, Lichii, and Dynamic FPS, providing specialized rendering and timing fixes for Switch 2 titles.
     - **RenHDrum Refinement**: Serves as the host emulator platform for validating RenHDrum HD Rumble in Switch 2 titles via Brontide-oot 1.0.1.
 

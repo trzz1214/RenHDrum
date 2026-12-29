@@ -152,14 +152,19 @@ The exact keys, ranges and defaults are the ones `renhdrum_options` returns; thi
 - No game covers and no controller maker logos or product photos in the panel or in screenshots you publish.
 
 ### What it looks like
-The HD Rumble panel (dark and light), as drawn by the Qt sample in `integrations/qt/` inside Brontide-NS2: the controller in use first, Other controllers and Advanced collapsed, the logo and credit line at the bottom.
+A drawing (not a screenshot) of the **HDrumble** menu in Brontide-NS2 `1.8.0` with a DualSense connected: the controller in use first, Other controllers and Advanced collapsed, the credit line at the bottom.
 
-![HD Rumble panel, dark theme](../assets/hd-rumble-panel-dark.png)
-![HD Rumble panel, light theme](../assets/hd-rumble-panel-light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/hdrumble-menu-dark.svg">
+  <img src="../assets/hdrumble-menu-light.svg" width="450" alt="Drawing of the HDrumble menu in Brontide-NS2 1.8.0: Vibration, Vibration strength, HD Haptics+, Trigger strength, Controller speaker, Speaker volume, Test vibration and Advanced">
+</picture>
 
-The entry point is the **HD Rumble** button on the Controls page. It sits below the controller picture and has a glowing outline so players can find it, without covering the stick test circles:
+The entry point is the **HDrumble** button on the Controls page. It sits below the controller picture and has a glowing outline so players can find it, without covering the stick test circles:
 
-![HD Rumble button on the Controls page, Brontide-NS2](../assets/controls-hd-rumble-button-ns2.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/hdrumble-path-dark.svg">
+  <img src="../assets/hdrumble-path-light.svg" width="696" alt="Configure, then Controls, then the HDrumble button below the controller">
+</picture>
 
 ## 7a. "Test" button
 

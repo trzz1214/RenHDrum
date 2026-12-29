@@ -332,7 +332,7 @@ Use the `renhdrum.dll` that ships inside each download; don't mix DLLs between g
 ### Acknowledgments
 - Credit to **samaBR85** ([`renhdrum-eden`](https://github.com/samaBR85/renhdrum-eden)) for independent research, porting patches to Eglantine/Lichii, deadlock fixes in Raw Input, and early Switch 2 trace measurements that informed the rumble scaling model.
 - Credit to **Frizti** (Fritchii v5.5), **zortos293** (Lichii), and **Dark** (Dynamic FPS) for providing the specialized Switch 2 platform used for Brontide-oot.
-- Credit to **NotRexed** and the **Hookshot Contributors** ([`NotRexed/Hookshot`](https://github.com/NotRexed/Hookshot)) for authoring the reference static recompilation platform used for `integrations/recomp-c/`.
+- Credit to **NotRexed** and the **Hookshot Contributors** ([`NotRexed/Hookshot`](https://github.com/ItsNotRexed/Hookshot)) for authoring the reference static recompilation platform used for `integrations/recomp-c/`.
 
 ## [0.2.1] - 2026-11-06
 
