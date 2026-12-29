@@ -8,7 +8,7 @@ body:
       value: |
         Thanks for helping test! This form works for **any** RenHDrum build (Brontide-NS2, Longshot, TotK, or another project).
 
-        - **Playing Brontide-NS2?** Open **HD Rumble** settings → press **Test rumble** (~4 s), pick how it felt, press **Copy report**, and paste the line below.
+        - **Playing Brontide-NS2?** Open **HDrumble** settings → press **Test vibration** (~4 s; on a Switch 2 Pro Controller, turn on **Switch 2 Pro HD Rumble** first), pick how it felt, press **Copy report**, and paste the line below.
         - **Playing another build?** Skip the Brontide-NS2 report line and tell me how it felt in the fields below.
 
         Nothing is sent automatically; do not attach games, keys, or save files.
