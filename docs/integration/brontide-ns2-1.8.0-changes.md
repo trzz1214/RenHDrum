@@ -1,13 +1,13 @@
-# Brontide-NS2 `1.8.0` Changes (Lichii `nightly-2026-12-27` + RenHDrum `0.9.0`)
+# Brontide-NS2 `1.8.0` Changes (Lichii `nightly-2026-12-27` + RenHDrum `0.9.1`)
 
-This page documents what changed in **Brontide-NS2 `1.8.0`** on top of `1.7.1` (base commit `6362610f3fb595c97bd405487d4c9da3486f785d`, twelve first-parent commits through `87c0c8203a`). It was published on the [download page](https://ryuhdr.threedola.workers.dev/download.html#dl-brontide-ns2) on 29 December 2026. The layout follows the earlier [`brontide-ns2-1.7.0-changes.md`](brontide-ns2-1.7.0-changes.md) history page.
+This page documents what changed in **Brontide-NS2 `1.8.0`** on top of `1.7.1` (base commit `6362610f3fb595c97bd405487d4c9da3486f785d`, twelve first-parent commits through `87c0c8203a`). It was published on the [download page](https://ryuhdr.threedola.workers.dev/download.html#dl-brontide-ns2) on 29 December 2026 with RenHDrum `0.9.0`. The package was replaced on 30 December 2026 (package `build2`): same `brontide-ns2.exe`, with the released RenHDrum `0.9.1` `renhdrum.dll`. The layout follows the earlier [`brontide-ns2-1.7.0-changes.md`](brontide-ns2-1.7.0-changes.md) history page.
 
 | | |
 |---|---|
 | Build | Brontide-NS2 `1.8.0` (`brontide-ns2.exe`) |
 | Upstream base | Lichii `nightly-2026-12-27` (`9a720186d8aca1f52b9821c66f27f8d820797bf4`) |
 | Packaged commit | `87c0c8203a` (branch `hd-267`) |
-| Core | RenHDrum `0.9.0` (core `9edaa27`, `RENHDRUM_VERSION` `0x000900`), `renhdrum.dll` SHA-256 `dc95ef1adce4da2101e7d067b9c510c9217b0d9338a3d004ba3745307126c715` |
+| Core | Bundled `renhdrum.dll` is RenHDrum `0.9.1`, SHA-256 `4961f1d3d03e64c74fbb0905c4b96c677b0744475defee9678a7007993885bfc`; the emulator is compiled against the `0.9.0` header (`RENHDRUM_VERSION` `0x000900`). The 29 December package had `0.9.0` (core `9edaa27`), SHA-256 `dc95ef1adce4da2101e7d067b9c510c9217b0d9338a3d004ba3745307126c715` |
 | Credits | Lichii (`zortos293`), Eglantine, Eden (GPL-3.0); RenHDrum core (MIT OR Apache-2.0) |
 
 > **Menu standard:** Brontide-NS2 `1.8.0` is the first release using the standardized 29 December **HDrumble** menu (`Trigger strength`, `Trigger sensitivity`, `Test vibration` with L2/R2 trigger check, and **Advanced** rows). See [ui-guidelines.md](ui-guidelines.md) for the full menu specification. Brontide-NS2 does **not** have `Game moments`, `Game-aware triggers`, or `Game sounds`.

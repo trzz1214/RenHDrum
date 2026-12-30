@@ -390,7 +390,7 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 The effects are mixed into the same sample stream as the game's rumble, so every controller family gets them without per-pad code in the host. The game-specific part (which effect for which event, for example rain or landing) stays in the host.
 
-Reference build change pages: [Mario Kart World `0.1.29-renhdrum.1` + RenHDrum `0.9.1`](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc4-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.0`](brontide-ns2-1.8.0-changes.md). Earlier history: [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
+Reference build change pages: [Mario Kart World `0.1.29-renhdrum.1` + RenHDrum `0.9.1`](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc4-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.1`](brontide-ns2-1.8.0-changes.md). Earlier history: [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
 
 ---
 
