@@ -1,5 +1,7 @@
 # `totk-pc-recomp` `0.6.0-rc2-renhdrum.1` Changes for RenHDrum `0.9.0`
 
+> Superseded by [`totk-0.6.0-rc4-renhdrum-0.9.0-changes.md`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md) (30 December 2026).
+
 This page documents my packaged build **`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`** on top of upstream `totk-pc-recomp` `v0.6.0-rc2` (`58146ce9`, a preview release): 47 commits through `01970f17` (13 commits beyond my previous `0.5.2+renhdrum.1` baseline at `78c0c90`). It was published on the [download page](https://ryuhdr.threedola.workers.dev/download.html#dl-totk) on 29 December 2026 as a setup package with no game data included.
 
 | | |

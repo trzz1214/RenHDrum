@@ -1,18 +1,19 @@
 # Longshot `4.3.1` + RenHDrum `0.9.0`: Changes Against Upstream
 
-This page documents my packaged build **Longshot `4.3.1` - RenHDrum `0.9.0`** on top of upstream Longshot `v4.3.1` (`d5018a967`): 79 commits through `cc0187486`. It was published on the [download page](https://ryuhdr.threedola.workers.dev/download.html#dl-longshot) on 29 December 2026. The developer reference diff (excluding `third_party/renhdrum/` and non-haptic assets) is [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch).
+This page documents my packaged build **Longshot `4.3.1` - RenHDrum `0.9.0`** on top of upstream Longshot `v4.3.1` (`d5018a967`): 84 commits through `911169a51`. It was packaged on 30 December 2026 for the [download page](https://ryuhdr.threedola.workers.dev/download.html#dl-longshot). The developer reference diff currently committed in this repository ([`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch)) covers `d5018a967..911169a51`.
 
 | | |
 |---|---|
 | Upstream base | Longshot `v4.3.1` (`d5018a967`) |
-| Packaged build commit | `cc0187486` |
-| Previous build of mine | `94a869899` (`4.1.0` + RenHDrum `0.8.0`, [history](longshot-4.1.0-changes.md)) |
-| Core | RenHDrum `0.9.0` (`ce72d8f35fa5b312bd120d1e9da9a1133f15eb47`, `RENHDRUM_VERSION` `0x000900`), compiled in from `third_party/renhdrum` |
+| Packaged build commit | `911169a51` (84 commits above `d5018a967`) |
+| Previous build of mine | `cc0187486` (`4.3.1` + RenHDrum `0.9.0`, earlier menu) |
+| Core | RenHDrum `0.9.0` (`d3c2377`, `RENHDRUM_VERSION` `0x000900`), compiled in from `third_party/renhdrum` |
 | Extra runtime file | `SDL3.dll` `3.5.2` beside `Longshot.exe` (GameInput v4 for Xbox trigger motors) |
-| Package | Windows x64, `260.3 MB`, SHA-256 `033c1c8a440cebdcb325eb099d55d2d72a59b8a734b3b7112347a7572a605b33` |
+| Package | `Longshot-4.3.1-RenHDrum-0.9.0-build2-win64` (ZIP), `260.3 MB`, SHA-256 `288aacee15e6d5d2d183166a7bfb1bdc415e7fdaa35cf4072076fb89e52309df` |
+| Date | 30 December 2026 |
 | Credits | Longshot (GPL-3.0-or-later); RenHDrum core (MIT OR Apache-2.0) |
 
-> **Note on menu labels and core build:** Longshot `4.3.1` still uses the earlier **HDrumble** row names (`DualSense triggers`, `Xbox triggers`). The standardized 29 December menu (`Trigger strength`, `Trigger sensitivity`) is live in [Brontide-NS2 `1.8.0`](brontide-ns2-1.8.0-changes.md) and has not yet been brought to Longshot (see [ui-guidelines.md](ui-guidelines.md)). Its embedded RenHDrum `0.9.0` core (`ce72d8f`) was also built before the four new trigger strength/sensitivity functions were added to `0.9.0`, so it differs from the `v0.9.0` release DLL.
+> **Standardized HDrumble menu:** This build uses the locked shared **HDrumble** menu (`Trigger strength`, `Controller speaker` with cutscene taps, `Triggers follow`, and `Trigger sensitivity`), matching [Brontide-NS2 `1.8.0`](brontide-ns2-1.8.0-changes.md) and [`totk-pc-recomp` `0.6.0-rc4`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md). See [ui-guidelines.md](ui-guidelines.md) for the full layout.
 
 ---
 
@@ -20,7 +21,7 @@ This page documents my packaged build **Longshot `4.3.1` - RenHDrum `0.9.0`** on
 
 Upstream Longshot `4.3.1` ships RenHDrum `0.8.0`. This build upgrades the embedded core to `0.9.0` and adds sound-shaped DualSense haptics, speaker routing, per-item triggers, and newer controller paths.
 
-| Original `4.3.1` | This build (`cc0187486`) | Why | Main files |
+| Original `4.3.1` | This build (`911169a51`) | Why | Main files |
 |---|---|---|---|
 | Ships RenHDrum `0.8.0` | Upgrades embedded core to RenHDrum `0.9.0` | Adds sound-shaped haptics, Switch 2 Pro / Joy-Con 2 / Flydigi / trackpad tone modules, speaker route `0x38`, and diagnostics | `third_party/renhdrum/` |
 | Plays only the game's own vibration through RenHDrum | Adds **Game moments** (synthesized effects) and sound-shaped DualSense haptics (`host/pad_touch.h`, `host/touch_trigger.h`) | The original game sends no rumble for many moments; DualSense takes texture directly from the game's own sounds | `game/crates/game-core/src/fx.rs`, `game/crates/longshot-game/src/fx.rs`, `host/rumble_renhdrum.c` |
@@ -36,19 +37,33 @@ Upstream Longshot `4.3.1` ships RenHDrum `0.8.0`. This build upgrades the embedd
 
 ### Menu rows in this packaged build
 
-The **HDrumble** page under **Controls** shows:
-- `Vibration`
+The **HDrumble** page under **Controls** follows the locked shared layout (only showing rows that apply to the connected controller):
+- `Vibration` (turning it off hides every row below it)
 - `Vibration strength`
-- `Game moments` (separate switch from the controller speaker)
-- `HD Haptics+`
-- `DualSense triggers` (earlier label; see note above)
-- `Xbox triggers`
-- `Switch Pro detailed rumble` (default On)
-- `Switch 2 Pro HD Rumble` (default Off)
-- `Controller speaker` (`Off` / `Game sounds` / `HD Haptics taps`, default `Game sounds`)
-- `Speaker volume` (default 50%; existing saved values are preserved)
+- `Game moments` (non-DualSense controllers; on DualSense it follows `HD Haptics+`)
+- `HD Haptics+` (DualSense only; gates DualSense trigger and speaker rows only, not Xbox or Flydigi triggers)
+- `Trigger strength` (`0–125 %` in `25 %` steps, default `100 %`, `0` = `Off`)
+- `Controller speaker` (`Off` / `Game sounds` / `HD Haptics taps`, default `Game sounds`; help text adds `"Cutscenes always use HD Haptics taps."`, and `Off` mutes cutscenes too)
+- `Speaker volume` (default `50 %`; existing saved values are preserved)
+- `Test vibration` (hold L2 or R2 to feel the triggers too)
+- `Advanced`:
+  - `Triggers follow` (`Item in hand` / `Vibration only`, default `Item in hand`)
+  - `Trigger sensitivity` (`Low` / `Normal` / `High`, default `Normal`)
+  - `Lift weak rumble`
+  - `Reset to recommended`
+  - Host-specific rows: `Switch Pro detailed rumble` (default On), `Switch 2 Pro HD Rumble` (default Off), Xbox options, Steam trackpads, headphone options.
 
-DualSense rumble takes texture from the game's own sounds, and those same sounds play on the controller speaker.
+Legacy keys (`dualsense_triggers_off`, `dualsense_trigger_strength`, `flydigi_triggers`) are kept hidden so older saved profiles migrate once into `trigger_strength` and `dualsense_hd_triggers` without deleting old keys.
+
+### Changes since `cc0187486` (`cc0187486..911169a51`)
+
+- `f6fdf90ad`: switched the DualSense speaker to **HD Haptics taps** during cutscenes (`host/pad_cutscene.h`, driven by `pad_stream` and `hos_codec_recent()` in `host/nn_audio.c`; switches to taps immediately, waits `500 ms` after the cutscene ends and returns once vibration is silent or after `1500 ms` at the latest). Removed `Stream_Opus` from game-audio speaker routing while keeping the cutscene mix on the TV.
+- `ed6972dc3`: restored the tap gain path in `usb_speaker_sync` (`gain = -1` when playing taps instead of game-sound gain), kept `hos_pad_speaker_tv_delay` independent of cutscenes so TV timing does not jump, registered `cutscene` in `host/tests/pads/tests.cmake`, made late-started mods receive `spawned` for actors already present (`a_mod_started_later_hears_the_actors_already_there`), and embedded `assets/longshot-desktop.ico` into `longshot-builder.exe`.
+- `b38dd05d3`: updated vendored `third_party/renhdrum` to `0.9.0` (`d3c2377`), added unified `trigger_strength` / `trigger_sensitivity` scaled in one place, enforced the firm trigger force set (`set_force_set(1)`), updated **HDrumble** to the standardized layout across 13 languages, highlighted the right diagram part for the new rows, and added one-time migration from legacy trigger keys plus `host/tests/rumble/trigger_strength.c`.
+- `042a7b17a`: updated the pinned upstream RenHDrum commit check in `tests/repo/tests/renhdrum.rs` to `d3c2377`.
+- `911169a51`: added `rh_aim_aware(follow, dualsense, ds_hd)` in `host/rumble_renhdrum.h` and `host/pad_sdl.c` so turning **HD Haptics+** off only gates DualSense triggers and keeps Xbox game-aware trigger impulses working.
+
+DualSense rumble takes texture from the game's own sounds, and those same sounds play on the controller speaker during play. During cutscenes, the speaker switches to synthesized HD Haptics taps (including the deeper body rumble for heavy hits), or stays silent if the speaker is set to `Off`.
 
 ---
 
@@ -58,10 +73,10 @@ Experimental paths have not yet been verified on physical hardware in this build
 
 | Controller | Path | HD Haptics+ | Status on this build |
 |---|---|---|---|
-| DualSense, cable | RenHDrum (USB 4-ch audio + triggers + speaker) | Yes | Tried by hand on test builds of this version |
-| DualSense, Bluetooth | RenHDrum (report `0x36` + Opus speaker) | Yes | Tried by hand on test builds of this version |
-| Switch Pro Controller | RenHDrum | Yes | Tried by hand on test builds of this version |
-| Xbox One | RenHDrum, four motors (requires bundled `SDL3.dll` `3.5.2`) | Yes | Tried by hand on an earlier test build (`SDL3.dll` `3.5.2` triggers confirmed on 26 Dec 2026) |
+| DualSense, Bluetooth | RenHDrum (report `0x36` + Opus speaker) | Yes | Menu and cutscene speaker tried by hand on a test build one commit earlier (`042a7b17a`); trigger strength has not yet been tried on this build |
+| DualSense, cable | RenHDrum (USB 4-ch audio + triggers + speaker) | Yes | Not yet tried on this build (earlier `cc0187486` test builds worked) |
+| Switch Pro Controller | RenHDrum | Yes | Not yet tried on this build |
+| Xbox One | RenHDrum, four motors (requires bundled `SDL3.dll` `3.5.2`) | Yes | Not yet tried on this build (game-aware trigger impulse fix in `911169a51` verified by unit test only; `SDL3.dll` `3.5.2` triggers confirmed on an earlier build on 26 Dec 2026) |
 | Xbox Series | RenHDrum, four motors (requires bundled `SDL3.dll` `3.5.2`) | Yes | Experimental (feedback welcome) |
 | Xbox 360 | RenHDrum, two motors | Yes | Experimental (feedback welcome) |
 | DualShock 4 | RenHDrum, two motors | Yes | Experimental (feedback welcome) |
@@ -107,7 +122,7 @@ There is **no difference** in the Steam Deck path compared with upstream Longsho
 
 ### Known issues
 
-- Turning a mod on during active play while **Game moments** is enabled may miss characters already loaded in the scene until another area loads.
+- Trigger strength, USB cable playback, and Xbox game-aware trigger impulses have not yet been tried by hand on `911169a51`.
 - Longshot Launcher does not copy the bundled `SDL3.dll` `3.5.2` automatically; keep it beside `Longshot.exe` for Xbox trigger motors to work.
 - One earlier test note mentioned DualSense rumble feeling slightly lighter than `4.1.0`; no code cause was found and it remains under observation.
 
@@ -118,11 +133,11 @@ There is **no difference** in the Steam Deck path compared with upstream Longsho
 | Feature | How to turn off |
 |---|---|
 | All RenHDrum rumble | Set **Vibration** off under **Controls > HDrumble**, or set `HOS_RUMBLE_BACKEND=motors` |
-| Synthesized moment effects | Turn **Game moments** off (controller speaker is independent) |
-| Sound-shaped haptics / triggers / speaker | Turn **HD Haptics+** off |
-| DualSense adaptive triggers | Turn **DualSense triggers** off |
-| Xbox trigger kicks | Turn **Xbox triggers** off |
+| Synthesized moment effects (non-DualSense) | Turn **Game moments** off |
+| DualSense sound-shaped haptics / triggers / speaker | Turn **HD Haptics+** off (does not disable Xbox or Flydigi triggers) |
+| Trigger feedback (DualSense, Xbox, Flydigi) | Set **Trigger strength** to `Off` (`0`) |
+| Item-driven triggers (keep vibration-only) | Set **Advanced > Triggers follow** to `Vibration only` |
 | Switch 2 Pro HD Rumble | Leave **Switch 2 Pro HD Rumble** off (default) |
-| Controller speaker | Set **Controller speaker** to `Off`, or drag **Speaker volume** to `0` |
+| Controller speaker (including cutscenes) | Set **Controller speaker** to `Off`, or drag **Speaker volume** to `0` |
 | Switch Pro detailed Bluetooth framing | Turn **Switch Pro detailed rumble** off |
 | Sound-name diagnostic log | Leave `HOS_AUDIO_NAMES` unset (default off) |

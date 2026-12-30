@@ -19,7 +19,7 @@ integrations/recomp-c/
 │   └── renhdrum_recomp_bridge.h   # Public C/C++ interface
 ├── reference/
 │   ├── recomp-c-reference.patch   # Legacy reference patch against Hookshot v2.2.0-rc.2 (GPL-3.0; Hookshot is no longer supported, use longshot-reference.patch for Ocarina of Time)
-│   ├── longshot-reference.patch   # Reference patch against Longshot v4.3.1 (d5018a967..cc0187486, GPL-3.0-or-later, RenHDrum 0.9.0)
+│   ├── longshot-reference.patch   # Reference patch against Longshot v4.3.1 (d5018a967..911169a51, GPL-3.0-or-later, RenHDrum 0.9.0)
 │   ├── totk-reference.patch       # Reference patch against totk-pc-recomp v0.5.1 (MIT, RenHDrum 0.7.0, HD Haptics+)
 │   ├── totk-0.5.2-reference.patch # Reference patch against totk-pc-recomp v0.5.2 (MIT, RenHDrum 0.8.0, effects)
 │   └── dkb-reference.patch        # Reference patch against dkb-pc-recomp v0.5.1 (GPL-3.0-or-later)
@@ -30,7 +30,7 @@ Note: [mkw-recomp](https://github.com/adriadam10/mkw-recomp) (currently `v0.1.21
 
 For feature-by-feature change notes for upstream maintainers:
 - **Longshot 4.3.1 + RenHDrum 0.9.0 (current):** [`docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md) (history: [`4.1.0`](../../docs/integration/longshot-4.1.0-changes.md), [`rh3-on-nightly-895`](../../docs/integration/longshot-hd-haptics-plus-changes.md), [`v3.2.0-rh2`](../../docs/integration/longshot-0.6.0-changes.md))
-- **totk-pc-recomp 0.6.0-rc2-renhdrum.1 + RenHDrum 0.9.0 (current):** [`docs/integration/totk-0.6.0-rc2-renhdrum-0.9.0-changes.md`](../../docs/integration/totk-0.6.0-rc2-renhdrum-0.9.0-changes.md) (history: [`0.5.2+renhdrum.1`](../../docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md), [`0.5.1-rh070`](../../docs/integration/totk-hd-haptics-plus-changes.md))
+- **totk-pc-recomp 0.6.0-rc4-renhdrum.1 + RenHDrum 0.9.0 (current):** [`docs/integration/totk-0.6.0-rc4-renhdrum-0.9.0-changes.md`](../../docs/integration/totk-0.6.0-rc4-renhdrum-0.9.0-changes.md) (history: [`0.6.0-rc2-renhdrum.1`](../../docs/integration/totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [`0.5.2+renhdrum.1`](../../docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md), [`0.5.1-rh070`](../../docs/integration/totk-hd-haptics-plus-changes.md))
 - **Brontide-NS2 1.8.0 + RenHDrum 0.9.0 (current):** [`docs/integration/brontide-ns2-1.8.0-changes.md`](../../docs/integration/brontide-ns2-1.8.0-changes.md) (history: [`1.7.0`](../../docs/integration/brontide-ns2-1.7.0-changes.md))
 - **SpaceAnimalsRecomp (Star Fox, `1.3.1-renhdrum.1`, RenHDrum 0.8.0 + Wwise DualSense speaker):** [`docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md`](../../docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md)
 
@@ -249,7 +249,7 @@ if (rh_pad_claimed(i)) {
 
 - Bridge implementation (`renhdrum_recomp_bridge.c`, `renhdrum_recomp_bridge.h`): **MIT OR Apache-2.0**.
 - Hookshot reference patch (`reference/recomp-c-reference.patch`): **GPL-3.0**. Credit to **NotRexed** and the Hookshot contributors (legacy reference; Hookshot is no longer supported, use Longshot for Ocarina of Time).
-- Longshot reference patch (`reference/longshot-reference.patch`, generated from upstream `v4.3.1` (`d5018a967`) to packaged build `cc0187486` for RenHDrum `0.9.0`, excluding `third_party/renhdrum/`): **GPL-3.0-or-later**. Credit to **MagicBeanDev** and the Longshot contributors. See [`docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md).
+- Longshot reference patch (`reference/longshot-reference.patch`, generated from upstream `v4.3.1` (`d5018a967`) to packaged build `911169a51` for RenHDrum `0.9.0`, excluding `third_party/renhdrum/`): **GPL-3.0-or-later**. Credit to **MagicBeanDev** and the Longshot contributors. See [`docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md).
 - totk-pc-recomp reference patch (`reference/totk-reference.patch`, applies cleanly on tag `v0.5.1`, `889da4e7`, refreshed 30 Nov 2026 from fork branch `renhdrum-167` for RenHDrum `0.7.0`; a Switch 1 game calling `rh_set_switch_gen(1)` with HD Haptics+ bow/shield triggers, BARS sound classification, and controller speaker audio): **MIT**, as totk-pc-recomp. Credit to the totk-pc-recomp contributors.
 - dkb-pc-recomp reference patch (`reference/dkb-reference.patch`, applies cleanly on tag `v0.5.1`, `44ba6b1`; a Switch 2 game, so it calls `rh_set_switch_gen(2)`; only player 1's pad goes through the bridge, player 2 keeps the game's two-motor rumble; it also fixes two `.nx` reading bugs of the installer): **GPL-3.0-or-later**, as dkb-pc-recomp. Credit to Lucas-blip-png and the dkb-pc-recomp contributors.
 

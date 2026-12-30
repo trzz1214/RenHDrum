@@ -14,34 +14,37 @@ How an emulator or PC port that uses RenHDrum should show its HD Rumble settings
 4. **Advanced**: collapsed (one level deep). All Advanced rows, grouped by controller then by link (Wired / Bluetooth). First row: **Recommended ✓** when every value is the recommended one, otherwise **Custom** with a **Reset to recommended** button.
 5. Footer: credit line, **Report a problem** if the host has one.
 
-### Standard menu layout (2026-12-29)
+### Standard menu layout (2026-12-30)
 
-From top to bottom, new hosts present these player-facing rows (only showing rows that apply to the connected controller; at most 9 top-level rows including **Advanced**):
+From top to bottom, the locked shared **HDrumble** layout used by Longshot `4.3.1` and `totk-pc-recomp` `0.6.0-rc4` presents these player-facing rows (showing only rows that apply to the connected controller; at most 9 top-level rows including **Advanced**):
 
-| Row | DualSense | Xbox One / Series | Flydigi Apex 5 | Switch Pro | Values / Default | Help text (EN) |
-|---|---|---|---|---|---|---|
-| **Vibration** | yes | yes | yes | yes | On / Off · default On | Plays the game's HD Rumble in full detail. Off: the standard rumble. |
-| **Vibration strength** | yes | yes | yes | yes | 10–100 % (or host scale) · default 100 % | Lower it if the rumble feels too strong. |
-| **HD Haptics+** | yes | — | — | — | On / Off · default On | Detailed voice-coil haptics, adaptive triggers, and controller speaker. |
-| **Trigger strength** | when HD Haptics+ is on | yes | yes (Experimental) | — | 0, 25, 50, 75, 100, 125 % · default 100 % (`0` = `Off`) | DualSense / Apex 5: *"How hard L2 and R2 push back while you hold them. 0 turns it off."* Xbox: *"How strong the trigger you hold rumbles. 0 turns it off."* |
-| **Controller speaker**, **Speaker volume** | when HD Haptics+ is on | — | — | — | existing options | Controller speaker mode and volume. |
-| **Game moments** | hidden when HD Haptics+ is on* | when supported | when supported | when supported | Off / Light / Normal / Strong | Context-aware moment haptics (hidden entirely when the host has no game-state profile). |
-| **Test vibration** | yes | yes | yes | yes | Test button | *"Hold L2 or R2 while you press Test to feel the triggers too."* |
-| **Advanced: Lift weak rumble** | yes | yes | yes | yes | 0–100 % · default 0 % | Lifts very light vibrations. |
-| **Advanced: Trigger sensitivity** | when HD Haptics+ is on | yes | yes | — | Low / Normal / High · default Normal | *"How hard a hit must be before the trigger reacts. High can kick when you do not expect it."* |
-| **Advanced: Game-aware triggers** | when supported | — | when supported | — | On / Off · default On | Triggers follow items and actions in the game (`RENHDRUM_OPT_NEEDS_GAME_LAYER`). |
-| **Advanced: Trigger rumble** | — | yes | — | — | On / Off · default Off in Brontide-NS2 | Lets Xbox LT/RT trigger motors join in on four-motor controllers. |
-| **Advanced: Reset to recommended** | yes | yes | yes | yes | button | Resets every row (including trigger rows) to recommended defaults. |
-
-\*On DualSense, turning **HD Haptics+** on hides the **Game moments** row while moment haptics continue running.
+| Row | Controllers | Values / Default | Parent (hidden when parent is off) | Help text (EN) |
+|---|---|---|---|---|
+| **Vibration** | all | On / Off · default On | — | Plays the game's HD Rumble in full detail. Off: the standard rumble. |
+| **Vibration strength** | all | host scale · default 100 % | **Vibration** | Lower it if the rumble feels too strong. |
+| **Game moments** | non-DualSense (when supported) | On / Off · default On | **Vibration** | Context-aware moment haptics (hidden entirely when the host has no game-state profile). |
+| **HD Haptics+** | DualSense only | On / Off · default On | **Vibration** | *"Detailed vibration, trigger feedback and controller speaker sounds. Off: plain vibration only."* |
+| **Trigger strength** | DualSense, Xbox, Flydigi Apex 5 | 0, 25, 50, 75, 100, 125 % · default 100 % (`0` = `Off`) | **HD Haptics+** *(DualSense only)* | *"How hard L2 and R2 push back while you hold them. 0 turns it off."* *(Xbox: "How strong the trigger you hold rumbles. 0 turns it off.")* |
+| **Controller speaker** | DualSense only | Off / Game sounds / HD Haptics taps · default Game sounds | **HD Haptics+** | Includes: *"Cutscenes always use HD Haptics taps."* Selecting **Off** keeps cutscenes silent too. |
+| **Speaker volume** | DualSense only | 0–100 % (default 50 %; TotK keeps its 0–200 % scale, default 100 %) | **Controller speaker** | Volume of the DualSense speaker (0 mutes it). |
+| **Test vibration** | all | Test button | **Vibration** | Includes: *"Hold L2 or R2 while you press Test to feel the triggers too."* |
+| **Advanced** | all | submenu / section | **Vibration** | Advanced rows below. |
+| **Advanced: Triggers follow** | DualSense, Flydigi Apex 5 (when supported) | Item in hand / Vibration only · default Item in hand | **Trigger strength** | Whether L2 and R2 follow the item in hand or react to vibration only. |
+| **Advanced: Trigger sensitivity** | DualSense, Xbox, Flydigi Apex 5 | Low / Normal / High · default Normal | **Trigger strength** | *"How hard a hit must be before the trigger reacts. High can kick when you do not expect it."* |
+| **Advanced: Lift weak rumble** | all | 0–100 % · default 0 % | **Vibration** | Lifts very light vibrations. |
+| **Advanced: Trigger rumble** | Xbox (4-motor, host-specific) | On / Off · default Off in Brontide-NS2 | **Vibration** | Lets Xbox LT/RT trigger motors join in on four-motor controllers. |
+| **Advanced: Reset to recommended** | all | button | **Vibration** | Resets every row (including trigger rows) to recommended defaults. |
 
 Required visibility rules:
+- Each row has at most one parent directly above it; turning a parent off hides its child rows.
 - Turning **Vibration** off hides every row below it.
-- Turning **HD Haptics+** off (DualSense) hides **Trigger strength**, **Controller speaker**, **Speaker volume**, and **Trigger sensitivity**.
-- Setting **Trigger strength** to `Off` (`0`) hides **Trigger sensitivity**.
+- **HD Haptics+** only gates the **DualSense** trigger and speaker rows (**Trigger strength**, **Controller speaker**, **Speaker volume**, **Triggers follow**, **Trigger sensitivity**). Turning **HD Haptics+** off must not disable **Xbox** or **Flydigi Apex 5** triggers.
+- On DualSense, **Game moments** is hidden and follows **HD Haptics+** (turning **HD Haptics+** on keeps moment haptics on, even if an older profile turned them off).
+- Setting **Trigger strength** to `Off` (`0`) hides **Triggers follow** and **Trigger sensitivity**.
+- Setting **Controller speaker** to `Off` hides **Speaker volume**.
 - Xbox controllers without trigger motors (Xbox 360, two-motor pads) hide all trigger rows (**Trigger strength**, **Trigger sensitivity**, **Trigger rumble**).
-- **Trigger strength** replaces the older separate trigger rows (`dualsense_trigger_strength`, `flydigi_triggers`, `xbox_reactive_triggers` in the UI); never show two rows that control the same thing.
-- Build status as of 2026-12-29: **Brontide-NS2 1.8.0** follows this menu (without **Game moments** or **Game-aware triggers**, because an emulator has no game-state layer; Flydigi Apex 5 uses **Trigger strength (Experimental)** for rumble-reactive kicks). **Longshot 4.3.1** and **TotK 0.6.0-rc2** still ship the earlier menu layout until their next update.
+- **Trigger strength** replaces the older separate trigger rows (`dualsense_triggers_off`, `dualsense_trigger_strength`, `flydigi_triggers`, `xbox_reactive_triggers` in the UI); never show two rows that control the same thing.
+- Build status as of 2026-12-30: **Brontide-NS2 1.8.0**, **Longshot 4.3.1**, and **totk-pc-recomp 0.6.0-rc4** follow this menu (**Brontide-NS2** omits **Game moments** and **Triggers follow** because an emulator has no game-state layer, and offers `Off / HD Haptics taps` on the speaker). **totk-pc-recomp** keeps its existing `0–200 %` speaker volume scale (default `100 %`, equal to half the earlier full level) so saved speaker loudness does not shift.
 
 Rules:
 - "In use" means **connected**, not "currently running HD Rumble". If the player picks **Standard** or turns HD Rumble off for a family, I keep its card on the page and set the Status line to "…, standard rumble".

@@ -111,6 +111,27 @@ When your game-sound speaker mode is active, pass `0` to `renhdrum_dualsense_dsp
 
 When HD Haptics+ is turned off, or vibration is turned off, mute game-audio routing back to TV-only immediately without requiring a game restart.
 
+### Cutscenes: switch the speaker to HD Haptics taps
+
+Use game sounds on the controller speaker during play, and HD Haptics taps during cutscenes.
+
+Many cutscenes play one pre-mixed track with music and effects together. If the speaker opens whenever the game rumbles, short pieces of music come out with the effects. I heard this in Longshot, where cutscene audio is a six-channel mix. Taps are generated from the vibration, so there is nothing to cut out of the mix.
+
+| State | Speaker | Calls |
+|---|---|---|
+| Play | Game sounds | `set_speaker(0)`, `set_game_speaker(1)` |
+| Cutscene | HD Haptics taps | `set_game_speaker(0)`, `set_speaker(level)` |
+| Speaker set to Off | Silent in both | `set_game_speaker(0)`, `set_speaker(0)` |
+
+- `set_speaker` above `0` also turns on the deeper body rumble for heavy hits. Restore the level itself; enabling taps alone is not enough.
+- Speaker set to `Off` stays silent in cutscenes too.
+- Detect the cutscene from something specific: its audio stream, its video decoder, or the player HUD being hidden with no menu, map, dialogue, or loading fade open. A general "event is playing" flag can also cover map changes and dialogue.
+- **How Longshot and `totk-pc-recomp` detect cutscenes:**
+  - **Longshot:** watches the six-channel cutscene audio stream (`pad_stream` active together with a recent Opus decode).
+  - **`totk-pc-recomp`:** checks whether the movie decoder is running (`g_count > 0`) or whether the world is running while `PlayerStatus_00` is hidden with no menu, map, camera, shortcut wheel, dialogue, or `LoadingFade_00` open.
+- Switch to taps as soon as the scene starts. After it ends, wait `500 ms`, then go back once the vibration is silent, or after `1500 ms` at the latest.
+- Keep the cutscene mix on the TV.
+
 ---
 
 ## 3. Rules to follow
