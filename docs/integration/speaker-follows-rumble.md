@@ -79,6 +79,20 @@ Do not rely on sound names alone. Even inside an action archive, many sounds fir
 2. **Stream follow gate (`followRumble`):** for long cutscenes or moving objects, evaluate every `5 ms` frame using **native game rumble only** (ignore synthesized effects). Open in `5 ms` when game rumble happened within the last **`350 ms`** (and the sound is still younger than its max age, or already open); fade out linearly over **`150 ms`** once rumble stops. If it closes all the way to `0`, require the age check again before reopening.
 3. **Burst rest (`burst`):** for repetitive textures such as shallow-water wading, allow only the first `N` clips (Longshot uses `4`) on the speaker, then mute that rule until no new clip from it starts for **`1.5 s`**.
 
+#### Do not chop the sound into small pieces
+
+The gate decides **whether** a sound starts on the speaker. It must not keep switching that sound on and off afterwards. Rapid switching sounds choppy or crackly even when nothing clips and no samples are missing.
+
+- **Short sounds (hits, landings, pickups):** open once, then play to the end of the clip. Remember the open state per playback; do not check the rumble window again on every chunk.
+- **Long sounds:** hold the gate open across gaps in the rumble, then fade out. Longshot holds for `350 ms` and fades over `150 ms`.
+- **Never open for less than about `100 ms`.** [DS5Dongle-Studio](https://github.com/artzox/DS5Dongle-Studio) uses a `100 ms` minimum gate-open time by default to stop what its README calls the "choppy/poppy" artifact.
+- **Ramp both edges.** Use about `5 ms` to open and a longer fade to close. A hard stop is heard as a click.
+- **Do not reuse a short haptic window as the speaker gate.** A `30 ms` window can suit a texture mixed into the motors, but it is far too short for the speaker.
+
+I measured this in an unreleased *Mario Kart World* test build where the speaker sounded crackly. The speaker opened `640` times, for a median of `65 ms`, and `48%` of the openings lasted `60 ms` or less. Of `333` event sounds, `188` were cut before they ended. The output peaked at `0.25` of full scale, so it was not clipping. Chopping is the most likely cause; I have not yet confirmed the fix by ear. Longshot and `totk-pc-recomp` keep an event sound open once it has started.
+
+To check your own integration, log when each sound opens and closes on the speaker, then look at the median open time and count the sounds that closed before their clip ended.
+
 If you also balance loudness across clips, **measure loudness at playback gain** (the mixer's actual channel gain times voice volume), not just the raw file RMS. In *Ocarina of Time*, raw sound files varied by `19 dB`, and coin pickups stored at `-31 dB` sounded louder than explosions because the game boosted them at playback. Measuring the first `0.6 s` of each buffer once at queue time (never on the mixing thread) and scaling against playback gain cut the spread across `30` real sounds from `19 dB` to `8 dB`.
 
 ### Step 6: Stream audio with `renhdrum_game_audio_*`
@@ -140,7 +154,8 @@ Many cutscenes play one pre-mixed track with music and effects together. If the 
 2. **No spoken dialogue.** Exclude voice-over (`vo_*`, language-bank events, companion speech like Navi, and solo cutscene narration).
 3. **No continuous ambient beds.** Exclude thick wind, crowd, fire, waterfall, and room-tone loops (`amb_*`). They drone through the tiny speaker and cause listening fatigue.
 4. **Keep the sound playing on the TV.** Always prefer `RENHDRUM_SND_BOTH` (TV + controller) for gameplay cues. A player whose speaker is muted, unplugged, on an Xbox/Switch pad, or using headphones must never lose gameplay audio.
-5. **Never distribute game audio.** Do not commit extracted `.wav`, `.bwav`, `.wem`, `.bnk`, or generated sound-table binaries to your repository. Ship only sound-name rules (text) or a script that extracts from the player's own dump locally on their machine.
+5. **Do not chop sounds.** Once a short sound opens on the speaker, let it finish. See [Do not chop the sound into small pieces](#do-not-chop-the-sound-into-small-pieces).
+6. **Never distribute game audio.** Do not commit extracted `.wav`, `.bwav`, `.wem`, `.bnk`, or generated sound-table binaries to your repository. Ship only sound-name rules (text) or a script that extracts from the player's own dump locally on their machine.
 
 ---
 
@@ -214,6 +229,11 @@ typedef struct SpeakerHost {
     int64_t last_rumble_ms;
 } SpeakerHost;
 
+/* One per playback. Zero it when a new sound starts. */
+typedef struct SpeakerVoice {
+    bool opened;
+} SpeakerVoice;
+
 static bool speaker_host_init(SpeakerHost *h, const uint8_t *bars_data, size_t bars_len) {
     h->store = renhdrum_store_create();
     h->dsp = renhdrum_dualsense_dsp_create(100, true);
@@ -272,6 +292,7 @@ static bool rumble_in_window(int64_t sound_start_ms, int64_t last_rumble_ms, int
 
 static void speaker_host_tick_5ms(
     SpeakerHost *h,
+    SpeakerVoice *voice,
     uint32_t voice_id,
     const uint8_t bwav_head[16],
     const float *chunk_240_mono,
@@ -288,14 +309,25 @@ static void speaker_host_tick_5ms(
     int32_t route = renhdrum_game_audio_route(h->dsp, h->store, cls);
 
     /* Never suppress TV audio: route & RENHDRUM_ROUTE_MAIN stays true for BOTH. */
-    bool send_to_pad = (route & RENHDRUM_ROUTE_PAD) != 0 &&
-                       rumble_in_window(sound_start_ms, h->last_rumble_ms, now_ms);
+    bool route_pad = (route & RENHDRUM_ROUTE_PAD) != 0;
 
-    if (send_to_pad && chunk_240_mono) {
+    /* Latch: rumble opens the sound once, then it plays to the end of the clip.
+       Testing the window again on every chunk would cut the sound into pieces. */
+    bool opening = false;
+    if (route_pad && !voice->opened &&
+        rumble_in_window(sound_start_ms, h->last_rumble_ms, now_ms)) {
+        voice->opened = true;
+        opening = true;
+    }
+
+    if (route_pad && voice->opened && chunk_240_mono) {
+        /* Fade in over the first 5 ms chunk so opening mid-sound does not click. */
+        float out[240];
+        for (size_t i = 0; i < 240u; i++) {
+            out[i] = chunk_240_mono[i] * (opening ? (float)(i + 1u) / 240.0f : 1.0f);
+        }
         /* Stream ~5 ms (240 frames at 48 kHz); never dump a multi-second clip at once. */
-        (void)renhdrum_game_audio_push(
-            h->dsp, voice_id, cls, chunk_240_mono, 240u, 1, 48000
-        );
+        (void)renhdrum_game_audio_push(h->dsp, voice_id, cls, out, 240u, 1, 48000);
     }
 
     /* Channels 0/1 = speaker audio; channels 2/3 = haptics. */
@@ -325,7 +357,8 @@ int main(void) {
     float chunk[240] = {0};
     float usb_4ch[240 * 4] = {0};
 
-    speaker_host_tick_5ms(&host, 1u, fake_bwav, chunk, 1000, 1005, true, usb_4ch);
+    SpeakerVoice voice = {0};
+    speaker_host_tick_5ms(&host, &voice, 1u, fake_bwav, chunk, 1000, 1005, true, usb_4ch);
     speaker_host_shutdown(&host);
     return 0;
 }

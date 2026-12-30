@@ -16,7 +16,7 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000900` | Encoded as `0xMMNNPP` (Major 0, Minor 9, Patch 0). |
+| `RENHDRUM_VERSION` | `0x000901` | Encoded as `0xMMNNPP` (Major 0, Minor 9, Patch 1). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
@@ -29,8 +29,8 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 | Host / game build | Compatible `renhdrum.dll` | Behavior |
 |---|---|---|
 | Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x`, `0.7.x`, `0.8.x` and `0.9.x`. |
-| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`–`0.9.0` (drop-in) | `0.9.0` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
-| Built with `0.7.x` or `0.8.x` (TotK, Longshot, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.0`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; an older DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`–`0.9.1` (drop-in) | `0.9.1` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
+| Built with `0.7.x` or `0.8.x` (TotK, Longshot, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.1`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; an older DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
 
 Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
@@ -113,7 +113,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000900` (for `0.9.0`).
+Returns the integer library version `0x000901` (for `0.9.1`).
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -612,12 +612,16 @@ void renhdrum_trigger_director_ammo(RenHdcTriggerDirector *d, uint8_t side, int3
 void renhdrum_trigger_director_game_rumble(RenHdcTriggerDirector *d, float amp01, uint32_t now_ms);
 void renhdrum_trigger_director_set_strength(RenHdcTriggerDirector *d, int32_t percent);
 void renhdrum_trigger_director_racing(RenHdcTriggerDirector *d, float steer, int8_t accel, bool in_race, uint32_t now_ms);
+void renhdrum_trigger_director_racing_charge(RenHdcTriggerDirector *d, int32_t level);
+void renhdrum_trigger_director_racing_impact(RenHdcTriggerDirector *d, int32_t level);
 int32_t renhdrum_trigger_director_tick(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint8_t *out11);
 int32_t renhdrum_trigger_director_tick_xbox(RenHdcTriggerDirector *d, uint8_t side, uint32_t now_ms, uint16_t *out_level);
 ```
 - `side`: `0 = L2`, `1 = R2`. Intents `RENHDRUM_INTENT_*` (`0..12`, including `12 = RENHDRUM_INTENT_KNOCK`), item kinds `RENHDRUM_ITEM_*` (`0..7`, including `7 = RENHDRUM_ITEM_KART`).
 - `renhdrum_trigger_director_set_strength`: global force multiplier for both triggers (`1..100` percent, `100` = unchanged; force only, never timing). The `recomp-c` bridge reads `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`) and calls this automatically.
 - `renhdrum_trigger_director_racing`: reports kart racing state (`steer` in `-1..1`, `accel`: `-1 = unknown`, `0 = off`, `1 = held`, `in_race`, `now_ms`) every input poll when either side uses `RENHDRUM_ITEM_KART`. Null-safe.
+- `renhdrum_trigger_director_racing_charge`: added in `0.9.1` (not exported by the released `0.9.0` DLL). Hosts must load it optionally and let the trigger fall back to the internal timer when missing. Reports the game's real drift charge tier (`-1` = internal timer mode, `0..3` = game-reported mode disabling the timer; values `> 3` clamp to `3`, `< 0` restore timer mode). In game-reported mode, R2 holds constant light `Feedback` (`start = 2`, `strength = 1`) instead of ramping with steer/tier, and each newly reached higher tier emits one `Vibration` jolt (`start = 2`, `amp = 4 / 6 / 8`, `freq = 40 Hz`, `60 ms`; Xbox RT impulse `0.20 / 0.32 / 0.45`). Reporting a non-negative tier while not drifting is treated as `0`. Releasing R2, stopping running, leaving the race, or `reset()` clears any active jolt and resets the tier to `0` while keeping game-reported mode. Null-safe.
+- `renhdrum_trigger_director_racing_impact`: added in `0.9.1` (not exported by the released `0.9.0` DLL). Hosts must load it optionally. Selects the collision source for `RENHDRUM_ITEM_KART`: `< 0` restores rumble-spike guessing (default), `0` enables game-reported collision mode (disabling rumble-spike guessing), and `> 0` also jolts every currently held trigger immediately (`100 ms`, `300 ms` cooldown). Ignored outside an active race or when no trigger is held. Null-safe.
 - `tick` returns `1` when `out11` has a preset update (including one-shot `OFF`), `0` when idle/unchanged (host uses Tier 1 `renhdrum_tri_trigger_update`), or `< 0` on error.
 - `renhdrum_trigger_director_tick_xbox`: writes a new Xbox impulse trigger level (multiple of `655`, scaled by strength) for an `RENHDRUM_ITEM_KART` side and returns `1`; returns `0` when unchanged or the side is not `RENHDRUM_ITEM_KART`, or `< 0` on null pointer / invalid side.
 - `renhdrum_trigger_owner_set(d, side, owner)`: `int32_t renhdrum_trigger_owner_set(RenHdcTriggerDirector *d, uint8_t side, int32_t owner);` chooses who drives the DualSense trigger of `side` (`0` = L2, `1` = R2). `owner` is `RENHDRUM_TRIGGER_OWNER_RENHDRUM` (`0`, default) or `RENHDRUM_TRIGGER_OWNER_EXTERNAL` (`1`). With `EXTERNAL`, `renhdrum_trigger_director_tick` returns `0` for that side (no `0x21` / `0x25` / `0x26` effect and no one-shot Off), so the game's own adaptive trigger coexists; HD haptics and the speaker keep running. Returns `RENHDRUM_OK`, `RENHDRUM_ERR_NULL_PTR` (`d == NULL`) or `RENHDRUM_ERR_INVALID_ARG` (side `> 1` or owner not `0` / `1`). The recomp bridge exposes it as `rh_trigger_external(side, on)`.
@@ -631,7 +635,7 @@ int32_t renhdrum_game_audio_headphones(RenHdcDualSenseDsp *dsp, int32_t plugged)
 ```
 - Sound classes `RENHDRUM_SND_NONE` (`0`) and `RENHDRUM_SND_DEVICE..DRIFT` (`1..10`); modes `RENHDRUM_SND_OFF/PAD/BOTH` (`0..2`).
 - `renhdrum_game_audio_route(dsp, store, cls)` returns a bitmask of `RENHDRUM_ROUTE_MAIN` (`1`) and `RENHDRUM_ROUTE_PAD` (`2`); either `dsp` or `store` may be `NULL`. Call `renhdrum_game_audio_sync_store` when store settings change so `push` and `route(..., NULL, ...)` stay in sync.
-- `renhdrum_game_audio_push` is a live-streaming API: each voice holds a ~170 ms ring buffer (`8192` samples at 48 kHz, overwriting older samples when full) and expires 100 ms after its last push. Do not push an entire multi-second sound in one call (only the tail will remain); instead, pace chunks against a steady clock (~5 ms ticks with ~40 ms of pre-buffer) and pass a unique `voice_id` per playback instance.
+- `renhdrum_game_audio_push` is a live-streaming API: each voice holds a ~170 ms ring buffer (`8192` samples at 48 kHz, overwriting older samples when full) and expires 100 ms after its last push. Do not push an entire multi-second sound in one call (only the tail will remain); instead, pace chunks against a steady clock (~5 ms ticks with ~40 ms of pre-buffer) and pass a unique `voice_id` per playback instance. Once a sound has started on the speaker, keep pushing it until it ends: opening and closing it quickly sounds choppy (see [Do not chop the sound into small pieces](speaker-follows-rumble.md#do-not-chop-the-sound-into-small-pieces)).
 - `int32_t renhdrum_dualsense_dsp_play_material(RenHdcDualSenseDsp *dsp, int32_t material, float level);` (0.9.0+, experimental): one short recorded sound (`RENHDRUM_MATERIAL_*`, `level` `0..1`) on the speaker. Returns `1` = started, `0` = silent (option `dualsense_material_sounds` off, which is the default, speaker off, or a game sound playing), `< 0` on error.
 - See `include/renhdrum.h` for exact per-function thread-safety and locking contracts (`push` allocates zero heap memory after the first push).
 
@@ -716,7 +720,7 @@ uint16_t renhdrum_trigger_scale_xbox(uint16_t level, int32_t percent);
 int32_t renhdrum_tri_trigger_set_force_set(RenHdcTriTrigger *h, int32_t set);
 int32_t renhdrum_tri_trigger_set_sensitivity(RenHdcTriTrigger *h, int32_t level);
 ```
-One `RenHdcTriTrigger` per trigger (the vibration-reactive trigger state machine from DualSense, since `0.6`). `renhdrum_tri_trigger_update_xbox` is the Xbox variant, called instead of `renhdrum_tri_trigger_update`: pass how far the trigger is pulled (`depth` `0..255`) and the game's rumble for that side. It always writes the trigger-motor level (`0..65535`, steps of 655) to `out_level` and returns `1` when the level changed, `0` when it did not, `< 0` on error. `renhdrum_tri_trigger_set_xbox_enabled` turns this reactive Xbox trigger output on or off (`true` by default, backing the `xbox_reactive_triggers` store option); when off, `update_xbox` writes `0` (returning `1` once if previously non-zero) without affecting DualSense `renhdrum_tri_trigger_update`. `renhdrum_tri_trigger_note_action` tells the state machine the player is pressing another button (call it every tick while held, before `update`, on the same clock): a press that started after the trigger was held mutes new pulses while held and for 500 ms after. `renhdrum_tri_trigger_set_force_set` selects the pulse force table (`0` = standard `2/3, 3, 4`; `1` = firm `5/6, 6, 7`). `renhdrum_tri_trigger_set_sensitivity` selects detection sensitivity (`0` = Low `1.4x`, `1` = Normal `1.0x`, `2` = High `0.7x`) on the sharp/impact/heavy thresholds only. `renhdrum_trigger_scale_force` scales only the force encoded in an 11-byte DualSense trigger effect (`percent` clamped to `0..=125`; `0` writes Off, `100` copies `in11`, in-place `in11 == out11` supported). `renhdrum_trigger_scale_xbox` scales an Xbox trigger motor level by `percent` (clamped to `0..=125`), keeping multiples of `655` on grid.
+One `RenHdcTriTrigger` per trigger (the vibration-reactive trigger state machine from DualSense, since `0.6`). `renhdrum_tri_trigger_update_xbox` is the Xbox variant, called instead of `renhdrum_tri_trigger_update`: pass how far the trigger is pulled (`depth` `0..255`) and the game's rumble for that side. It always writes the trigger-motor level (`0..65535`, steps of 655) to `out_level` and returns `1` when the level changed, `0` when it did not, `< 0` on error. `renhdrum_tri_trigger_set_xbox_enabled` turns this reactive Xbox trigger output on or off (`true` by default, backing the `xbox_reactive_triggers` store option); when off, `update_xbox` writes `0` (returning `1` once if previously non-zero) without affecting DualSense `renhdrum_tri_trigger_update`. `renhdrum_tri_trigger_note_action` tells the state machine the player is pressing another button (call it every tick while held, before `update`, on the same clock): a press that started after the trigger was held mutes new pulses while held and for 500 ms after. Hold-to-run games are detected automatically (when another button stays held over 3/4 of the time, muting turns off until only short presses return); hosts keep calling `renhdrum_tri_trigger_note_action` as before with no changes. `renhdrum_tri_trigger_set_force_set` selects the pulse force table (`0` = standard `2/3, 3, 4` with `70 ms` sharp vibration; `1` = firm: sharp hits use a `50 ms` full-travel `Feedback` push at strength `8`, mode `0x21`, heavy hits `6`, explosions `7`; Xbox output is unchanged). `renhdrum_tri_trigger_set_sensitivity` selects detection sensitivity (`0` = Low `1.4x`, `1` = Normal `1.0x`, `2` = High `0.7x`) on the sharp/impact/heavy thresholds only. `renhdrum_trigger_scale_force` scales only the force encoded in an 11-byte DualSense trigger effect (`percent` clamped to `0..=125`; `0` writes Off, `100` copies `in11`, in-place `in11 == out11` supported). `renhdrum_trigger_scale_xbox` scales an Xbox trigger motor level by `percent` (clamped to `0..=125`), keeping multiples of `655` on grid.
 
 Only use it with four-motor pads; a two-motor pad has no trigger motor to drive.
 
@@ -835,7 +839,7 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 ## Upgrading from 0.5 to 0.6
 
 1. **Replace `include/renhdrum.h` and `renhdrum.dll` together.** Check compatibility at load time with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` (same major `v >> 16`, `DLL >= header`).
-2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.9.0 list and checklist.
+2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.9.1 list and checklist.
 3. **All new 0.6 functions are optional.** Load them by name if you use them:
    - Adaptive trigger presets: `renhdrum_trigger_preset_create` / `destroy` / `set` / `tick`
    - Switch 2 Pro HD Rumble 2 (experimental): `renhdrum_pro2_create` / `destroy` / `push_half_sample` / `build_report` / `silent_report`
@@ -876,3 +880,12 @@ API only grew: every `0.6.x`, `0.7.x` and `0.8.x` export keeps its signature, so
 3. **Device capabilities & ABI check**: `renhdrum_supported_devices`, `renhdrum_device_capabilities`, `renhdrum_check_abi` / `RENHDRUM_CHECK_ABI()` (`RENHDRUM_ERR_ABI_MISMATCH = -4`), `RENHDRUM_ERR_INTERNAL = -5`, and `renhdrum_report_write`.
 4. **HD Haptics+ extensions**: 35 one-shot effects (`RENHDRUM_FX_STEP_*`, `RENHDRUM_FX_IMP_LIGHT_TAP`) and 9 continuous layers (`ICE_SLIDE`, `WADE`, `HAIL`), `RENHDRUM_ITEM_KART` (`renhdrum_trigger_director_racing`, `renhdrum_trigger_director_tick_xbox`), `renhdrum_trigger_owner_set`, `renhdrum_xbox_trigger_effect` (`RENHDRUM_XTRG_*`), `renhdrum_dualsense_dsp_play_material` (`dualsense_material_sounds`), `dualsense_speaker_taps` / `dualsense_speaker_taps_volume`, `xbox_trigger_rumble` / `xbox_reactive_triggers`, and sound-shaped DualSense haptics (`RenHdcTouchInfo`, `renhdrum_touch_look`, `renhdrum_dualsense_dsp_touch_*`, `renhdrum_dualsense_dsp_set_game_speaker`).
 5. **Defaults & transport**: Switch 2 Pro / Joy-Con 2 `RENHDRUM_PRO2_AMP_CEILING_DEFAULT` raised from `450` to `1002` (ratio-preserving linear `0.98` encoding), DualSense speaker route `0x38` (louder than `0x30`), DualSense Bluetooth `0x32` default buffer `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64` (compile-time macro), and `RENHDRUM_VERSION` is `0x000900`.
+
+### New in 0.9.1
+
+API only grew: every `0.6.x`–`0.9.0` export keeps its signature, so hosts built for `0.6` or newer take `0.9.1` as a drop-in.
+
+1. **Optional kart-director exports**: `renhdrum_trigger_director_racing_charge` (game-reported drift tiers with `40 Hz` / `60 ms` jolts) and `renhdrum_trigger_director_racing_impact` (game-reported collision jolts, `300 ms` cooldown).
+2. **Hold-to-run detection in `TriTrigger`**: `renhdrum_tri_trigger_note_action` automatically detects buttons held over 3/4 of the time, stopping action muting, scaling thresholds by `0.7`, and turning off the music filter while held (remembered up to `90 s`).
+3. **Shared `recomp-c` bridge fix**: applies `trigger_strength` (`0–125 %`) and `trigger_sensitivity` live with the firm force set, migrates legacy trigger keys, and exposes `rh_trigger_test_start()`.
+4. `RENHDRUM_VERSION` is now `0x000901`.

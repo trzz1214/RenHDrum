@@ -1,17 +1,26 @@
-# Upgrading a RenHDrum host to 0.9.0
+# Upgrading a RenHDrum host to 0.9.1
 
 For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.h`) directly or through the `integrations/recomp-c` bridge.
 
+## 0.9.0 to 0.9.1
+
+- **DLL swap:** Works without rebuilding for existing calls (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, `DLL >= header`).
+- **Rebuild against the `0.9.1` header:** A host compiled with the `0.9.1` header requires a `0.9.1` DLL (older DLLs are rejected).
+- **Shared `recomp-c` bridge:** Pull the updated bridge files if you copy them into a host. In `0.9.0`, the shared bridge ignored `trigger_strength` and `trigger_sensitivity` (it stayed on the standard trigger force set and never scaled reactive trigger kicks). It now applies `trigger_strength` (`0–125 %`) and `trigger_sensitivity` live, migrates legacy trigger keys, and exposes `rh_trigger_test_start()`.
+- **Additive exports:** `renhdrum_trigger_director_racing_charge` and `renhdrum_trigger_director_racing_impact` are optional; `TriTrigger` automatically detects hold-to-run games with no host change required.
+- **Firm force set sharp hit:** With `renhdrum_tri_trigger_set_force_set(h, 1)` (used by the shared `recomp-c` bridge), sharp hits are now a single `50 ms` full-travel `Feedback` push (strength `8`) instead of a `70 ms` vibration shake; heavy hits, explosions, the standard force set, and Xbox output are unchanged.
+
 ## At a glance: DLL swap vs. rebuild
 
-| Built against | DLL swap to `0.9.0`? | What you must do | Jump to |
+| Built against | DLL swap to `0.9.1`? | What you must do | Jump to |
 |---|---|---|---|
-| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.0` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
-| **`0.6.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), look up `renhdrum_options` rows by `key` (shifted in `0.7.0`), and check Mode 2 feel (`0.7.1`/`0.8.0`) and speaker volume (`0.7.2`). Rebuild for `0.9.0` APIs and the lower BT `0x32` buffer (`64`). | [From 0.6.x](#upgrading-a-renhdrum-host-from-06x-to-090) |
-| **`0.7.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), and check speaker volume (halved in `0.7.2`) and Mode 2 curve (`0.8.0`). Rebuild for `0.9.0` APIs and the lower BT `0x32` buffer (`64`). | [From 0.7.x](#upgrading-a-renhdrum-host-from-07x-to-090) |
+| **`0.9.0`** | **Yes** (additive ABI) | Drop-in DLL replacement works. Rebuild with the `0.9.1` header/bridge only if you want the new racing-director exports or the fixed `trigger_strength` scaling in the shared bridge. | [0.9.0 to 0.9.1](#090-to-091) |
+| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.1` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
+| **`0.6.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), look up `renhdrum_options` rows by `key` (shifted in `0.7.0`), and check Mode 2 feel (`0.7.1`/`0.8.0`) and speaker volume (`0.7.2`). Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer (`64`). | [From 0.6.x](#upgrading-a-renhdrum-host-from-06x-to-090) |
+| **`0.7.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), and check speaker volume (halved in `0.7.2`) and Mode 2 curve (`0.8.0`). Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer (`64`). | [From 0.7.x](#upgrading-a-renhdrum-host-from-07x-to-090) |
 | **`0.8.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47) and check the four newly classified devices in `renhdrum_device_classify()`. Rebuild for `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `RENHDRUM_CHECK_ABI()`, and the new APIs. | [From 0.8.x](#upgrading-a-renhdrum-host-from-08x-to-090) |
 
-> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.0` DLL loads in `0.6.x`–`0.8.x` hosts; a host rebuilt against the `0.9.0` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.0` DLL.
+> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.1` DLL loads in `0.6.x`–`0.9.0` hosts; a host rebuilt against the `0.9.1` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.x` DLL.
 
 ---
 

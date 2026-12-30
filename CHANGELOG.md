@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-30
+
+### Added
+- Game-reported drift charge tier for `RENHDRUM_ITEM_KART`: `renhdrum_trigger_director_racing_charge(d, level)` (and optional `recomp-c` bridge wrapper `rh_trigger_racing_charge(level)`). Pass `0..3` to drive Mini/Super/Ultra drift tiers from real game events instead of the internal timer (`> 3` clamps to `3`; `< 0` restores timer mode). Reporting while not drifting is treated as `0`, and releasing R2, stopping, leaving the race, or `reset()` resets the tier to `0` while keeping game-reported mode active.
+- Game-reported collision source for `RENHDRUM_ITEM_KART`: `renhdrum_trigger_director_racing_impact(d, level)` (and optional `recomp-c` bridge wrapper `rh_trigger_racing_impact(level)`). Pass `0` to disable rumble-spike collision guessing, `> 0` to jolt every currently held trigger immediately (`300 ms` cooldown), or `< 0` to restore rumble-spike guessing.
+
+### Changed
+- `TriTrigger` (`renhdrum_tri_trigger_note_action`) now automatically detects hold-to-run games (such as racing games where accelerate is held almost continuously): once another button is held over 3/4 of the time (12 s net held, decay 3x when released, kept up to 90 s), action muting stops, the five rumble thresholds are scaled by `0.7` so light bumps trigger too, and the music filter turns off until released long enough to return to 0. Short-press games are unchanged, and hosts keep calling the API as before.
+- In game-reported drift charge mode (`renhdrum_trigger_director_racing_charge` with `level >= 0`), R2 now holds a constant light `Feedback` (`start = 2`, `strength = 1`) instead of ramping strength with steer/tier, and each newly reached higher tier emits one `40 Hz`, `60 ms` `Vibration` jolt (`amp = 4 / 6 / 8`; Xbox RT impulse `0.20 / 0.32 / 0.45`). This only takes effect when the game reports drift tiers; timer mode is unchanged.
+- In the firm force set (`renhdrum_tri_trigger_set_force_set(h, 1)`), sharp hits now emit a `50 ms` full-travel `Feedback` push (strength `8`, mode `0x21`) instead of a `70 ms` `Vibration` shake, matching `PRESET_KNOCK`. This applies to every host that enables the firm force set (including the shared `recomp-c` bridge); heavy hits, explosions, the standard force set, and Xbox trigger output are unchanged.
+
+### Fixed
+- `recomp-c` bridge: `trigger_strength` (`0–125 %`, `0` = Off) and `trigger_sensitivity` (`Low|Normal|High`) were previously ignored by the shared bridge (which stayed on the standard trigger force set and never scaled reactive trigger kicks). The bridge now enables the firm force set (`renhdrum_tri_trigger_set_force_set`), applies `trigger_strength` once right before sending via `renhdrum_trigger_scale_force` / `renhdrum_trigger_scale_xbox`, updates `trigger_sensitivity` live on all active triggers, migrates legacy `dualsense_trigger_strength` / `flydigi_triggers` keys (`rh_migrate_trigger_strength`), and exposes `rh_trigger_test_start()` so a host Test button pulses held triggers. Older cores lacking the four optional exports continue to work as before.
+
 ## [0.9.0] - 2026-12-29
 
 ### Added

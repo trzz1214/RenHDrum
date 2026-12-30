@@ -26,7 +26,7 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000900; // 0.9.0
+pub const RENHDRUM_VERSION: u32 = 0x000901; // 0.9.1
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
@@ -2024,6 +2024,37 @@ pub unsafe extern "C" fn renhdrum_trigger_director_racing(
         }
         let mut guard = lock_recover(&(*d).inner);
         guard.racing(steer, accel, in_race, now_ms);
+    });
+}
+
+/// Reports the game's real drift charge tier for kart racing (`-1` = timer mode,
+/// `0..=3` = game-reported mode; values `> 3` clamp to `3`, `< 0` act as `-1`). Null-safe.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_racing_charge(
+    d: *mut RenHdcTriggerDirector,
+    level: i32,
+) {
+    ffi_guard((), || {
+        if d.is_null() {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.racing_charge(level);
+    });
+}
+
+/// Reports a kart collision (`< 0` = guess from rumble, `0` = game-reported mode, `> 0` = hit now). Null-safe.
+#[no_mangle]
+pub unsafe extern "C" fn renhdrum_trigger_director_racing_impact(
+    d: *mut RenHdcTriggerDirector,
+    level: i32,
+) {
+    ffi_guard((), || {
+        if d.is_null() {
+            return;
+        }
+        let mut guard = lock_recover(&(*d).inner);
+        guard.racing_impact(level);
     });
 }
 
@@ -5339,6 +5370,152 @@ FX,0,play,0,0.8,-0.5,0.6
             assert_eq!(out11, [0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
             assert_eq!(renhdrum_trigger_director_tick_xbox(d, 1, 135, &mut lv), 1);
             assert_eq!(lv, 0);
+
+            renhdrum_trigger_director_destroy(d);
+        }
+    }
+
+    #[test]
+    fn test_trigger_director_racing_charge_ffi() {
+        unsafe {
+            // Null pointer is a safe no-op.
+            renhdrum_trigger_director_racing_charge(std::ptr::null_mut(), 1);
+
+            let decode = |b: &[u8; 11]| {
+                let flags = u32::from_le_bytes([b[3], b[4], b[5], b[6]]);
+                let amp = (((flags >> 27) & 7) + 1) as u8;
+                (b[0], amp, b[9])
+            };
+            let run =
+                |d: *mut RenHdcTriggerDirector, t: &mut u32, ms: u32, pull: f32, in_race: bool| {
+                    let mut out11 = [0u8; 11];
+                    let mut ds5 = Vec::new();
+                    let mut xboxes = Vec::new();
+                    for _ in 0..(ms / 5).max(1) {
+                        *t += 5;
+                        renhdrum_trigger_director_pull(d, 1, pull, *t);
+                        renhdrum_trigger_director_racing(d, 0.2, 1, in_race, *t);
+                        if renhdrum_trigger_director_tick(d, 1, *t, out11.as_mut_ptr()) == 1 {
+                            ds5.push((*t, decode(&out11)));
+                        }
+                        let mut lv = 0u16;
+                        if renhdrum_trigger_director_tick_xbox(d, 1, *t, &mut lv) == 1 {
+                            xboxes.push((*t, lv));
+                        }
+                    }
+                    (ds5, xboxes)
+                };
+
+            let a = renhdrum_trigger_director_create();
+            let b = renhdrum_trigger_director_create();
+            renhdrum_trigger_director_item(a, 1, crate::dualsense::trigger_director::ITEM_KART);
+            renhdrum_trigger_director_item(b, 1, crate::dualsense::trigger_director::ITEM_KART);
+
+            // Game-reported mode on `a` does not affect timer mode on `b`.
+            let (mut ta, mut tb) = (0u32, 0u32);
+            renhdrum_trigger_director_racing_charge(a, 0);
+            run(a, &mut ta, 200, 0.0, true);
+            run(b, &mut tb, 200, 0.0, true);
+            let (ds5_a, _) = run(a, &mut ta, 9_000, 1.0, true);
+            let (ds5_b, _) = run(b, &mut tb, 9_000, 1.0, true);
+            assert_eq!(ds5_a.last().map(|x| (x.1 .0, x.1 .1)), Some((0x21, 1)));
+            assert_eq!(ds5_b.last().map(|x| (x.1 .0, x.1 .1)), Some((0x21, 4)));
+
+            // Tiers 1..=3 emit one 40 Hz Vibration jolt (4 / 6 / 8) then return to Feedback 1; Xbox pulses match.
+            let mut jolts = Vec::new();
+            let mut x_all = Vec::new();
+            for tier in 1..=3 {
+                renhdrum_trigger_director_racing_charge(a, tier);
+                let (ds5, xs) = run(a, &mut ta, 500, 1.0, true);
+                for &(_, pkt) in &ds5 {
+                    if pkt.0 == 0x26 {
+                        jolts.push(pkt);
+                    } else {
+                        assert_eq!((pkt.0, pkt.1), (0x21, 1));
+                    }
+                }
+                x_all.extend(xs.into_iter().map(|x| x.1));
+            }
+            assert_eq!(jolts, vec![(0x26, 4, 40), (0x26, 6, 40), (0x26, 8, 40)]);
+            assert_eq!(x_all, vec![20 * 655, 0, 32 * 655, 0, 45 * 655, 0]);
+
+            // Leaving race resets tier to 0 while keeping game-reported mode; clamp 9 -> 8; negative restores timer.
+            run(a, &mut ta, 100, 1.0, false);
+            run(a, &mut ta, 200, 0.0, true);
+            let (ds5_a, _) = run(a, &mut ta, 6_000, 1.0, true);
+            assert_eq!(ds5_a.last().map(|x| (x.1 .0, x.1 .1)), Some((0x21, 1)));
+            assert!(ds5_a.iter().all(|x| x.1 .0 != 0x26));
+
+            renhdrum_trigger_director_racing_charge(a, 9);
+            let (ds5_a, _) = run(a, &mut ta, 300, 1.0, true);
+            assert!(ds5_a.iter().any(|x| x.1 == (0x26, 8, 40)));
+
+            renhdrum_trigger_director_racing_charge(a, -5);
+            run(a, &mut ta, 200, 0.0, true);
+            let (ds5_a, _) = run(a, &mut ta, 9_000, 1.0, true);
+            assert_eq!(ds5_a.last().map(|x| (x.1 .0, x.1 .1)), Some((0x21, 4)));
+
+            renhdrum_trigger_director_destroy(a);
+            renhdrum_trigger_director_destroy(b);
+        }
+    }
+
+    #[test]
+    fn test_trigger_director_racing_impact_ffi() {
+        unsafe {
+            // Null pointer is a safe no-op.
+            renhdrum_trigger_director_racing_impact(std::ptr::null_mut(), 1);
+
+            let run = |d: *mut RenHdcTriggerDirector,
+                       t: &mut u32,
+                       ms: u32,
+                       rumble: f32,
+                       in_race: bool| {
+                let mut out11 = [0u8; 11];
+                let mut jolts = [0usize; 2];
+                for _ in 0..(ms / 5).max(1) {
+                    *t += 5;
+                    renhdrum_trigger_director_pull(d, 0, 1.0, *t);
+                    renhdrum_trigger_director_pull(d, 1, 1.0, *t);
+                    renhdrum_trigger_director_game_rumble(d, rumble, *t);
+                    renhdrum_trigger_director_racing(d, 0.5, 1, in_race, *t);
+                    for side in 0..2u8 {
+                        if renhdrum_trigger_director_tick(d, side, *t, out11.as_mut_ptr()) == 1
+                            && out11[0] == 0x26
+                        {
+                            assert_eq!(out11[9], 30);
+                            jolts[side as usize] += 1;
+                        }
+                    }
+                }
+                jolts
+            };
+
+            let d = renhdrum_trigger_director_create();
+            renhdrum_trigger_director_item(d, 0, crate::dualsense::trigger_director::ITEM_KART);
+            renhdrum_trigger_director_item(d, 1, crate::dualsense::trigger_director::ITEM_KART);
+            let mut t = 0u32;
+
+            // Mode 0 suppresses rumble-spike guessing.
+            renhdrum_trigger_director_racing_impact(d, 0);
+            run(d, &mut t, 200, 0.02, true);
+            assert_eq!(run(d, &mut t, 300, 0.8, true), [0, 0]);
+
+            // Positive level jolts both held triggers and enforces 300 ms cooldown.
+            renhdrum_trigger_director_racing_impact(d, 1);
+            let mut total = run(d, &mut t, 20, 0.0, true);
+            for _ in 0..8 {
+                renhdrum_trigger_director_racing_impact(d, 1);
+                let step = run(d, &mut t, 20, 0.0, true);
+                total[0] += step[0];
+                total[1] += step[1];
+            }
+            assert_eq!(total, [1, 1]);
+
+            // Negative restores rumble-spike guessing.
+            renhdrum_trigger_director_racing_impact(d, -1);
+            run(d, &mut t, 400, 0.02, true);
+            assert_eq!(run(d, &mut t, 200, 0.8, true), [1, 1]);
 
             renhdrum_trigger_director_destroy(d);
         }

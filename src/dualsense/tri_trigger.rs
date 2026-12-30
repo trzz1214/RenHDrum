@@ -32,6 +32,19 @@ pub const TRI_ACTION_MUTE_MS: u32 = 500;
 // pressed, the core cannot see it (the host only sends "a button is down"), so the trigger does
 // not mute for the second button. Fix needs the host to send press edges.
 pub const TRI_ACTION_RELEASE_GAP_MS: u32 = 30;
+/// Net time another button must have been held for the game to count as hold-to-run (ms). Held time adds up,
+/// released time takes `TRI_RUN_DECAY` times as much away, so only a button held over 3/4 of the time gets there.
+pub const TRI_RUN_LEARN_MS: u32 = 12_000;
+/// How much faster released time counts than held time.
+pub const TRI_RUN_DECAY: u32 = 3;
+/// Most held time that is remembered (ms). The longer the player has been driving, the longer the game stays known as
+/// hold-to-run with nothing held: up to a third of this, enough for the results screen and the next start.
+pub const TRI_RUN_KEEP_MS: u32 = 90_000;
+/// Hold-to-run games: factor on the five rumble thresholds. Rumble there comes from the road and the other cars, not
+/// from footsteps, so light bumps count too and the music filter is off.
+pub const TRI_RUN_THRESHOLD_SCALE: f32 = 0.7;
+/// Longest step one `update` adds to the hold-to-run estimate (ms): a stall is not a held button.
+const TRI_RUN_MAX_STEP_MS: u32 = 50;
 
 /// Music / dense note cutoff on low band when low band dominates (Hz).
 pub const TRI_MUSIC_FL: f32 = 220.0;
@@ -51,6 +64,10 @@ pub const TRI_SHARP_FREQ_MIN: f32 = 12.0;
 pub const TRI_SHARP_FREQ_MAX: f32 = 36.0;
 /// Sharp / parry pulse duration (ms).
 pub const TRI_SHARP_PULSE_MS: u32 = TRI_PULSE_MS;
+/// Firm force set: a sharp hit is one hard push (`Feedback`), not a few shakes, released after this long.
+pub const TRI_SHARP_PUSH_MS: u32 = 50;
+/// Push strength of a firm sharp hit, over the whole trigger travel (same shape as `PRESET_KNOCK`).
+pub const TRI_SHARP_PUSH_STRENGTH: i32 = 8;
 /// Heavy hit minimum low-band amplitude.
 pub const TRI_HEAVY_AL: f32 = 0.30;
 /// Heavy hit minimum low-band rise over `TRI_HEAVY_RISE_MS`.
@@ -125,6 +142,9 @@ pub struct TriTrigger {
     off_reminders: u8,
     action_start_ms: Option<u32>,
     action_last_ms: Option<u32>,
+    run_seen_ms: Option<u32>,
+    run_held_ms: u32,
+    hold_to_run: bool,
     force_set: u8,
     sensitivity: u8,
 }
@@ -157,6 +177,9 @@ impl TriTrigger {
             off_reminders: 0,
             action_start_ms: None,
             action_last_ms: None,
+            run_seen_ms: None,
+            run_held_ms: 0,
+            hold_to_run: false,
             force_set: 0,
             sensitivity: 1,
         }
@@ -181,6 +204,13 @@ impl TriTrigger {
     #[cfg(test)]
     pub(super) fn active_pulse_kind(&self) -> Option<PulseKind> {
         self.active_pulse.map(|(kind, _)| kind)
+    }
+
+    /// Firm sharp hit past its short push.
+    fn push_over(&self, now_ms: u32) -> bool {
+        self.force_set != 0
+            && matches!(self.active_pulse, Some((PulseKind::Sharp, start))
+                if now_ms.wrapping_sub(start) >= TRI_SHARP_PUSH_MS)
     }
 
     /// Never-backwards clock shared by `update` and `note_action`.
@@ -209,6 +239,29 @@ impl TriTrigger {
             self.action_start_ms = Some(now);
         }
         self.action_last_ms = Some(now);
+    }
+
+    /// Learns whether the game has the player hold a button all the time (accelerate in a racing game). While it does,
+    /// a held button says nothing about where a rumble comes from: `note_action` does not mute, light bumps count
+    /// (`TRI_RUN_THRESHOLD_SCALE`) and nothing is taken for music.
+    fn learn_hold_to_run(&mut self, now_ms: u32) {
+        let dt = match self.run_seen_ms.replace(now_ms) {
+            Some(prev) => now_ms.wrapping_sub(prev).min(TRI_RUN_MAX_STEP_MS),
+            None => 0,
+        };
+        let pressed = self
+            .action_last_ms
+            .is_some_and(|last| now_ms.wrapping_sub(last) <= TRI_ACTION_RELEASE_GAP_MS);
+        self.run_held_ms = if pressed {
+            (self.run_held_ms + dt).min(TRI_RUN_KEEP_MS)
+        } else {
+            self.run_held_ms.saturating_sub(dt * TRI_RUN_DECAY)
+        };
+        if self.run_held_ms >= TRI_RUN_LEARN_MS {
+            self.hold_to_run = true;
+        } else if self.run_held_ms == 0 {
+            self.hold_to_run = false;
+        }
     }
 
     /// Returns `a_L` of the newest stored sample with `ts <= now - TRI_HEAVY_RISE_MS`, or `0.0`.
@@ -247,6 +300,7 @@ impl TriTrigger {
     ) -> bool {
         // The clock never runs backwards (another thread may call with an older stamp).
         let now_ms = self.tick_clock(now_ms);
+        self.learn_hold_to_run(now_ms);
 
         if self.held {
             if depth < TRI_HOLD_OFF {
@@ -324,7 +378,9 @@ impl TriTrigger {
                 (Some(held_since), Some(start), Some(last)) => {
                     let started_with_or_after_hold = (start.wrapping_sub(held_since) as i32) >= 0;
                     let since_last = now_ms.wrapping_sub(last);
-                    started_with_or_after_hold && since_last < TRI_ACTION_MUTE_MS
+                    !self.hold_to_run
+                        && started_with_or_after_hold
+                        && since_last < TRI_ACTION_MUTE_MS
                 }
                 _ => false,
             };
@@ -340,30 +396,20 @@ impl TriTrigger {
                     TRI_BOOM_AMP,
                 )
             };
-            let (sharp_level, sharp_step, impact_thr, heavy_al, heavy_rise) = match self.sensitivity
-            {
-                0 => (
-                    TRI_SHARP_LEVEL * 1.4,
-                    TRI_SHARP_STEP * 1.4,
-                    TRI_IMPACT_THRESHOLD * 1.4,
-                    TRI_HEAVY_AL * 1.4,
-                    TRI_HEAVY_RISE * 1.4,
-                ),
-                2 => (
-                    TRI_SHARP_LEVEL * 0.7,
-                    TRI_SHARP_STEP * 0.7,
-                    TRI_IMPACT_THRESHOLD * 0.7,
-                    TRI_HEAVY_AL * 0.7,
-                    TRI_HEAVY_RISE * 0.7,
-                ),
-                _ => (
-                    TRI_SHARP_LEVEL,
-                    TRI_SHARP_STEP,
-                    TRI_IMPACT_THRESHOLD,
-                    TRI_HEAVY_AL,
-                    TRI_HEAVY_RISE,
-                ),
+            let scale = match self.sensitivity {
+                0 => 1.4,
+                2 => 0.7,
+                _ => 1.0,
+            } * if self.hold_to_run {
+                TRI_RUN_THRESHOLD_SCALE
+            } else {
+                1.0
             };
+            let sharp_level = TRI_SHARP_LEVEL * scale;
+            let sharp_step = TRI_SHARP_STEP * scale;
+            let impact_thr = TRI_IMPACT_THRESHOLD * scale;
+            let heavy_al = TRI_HEAVY_AL * scale;
+            let heavy_rise = TRI_HEAVY_RISE * scale;
 
             // 4. Priority 1: boom (not blocked by TRI_MIN_GAP_MS, but respects TRI_ACTION_MUTE_MS).
             if want.is_none()
@@ -390,7 +436,8 @@ impl TriTrigger {
                 Some(t) => now_ms.wrapping_sub(t) >= TRI_MIN_GAP_MS,
                 None => true,
             };
-            let is_music = (fl > TRI_MUSIC_FL && al >= ah) || (ah > al && fh > TRI_MUSIC_FH);
+            let is_music = !self.hold_to_run
+                && ((fl > TRI_MUSIC_FL && al >= ah) || (ah > al && fh > TRI_MUSIC_FH));
 
             if want.is_none() && !is_booming && self.held && !muted && gap_ok && !is_music {
                 let heavy = al >= heavy_al
@@ -423,7 +470,11 @@ impl TriTrigger {
                     let freq = (fl * TRI_SHARP_FREQ_SCALE)
                         .clamp(TRI_SHARP_FREQ_MIN, TRI_SHARP_FREQ_MAX)
                         .round() as i32;
-                    let eff = DualSenseTriggerEffect::vibration("sharp", TRI_START_ZONE, amp, freq);
+                    let eff = if self.force_set != 0 {
+                        DualSenseTriggerEffect::feedback("sharp", 0, TRI_SHARP_PUSH_STRENGTH)
+                    } else {
+                        DualSenseTriggerEffect::vibration("sharp", TRI_START_ZONE, amp, freq)
+                    };
                     self.active_pulse = Some((PulseKind::Sharp, now_ms));
                     self.last_pulse_start_ms = Some(now_ms);
                     want = Some(eff.data);
@@ -450,6 +501,9 @@ impl TriTrigger {
                     self.boom_done = false;
                     self.prev_boom_cond = false;
                 }
+                want = Some(DualSenseTriggerEffect::off().data);
+            } else if self.push_over(now_ms) {
+                // The push lets go early; the pulse itself lives on for the Xbox impulse shape.
                 want = Some(DualSenseTriggerEffect::off().data);
             }
         }
@@ -817,6 +871,220 @@ mod tests {
     }
 
     #[test]
+    fn hold_to_run_keeps_firing_after_brief_release() {
+        let mut t = TriTrigger::new();
+        for ms in (0..=15_000u32).step_by(10) {
+            t.note_action(ms);
+            let depth = if ms >= 14_000 { 200 } else { 0 };
+            step(&mut t, ms, depth, QUIET);
+        }
+        assert!(t.hold_to_run);
+        // Release the held button for 150 ms while keeping the trigger held.
+        for ms in (15_010..=15_150u32).step_by(10) {
+            step(&mut t, ms, 200, QUIET);
+        }
+        // Press again while trigger is held (new streak started after hold).
+        for ms in (15_160..=15_190u32).step_by(10) {
+            t.note_action(ms);
+            step(&mut t, ms, 200, QUIET);
+        }
+        t.note_action(15_200);
+        let e = step(&mut t, 15_200, 200, HIT)
+            .expect("hold-to-run must not mute after 150 ms release and re-press");
+        assert!(is_vib(&e));
+    }
+
+    #[test]
+    fn short_repeated_presses_for_60s_stay_muted() {
+        let mut t = TriTrigger::new();
+        // Press 150 ms every 450 ms for 60 s.
+        for ms in (0..60_000u32).step_by(10) {
+            if ms % 450 < 150 {
+                t.note_action(ms);
+            }
+            step(&mut t, ms, 0, QUIET);
+        }
+        assert!(!t.hold_to_run);
+        // Hold trigger during the gap (60_000 % 450 == 150), then press in the next burst (60_300).
+        let burst_start = 60_000 + (450 - (60_000 % 450));
+        for ms in (60_000..=burst_start + 50).step_by(10) {
+            if ms % 450 < 150 {
+                t.note_action(ms);
+            }
+            let sample = if ms == burst_start + 50 { HIT } else { QUIET };
+            let res = step(&mut t, ms, 200, sample);
+            if ms == burst_start + 50 {
+                assert_eq!(res, None, "short presses must still mute after 60 s");
+            }
+        }
+    }
+
+    #[test]
+    fn hold_to_run_unlearns_after_15s_of_short_presses() {
+        let mut t = TriTrigger::new();
+        for ms in (0..=15_000u32).step_by(10) {
+            t.note_action(ms);
+            let depth = if ms >= 14_000 { 200 } else { 0 };
+            step(&mut t, ms, depth, QUIET);
+        }
+        assert!(t.hold_to_run);
+        // Only short presses (150 ms every 450 ms) for 15 s.
+        for off in (10..=15_000u32).step_by(10) {
+            let ms = 15_000 + off;
+            if off % 450 >= 300 {
+                t.note_action(ms);
+            }
+            step(&mut t, ms, 0, QUIET);
+        }
+        assert!(!t.hold_to_run);
+        // Hold trigger, wait past the previous press gap, then press again: must mute.
+        for ms in (30_010..=30_100u32).step_by(10) {
+            step(&mut t, ms, 200, QUIET);
+        }
+        t.note_action(30_110);
+        step(&mut t, 30_110, 200, QUIET);
+        t.note_action(30_120);
+        assert_eq!(
+            step(&mut t, 30_120, 200, HIT),
+            None,
+            "should mute again after 15 s of short presses"
+        );
+    }
+
+    #[test]
+    fn hold_to_run_survives_u32_clock_wrap() {
+        let mut t = TriTrigger::new();
+        let base = u32::MAX.wrapping_sub(6_000);
+        for off in (0..=15_000u32).step_by(10) {
+            let ms = base.wrapping_add(off);
+            t.note_action(ms);
+            let depth = if off >= 14_000 { 200 } else { 0 };
+            step(&mut t, ms, depth, QUIET);
+        }
+        assert!(t.hold_to_run);
+        for off in (15_010..=15_150u32).step_by(10) {
+            step(&mut t, base.wrapping_add(off), 200, QUIET);
+        }
+        for off in (15_160..=15_190u32).step_by(10) {
+            let ms = base.wrapping_add(off);
+            t.note_action(ms);
+            step(&mut t, ms, 200, QUIET);
+        }
+        let hit_ms = base.wrapping_add(15_200);
+        t.note_action(hit_ms);
+        let e =
+            step(&mut t, hit_ms, 200, HIT).expect("hold-to-run must survive u32::MAX clock wrap");
+        assert!(is_vib(&e));
+    }
+
+    #[test]
+    fn hold_to_run_lowers_thresholds_and_disables_music_filter() {
+        const LIGHT: (f32, f32, f32, f32) = (0.11, 160.0, 0.0, 320.0);
+        const DRIFT_MARK: (f32, f32, f32, f32) = (0.11, 110.0, 0.20, 397.0);
+
+        // Before learning hold-to-run, both light rumble and high-frequency drift mark stay quiet.
+        let mut plain = TriTrigger::new();
+        let mut plain_fired = false;
+        for ms in (0..8_000u32).step_by(5) {
+            let sample = if (5_000..5_060).contains(&ms) {
+                LIGHT
+            } else if (6_000..6_060).contains(&ms) {
+                DRIFT_MARK
+            } else {
+                QUIET
+            };
+            if let Some(e) = step(&mut plain, ms, 200, sample) {
+                if is_vib(&e) {
+                    plain_fired = true;
+                }
+            }
+        }
+        assert!(!plain.hold_to_run);
+        assert!(
+            !plain_fired,
+            "light rumble and music-like drift mark must stay quiet before learning"
+        );
+
+        // After learning hold-to-run, both fire vibration pulses.
+        let mut racing = TriTrigger::new();
+        let mut light_fired = false;
+        let mut mark_fired = false;
+        for ms in (0..17_000u32).step_by(5) {
+            racing.note_action(ms);
+            let sample = if (15_000..15_060).contains(&ms) {
+                LIGHT
+            } else if (16_000..16_060).contains(&ms) {
+                DRIFT_MARK
+            } else {
+                QUIET
+            };
+            if let Some(e) = step(&mut racing, ms, 200, sample) {
+                if is_vib(&e) {
+                    if (15_000..15_100).contains(&ms) {
+                        light_fired = true;
+                    }
+                    if (16_000..16_100).contains(&ms) {
+                        mark_fired = true;
+                    }
+                }
+            }
+        }
+        assert!(racing.hold_to_run);
+        assert!(light_fired, "expected 0.11 pulse while hold-to-run");
+        assert!(
+            mark_fired,
+            "expected (0.11, 110, 0.20, 397) pulse while hold-to-run"
+        );
+    }
+
+    #[test]
+    fn hold_to_run_memory_survives_25s_gap_and_expires_after_40s() {
+        const LIGHT: (f32, f32, f32, f32) = (0.11, 160.0, 0.0, 320.0);
+
+        // 90 s driving, 25 s rest: still remembered, 0.11 fires.
+        let mut keep = TriTrigger::new();
+        let mut fired_after_25s = false;
+        for ms in (0..115_200u32).step_by(5) {
+            if ms < 90_000 {
+                keep.note_action(ms);
+            }
+            let sample = if (114_900..114_960).contains(&ms) {
+                LIGHT
+            } else {
+                QUIET
+            };
+            if let Some(e) = step(&mut keep, ms, 200, sample) {
+                if is_vib(&e) && ms >= 114_900 {
+                    fired_after_25s = true;
+                }
+            }
+        }
+        assert!(keep.hold_to_run, "should still remember after 25 s gap");
+        assert!(fired_after_25s, "0.11 should still fire after 25 s gap");
+
+        // 90 s driving, 40 s rest: forgotten, 0.11 stays quiet.
+        let mut forget = TriTrigger::new();
+        let mut fired_after_40s = false;
+        for ms in (0..131_200u32).step_by(5) {
+            if ms < 90_000 {
+                forget.note_action(ms);
+            }
+            let sample = if (131_000..131_060).contains(&ms) {
+                LIGHT
+            } else {
+                QUIET
+            };
+            if let Some(e) = step(&mut forget, ms, 200, sample) {
+                if is_vib(&e) && ms >= 131_000 {
+                    fired_after_40s = true;
+                }
+            }
+        }
+        assert!(!forget.hold_to_run, "should forget after 40 s gap");
+        assert!(!fired_after_40s, "0.11 should stay quiet after 40 s gap");
+    }
+
+    #[test]
     fn iv_boom_0_47_does_not_boom_and_1_0_booms_amp4_15hz() {
         // 0.47 @ 100 Hz for 400 ms must never enter Boom.
         let mut t = TriTrigger::new();
@@ -1052,5 +1320,63 @@ mod tests {
         }
         assert_eq!(step(&mut t2, 210, 200, boom_sample).unwrap()[9], 15);
         assert_eq!(step(&mut t2, 220, 0, boom_sample), Some(off_data));
+    }
+
+    #[test]
+    fn firm_sharp_pushes_feedback_0x21_and_releases_at_50ms() {
+        let off_data = DualSenseTriggerEffect::off().data;
+
+        // Firm force set: Feedback (0x21), full travel, strength 8, released at +50 ms.
+        let mut firm = TriTrigger::new();
+        firm.set_force_set(1);
+        assert_eq!(step(&mut firm, 0, 200, QUIET), None);
+        let e = step(&mut firm, 20, 200, SHARP).expect("firm sharp push");
+        assert_eq!(e[0], 0x21);
+        assert_eq!(
+            e,
+            DualSenseTriggerEffect::feedback("sharp", 0, TRI_SHARP_PUSH_STRENGTH).data
+        );
+        assert_eq!(firm.active_pulse_kind(), Some(PulseKind::Sharp));
+        assert_eq!(step(&mut firm, 69, 200, SHARP), None);
+        assert_eq!(step(&mut firm, 70, 200, SHARP), Some(off_data));
+
+        // Standard force set: still vibrates for 70 ms.
+        let mut std_t = TriTrigger::new();
+        assert_eq!(step(&mut std_t, 0, 200, QUIET), None);
+        let e_std = step(&mut std_t, 20, 200, SHARP).expect("std sharp vibration");
+        assert!(is_vib(&e_std));
+        assert_eq!(step(&mut std_t, 70, 200, SHARP), None);
+        assert_eq!(step(&mut std_t, 89, 200, SHARP), None);
+        assert_eq!(step(&mut std_t, 90, 200, SHARP), Some(off_data));
+    }
+
+    #[test]
+    fn firm_sharp_release_mid_push_emits_off_immediately() {
+        let off_data = DualSenseTriggerEffect::off().data;
+        let mut firm = TriTrigger::new();
+        firm.set_force_set(1);
+        step(&mut firm, 0, 200, QUIET);
+        let e = step(&mut firm, 10, 200, SHARP).expect("firm sharp push");
+        assert_eq!(e[0], 0x21);
+        assert_eq!(step(&mut firm, 30, 0, SHARP), Some(off_data));
+        assert_eq!(firm.active_pulse_kind(), None);
+    }
+
+    #[test]
+    fn firm_sharp_still_respects_100ms_gap() {
+        let off_data = DualSenseTriggerEffect::off().data;
+        let mut firm = TriTrigger::new();
+        firm.set_force_set(1);
+        step(&mut firm, 0, 200, QUIET);
+        let first = step(&mut firm, 10, 200, SHARP).expect("first firm sharp push");
+        assert_eq!(first[0], 0x21);
+        step(&mut firm, 20, 200, QUIET);
+        assert_eq!(step(&mut firm, 60, 200, QUIET), Some(off_data));
+        // 90 ms since start (< 100 ms): blocked.
+        assert_eq!(step(&mut firm, 100, 200, SHARP), None);
+        step(&mut firm, 105, 200, QUIET);
+        // 100 ms since start (>= 100 ms): allowed.
+        let second = step(&mut firm, 110, 200, SHARP).expect("second firm sharp push");
+        assert_eq!(second[0], 0x21);
     }
 }

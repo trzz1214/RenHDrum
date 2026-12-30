@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define RENHDRUM_VERSION 0x000900
+#define RENHDRUM_VERSION 0x000901
 
 #define RENHDRUM_OK 0
 #define RENHDRUM_ERR_NULL_PTR -1
@@ -692,6 +692,12 @@ void renhdrum_trigger_director_racing(
     bool in_race,
     uint32_t now_ms
 );
+/* Reports the game's real drift charge tier (-1 = timer mode, 0..3 = game-reported mode;
+   values > 3 clamp to 3, < 0 act as -1). Null-safe. */
+void renhdrum_trigger_director_racing_charge(RenHdcTriggerDirector *d, int32_t level);
+/* Reports a kart collision (< 0 = guess from rumble, 0 = game-reported mode, > 0 = jolt held
+   triggers now with 300 ms cooldown). Null-safe. */
+void renhdrum_trigger_director_racing_impact(RenHdcTriggerDirector *d, int32_t level);
 /* Returns 1 = preset bytes written to out11 (send out11; includes one-shot OFF [0x05,0..]),
    0 = nothing to send (if last sent was Off or never sent, host uses Tier 1 renhdrum_tri_trigger_update),
    < 0 = error. */

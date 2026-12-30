@@ -1,6 +1,6 @@
 # Generic Recomp C Bridge for RenHDrum
 
-A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.9.0`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across the supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
+A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.9.1`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across the supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
 
 For deeper architecture notes, lock-ordering rules, standalone Pro Controller fixes, and [real-world lessons from the Longshot, totk-pc-recomp, dkb-pc-recomp and mkw-recomp ports](../../docs/integration/recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports), see [`docs/integration/recomp-games.md`](../../docs/integration/recomp-games.md).
 
@@ -38,8 +38,8 @@ For feature-by-feature change notes for upstream maintainers:
 
 ## 1. What You Need
 
-- **`renhdrum.dll` (`0.9.0`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
-- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000900` for `0.9.0`) on your compiler include path (and alongside the bridge header).
+- **`renhdrum.dll` (`0.9.1`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
+- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000901` for `0.9.1`) on your compiler include path (and alongside the bridge header).
 - **`bridge/renhdrum_recomp_bridge.c`** and **`bridge/renhdrum_recomp_bridge.h`** copied into your host runtime (e.g., `host/rh_bridge.c/.h` or `runtime/renhdrum_recomp_bridge.c/.h`).
 
 The bridge resolves both `renhdrum.dll` and SDL3/SDL2 exports dynamically (`LoadLibraryExW` + `GetModuleHandleA` + `GetProcAddress`), so no `.lib` import library is required at link time.
@@ -107,7 +107,7 @@ Never load `"renhdrum.dll"` by bare filename (Windows searches CWD and `PATH` fi
 - Reference implementation: see the **Longshot fork** (`nightly-895`, branch `renhdrum-162`: `host/renhdrum_recomp_bridge.c`, `game/oot_trigger.c`, and `gpu/vk/menu/hd_rumble.cpp`).
 
 ### HD Haptics+ (adaptive triggers + game sounds)
-When compiled against the `0.9.0` header, `rh_load()` enforces `RENHDRUM_ABI_COMPATIBLE` (same major version `v >> 16` and `DLL >= 0x000900`), so a `0.9.0` host requires `renhdrum.dll` `0.9.0` or newer. When the bridge is compiled against an older header (such as `0.6.x`), optional symbol loading lets `rh_trigger_director_ok()` return `0` and `rh_game_audio_route()` return `RENHDRUM_ROUTE_MAIN` gracefully when paired with an older DLL.
+When compiled against the `0.9.1` header, `rh_load()` enforces `RENHDRUM_ABI_COMPATIBLE` (same major version `v >> 16` and `DLL >= 0x000901`), so a `0.9.1` host requires `renhdrum.dll` `0.9.1` or newer. When the bridge is compiled against an older header (such as `0.6.x`), optional symbol loading lets `rh_trigger_director_ok()` return `0` and `rh_game_audio_route()` return `RENHDRUM_ROUTE_MAIN` gracefully when paired with an older DLL.
 
 **Adaptive Trigger Director (replaces per-game preset timers):**
 - `int rh_trigger_director_ok(void)` — Returns `1` when the loaded `renhdrum.dll` exports the trigger director, `0` otherwise.
@@ -116,7 +116,7 @@ When compiled against the `0.9.0` header, `rh_load()` enforces `RENHDRUM_ABI_COM
 - **Kart racing profile (`RENHDRUM_ITEM_KART`)**: set `rh_trigger_item(0, RENHDRUM_ITEM_KART)` and `rh_trigger_item(1, RENHDRUM_ITEM_KART)`, then call `rh_trigger_racing(steer, accel, in_race)` every input poll (`steer` in `-1..1`, `accel` = `-1` unknown / `0` released / `1` held, `in_race` = `0` or `1`) along with `rh_trigger_pull` for both triggers.
   On DualSense it drives L2 (item notch) and R2 (hop / drift tension and Mini/Super/Ultra tiers); on 4-motor Xbox pads the worker ticks `renhdrum_trigger_director_tick_xbox` and applies its LT/RT level (remembering the last level while unchanged) instead of `tri_update_xbox`.
   Both exports are loaded optionally, so older DLLs without them keep working as before.
-- **Trigger strength (`trigger_strength` / legacy `dualsense_trigger_strength`)**: From `0.7.2`, the bridge automatically reads `dualsense_trigger_strength` (`25 / 50 / 75 / 100 %`, default `100 %`, now flagged `RENHDRUM_OPT_LEGACY`) from `RenHdcStore` and passes it to `renhdrum_trigger_director_set_strength` and `renhdrum_trigger_preset_set_strength` (scales push-back force only, never timing; Tier 1 reactive triggers are not scaled). New hosts should expose `trigger_strength` (`0–125 %`, step `25`, default `100 %`, `0` = Off) and `trigger_sensitivity` (`Low|Normal|High`, default `Normal`) with `renhdrum_trigger_scale_force` / `renhdrum_trigger_scale_xbox` / `renhdrum_tri_trigger_set_sensitivity` instead (see [`ui-guidelines.md`](../../docs/integration/ui-guidelines.md)).
+- **Trigger strength (`trigger_strength` / `trigger_sensitivity` / legacy `dualsense_trigger_strength`)**: The bridge owns `trigger_strength` (`0–125 %`, step `25`, default `100 %`, `0` = Off) and `trigger_sensitivity` (`Low|Normal|High`, default `Normal`), migrating legacy `dualsense_trigger_strength` / `flydigi_triggers` keys from `renhdrum.ini` via `rh_migrate_trigger_strength`. Presets and the director stay at `100 %` and the bridge scales once immediately before sending through `renhdrum_trigger_scale_force` / `renhdrum_trigger_scale_xbox` (with `renhdrum_tri_trigger_set_force_set(1)` and live `renhdrum_tri_trigger_set_sensitivity` updates; older cores without those four exports keep working without scaling). Call `rh_trigger_test_start(void)` from a Test button so held triggers pulse in sync with the rumble test.
 - Menus, cutscenes, or instruments: call `rh_trigger_intent(side, RENHDRUM_INTENT_MENU, 0.0f)` or `RENHDRUM_INTENT_QUIET` to release triggers immediately; when returning to gameplay, call `rh_trigger_intent(side, RENHDRUM_INTENT_NONE, 0.0f)` once so item inference resumes.
 - Legacy `rh_trigger_preset(side, id, level)` remains intact for hosts that have not migrated: calling it with `id != RENHDRUM_TRIG_OFF` hands that side back to manual host control until the host calls `rh_trigger_preset(side, RENHDRUM_TRIG_OFF, 0.0f)`.
 

@@ -40,6 +40,15 @@ pub const IMPACT_COOLDOWN_MS: u32 = 1_200;
 /// Duration of one collision jolt overlay (ms).
 pub const IMPACT_PULSE_MS: u32 = 100;
 
+/// Cooldown between host-reported collision jolts (ms).
+pub const HOST_IMPACT_COOLDOWN_MS: u32 = 300;
+/// Game-reported tiers: one R2 jolt per tier reached, stronger each time (`1..=8`).
+pub const TIER_JOLT_AMP: [i32; 3] = [4, 6, 8];
+pub const TIER_JOLT_HZ: i32 = 40;
+pub const TIER_JOLT_MS: u32 = 60;
+/// Xbox R2 impulse for each tier jolt.
+pub const XBOX_R2_TIER: [f32; 3] = [0.20, 0.32, 0.45];
+
 /// Minimum spacing between consecutive non-Off commands on a side (ms).
 pub const MIN_SEND_GAP_MS: u32 = 33;
 /// Silence timeout without a new `update` before releasing both sides to Off (ms).
@@ -75,6 +84,12 @@ pub const IMPACT_CMD: KartCmd = KartCmd::Vibration {
     start: 4,
     amp: 4,
     freq: 30,
+};
+
+/// R2 while drifting with game-reported tiers: light and constant.
+pub const R2_REPORTED_CMD: KartCmd = KartCmd::Feedback {
+    start: 2,
+    strength: 1,
 };
 
 /// Trigger command produced by `KartTrigger` for one side.
@@ -192,6 +207,9 @@ pub struct KartTrigger {
     last_steer: f32,
     drifting: bool,
     drift_charge_half_ms: u64,
+    external_drift_tier: Option<i32>,
+    tier_jolt: Option<(i32, u32)>,
+    host_impacts: bool,
     last_rumble_move_ms: Option<u32>,
     rumble_ema: f32,
     ema_initialized: bool,
@@ -222,6 +240,9 @@ impl KartTrigger {
             last_steer: 0.0,
             drifting: false,
             drift_charge_half_ms: 0,
+            external_drift_tier: None,
+            tier_jolt: None,
+            host_impacts: false,
             last_rumble_move_ms: None,
             rumble_ema: 0.0,
             ema_initialized: false,
@@ -243,13 +264,60 @@ impl KartTrigger {
         self.strength_percent = percent.clamp(1, 100);
     }
 
+    /// Sets the game-reported drift charge tier.
+    /// `-1` (or any negative value) restores the internal timer.
+    /// `0..=3` selects game-reported mode and disables the timer (`> 3` clamps to `3`).
+    /// Reporting a non-negative tier while not drifting is treated as `0`.
+    pub fn set_drift_tier(&mut self, level: i32) {
+        if level < 0 {
+            self.external_drift_tier = None;
+        } else {
+            let tier = if self.drifting { level.min(3) } else { 0 };
+            if tier > self.external_drift_tier.unwrap_or(0) {
+                let now = self.last_seen_ms.unwrap_or(0);
+                self.tier_jolt = Some((tier, now.wrapping_add(TIER_JOLT_MS)));
+            }
+            self.external_drift_tier = Some(tier);
+            if self.drifting {
+                self.drift_charge_half_ms = 0;
+            }
+        }
+        if self.drifting {
+            self.recompute_outputs();
+        }
+    }
+
+    /// Collision source: `level < 0` guesses from rumble (default), `0` means the game reports
+    /// collisions (no guessing), `> 0` also jolts every held trigger now.
+    pub fn set_impact(&mut self, level: i32) {
+        self.host_impacts = level >= 0;
+        let (Some(now), true, true) = (self.last_seen_ms, level > 0, self.last_update_ms.is_some())
+        else {
+            return;
+        };
+        let cooling = self
+            .impact_cooldown_until_ms
+            .is_some_and(|until| (until.wrapping_sub(now) as i32) > 0);
+        if !cooling && (self.held[SIDE_LEFT] || self.held[SIDE_RIGHT]) {
+            self.impact_until_ms = Some(now.wrapping_add(IMPACT_PULSE_MS));
+            self.impact_cooldown_until_ms = Some(now.wrapping_add(HOST_IMPACT_COOLDOWN_MS));
+            self.impact_sides = self.held;
+            self.recompute_outputs();
+        }
+    }
+
     /// Clears race, drift, EMA, and collision state and schedules immediate Off on both sides.
     /// `last_sent` and `last_xbox_sent` are preserved so the next tick emits Off once.
+    /// Game-reported drift mode is preserved with tier reset to `0`.
     pub fn reset(&mut self) {
         self.held = [false, false];
         self.last_steer = 0.0;
         self.drifting = false;
         self.drift_charge_half_ms = 0;
+        if self.external_drift_tier.is_some() {
+            self.external_drift_tier = Some(0);
+        }
+        self.tier_jolt = None;
         self.last_rumble_move_ms = None;
         self.rumble_ema = 0.0;
         self.ema_initialized = false;
@@ -317,14 +385,27 @@ impl KartTrigger {
         let r2_impact = self.impact_sides[SIDE_RIGHT] && self.held[SIDE_RIGHT];
         let drift_strength = if self.drifting {
             let base = drift_base_strength(self.last_steer.abs());
-            let tier = drift_tier(self.drift_charge_half_ms);
+            let tier = self
+                .external_drift_tier
+                .unwrap_or_else(|| drift_tier(self.drift_charge_half_ms));
             (base + tier).clamp(1, DRIFT_MAX_STRENGTH)
         } else {
             1
         };
 
+        let jolt = self
+            .tier_jolt
+            .map(|(tier, _)| (tier.clamp(1, 3) - 1) as usize);
         self.desired[SIDE_RIGHT] = if r2_impact {
             IMPACT_CMD
+        } else if let Some(i) = jolt {
+            KartCmd::Vibration {
+                start: 2,
+                amp: TIER_JOLT_AMP[i],
+                freq: TIER_JOLT_HZ,
+            }
+        } else if self.drifting && self.external_drift_tier.is_some() {
+            R2_REPORTED_CMD
         } else if self.drifting {
             KartCmd::Feedback {
                 start: DRIFT_START_ZONE,
@@ -338,6 +419,10 @@ impl KartTrigger {
 
         self.desired_xbox[SIDE_RIGHT] = if r2_impact {
             XBOX_R2_IMPACT
+        } else if let Some(i) = jolt {
+            XBOX_R2_TIER[i]
+        } else if self.drifting && self.external_drift_tier.is_some() {
+            0.0
         } else if self.drifting {
             XBOX_R2_DRIFT_BASE + XBOX_R2_DRIFT_SPAN * ((drift_strength - 1) as f32) / 3.0
         } else {
@@ -350,6 +435,13 @@ impl KartTrigger {
             if now_ms.wrapping_sub(last_upd) > WATCHDOG_MS {
                 self.reset();
                 return;
+            }
+        }
+
+        if let Some((_, until)) = self.tier_jolt {
+            if (now_ms.wrapping_sub(until) as i32) >= 0 {
+                self.tier_jolt = None;
+                self.recompute_outputs();
             }
         }
 
@@ -438,7 +530,10 @@ impl KartTrigger {
             let in_cooldown = self
                 .impact_cooldown_until_ms
                 .is_some_and(|until| (until.wrapping_sub(now_ms) as i32) > 0);
-            if !in_cooldown && amp >= IMPACT_AMP_MIN && (amp - self.rumble_ema) >= IMPACT_DELTA_MIN
+            if !self.host_impacts
+                && !in_cooldown
+                && amp >= IMPACT_AMP_MIN
+                && (amp - self.rumble_ema) >= IMPACT_DELTA_MIN
             {
                 self.impact_until_ms = Some(now_ms.wrapping_add(IMPACT_PULSE_MS));
                 self.impact_cooldown_until_ms = Some(now_ms.wrapping_add(IMPACT_COOLDOWN_MS));
@@ -458,7 +553,10 @@ impl KartTrigger {
             if !self.drifting {
                 self.drifting = true;
                 self.drift_charge_half_ms = 0;
-            } else {
+                if self.external_drift_tier.is_some() {
+                    self.external_drift_tier = Some(0);
+                }
+            } else if self.external_drift_tier.is_none() {
                 let mult = if steer.abs() >= DRIFT_ENGAGE_STEER {
                     2
                 } else {
@@ -470,7 +568,11 @@ impl KartTrigger {
             }
         } else {
             self.drifting = false;
+            self.tier_jolt = None;
             self.drift_charge_half_ms = 0;
+            if self.external_drift_tier.is_some() {
+                self.external_drift_tier = Some(0);
+            }
         }
 
         self.recompute_outputs();
@@ -919,5 +1021,275 @@ mod tests {
                 strength: 3
             })
         );
+    }
+
+    #[test]
+    fn external_drift_tier_overrides_timer_and_resets_cleanly() {
+        let run = |k: &mut KartTrigger,
+                   t: &mut u32,
+                   ms: u32,
+                   r2: u8,
+                   steer: f32,
+                   accel: i8,
+                   in_race: bool| {
+            let mut cmds = Vec::new();
+            let mut xboxes = Vec::new();
+            for _ in 0..(ms / 5).max(1) {
+                *t += 5;
+                k.update(0, r2, steer, accel, in_race, 0.0, *t);
+                if let Some(cmd) = k.tick_cmd(1, *t) {
+                    cmds.push((*t, cmd));
+                }
+                if let Some(lv) = k.tick_xbox(1, *t) {
+                    xboxes.push((*t, lv));
+                }
+            }
+            (cmds, xboxes)
+        };
+        let last_cmd = |cmds: &[(u32, KartCmd)]| cmds.last().map(|&(_, c)| c);
+        let jolts = |cmds: &[(u32, KartCmd)]| {
+            cmds.iter()
+                .enumerate()
+                .filter_map(|(i, &(ts, c))| match c {
+                    KartCmd::Vibration { amp, freq, .. } => {
+                        let dur = cmds.get(i + 1).map(|&(next, _)| next - ts);
+                        Some((amp, freq, dur))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+
+        // 1. Default (-1 / never reported) still uses the internal timer.
+        let mut timer_k = KartTrigger::new();
+        let mut t = 0u32;
+        let (cmds, _) = run(&mut timer_k, &mut t, 9_000, 255, 0.2, 1, true);
+        assert_eq!(
+            last_cmd(&cmds),
+            Some(KartCmd::Feedback {
+                start: 4,
+                strength: 4
+            })
+        );
+        assert!(jolts(&cmds).is_empty());
+
+        // 2. Reporting 0 disables the timer from the very first drift and holds light constant Feedback.
+        let mut k = KartTrigger::new();
+        let mut t = 0u32;
+        k.set_drift_tier(0);
+        run(&mut k, &mut t, 200, 0, 0.2, 1, true);
+        let (cmds, _) = run(&mut k, &mut t, 9_000, 255, 0.2, 1, true);
+        assert_eq!(last_cmd(&cmds), Some(R2_REPORTED_CMD));
+        assert!(jolts(&cmds).is_empty());
+
+        // 3. Tiers 1..=3 each emit one 40 Hz, 60 ms Vibration jolt (4 / 6 / 8) then return to R2_REPORTED_CMD.
+        let mut all_cmds = Vec::new();
+        let mut all_xbox = Vec::new();
+        for tier in 1..=3 {
+            k.set_drift_tier(tier);
+            let (cmds, xboxes) = run(&mut k, &mut t, 500, 255, 1.0, 1, true);
+            all_cmds.extend(cmds);
+            all_xbox.extend(xboxes);
+        }
+        let j = jolts(&all_cmds);
+        assert_eq!(j.len(), 3);
+        for (idx, (amp, freq, dur)) in j.iter().enumerate() {
+            assert_eq!(*amp, TIER_JOLT_AMP[idx]);
+            assert_eq!(*freq, TIER_JOLT_HZ);
+            // set_drift_tier stamps until = t0 + TIER_JOLT_MS; first 5 ms tick emits at t0 + 5, expires at t0 + 60.
+            assert_eq!(*dur, Some(TIER_JOLT_MS - 5));
+        }
+        assert!(all_cmds
+            .iter()
+            .all(|&(_, c)| matches!(c, KartCmd::Vibration { .. }) || c == R2_REPORTED_CMD));
+        assert_eq!(
+            all_xbox.iter().map(|&(_, v)| v).collect::<Vec<_>>(),
+            vec![20 * 655, 0, 32 * 655, 0, 45 * 655, 0]
+        );
+
+        // Re-reporting same/lower tier or 0 does not jolt again.
+        k.set_drift_tier(3);
+        let (cmds, _) = run(&mut k, &mut t, 300, 255, 1.0, 1, true);
+        assert!(jolts(&cmds).is_empty());
+        k.set_drift_tier(0);
+        let (cmds, _) = run(&mut k, &mut t, 300, 255, 1.0, 1, true);
+        assert!(jolts(&cmds).is_empty());
+
+        // Jumping straight to tier 2 jolts once at amp 6.
+        let mut jump = KartTrigger::new();
+        let mut tj = 0u32;
+        jump.set_drift_tier(0);
+        run(&mut jump, &mut tj, 200, 0, 0.2, 1, true);
+        run(&mut jump, &mut tj, 300, 255, 0.2, 1, true);
+        jump.set_drift_tier(2);
+        let (cmds, _) = run(&mut jump, &mut tj, 300, 255, 0.2, 1, true);
+        assert_eq!(
+            jolts(&cmds).iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![6]
+        );
+
+        // 4. Values > 3 clamp to 3 (jolt amp 8).
+        k.set_drift_tier(9);
+        let (cmds, _) = run(&mut k, &mut t, 300, 255, 0.2, 1, true);
+        assert_eq!(
+            jolts(&cmds).iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![8]
+        );
+
+        // 5. Releasing R2 mid-jolt stops jolt immediately and resets tier to 0 (staying game-reported).
+        k.set_drift_tier(0);
+        run(&mut k, &mut t, 200, 255, 0.2, 1, true);
+        k.set_drift_tier(3);
+        run(&mut k, &mut t, 20, 255, 0.2, 1, true);
+        let (cmds, _) = run(&mut k, &mut t, 40, 0, 0.2, 1, true);
+        assert!(!matches!(last_cmd(&cmds), Some(KartCmd::Vibration { .. })));
+        let (cmds, _) = run(&mut k, &mut t, 6_000, 255, 0.2, 1, true);
+        assert_eq!(last_cmd(&cmds), Some(R2_REPORTED_CMD));
+        assert!(jolts(&cmds).is_empty());
+        // Next drift tier 1 jolts again.
+        k.set_drift_tier(1);
+        let (cmds, _) = run(&mut k, &mut t, 300, 255, 0.2, 1, true);
+        assert_eq!(
+            jolts(&cmds).iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![4]
+        );
+
+        // 6. Losing running state (accel=0) resets tier to 0 while staying in game-reported mode.
+        k.set_drift_tier(2);
+        run(&mut k, &mut t, 100, 255, 0.2, 1, true);
+        run(&mut k, &mut t, 100, 255, 0.2, 0, true);
+        let (cmds, _) = run(&mut k, &mut t, 6_000, 255, 0.2, 1, true);
+        assert_eq!(last_cmd(&cmds), Some(R2_REPORTED_CMD));
+        assert!(jolts(&cmds).is_empty());
+
+        // 7. Leaving race (in_race=false) resets tier to 0 while staying in game-reported mode.
+        k.set_drift_tier(3);
+        run(&mut k, &mut t, 100, 255, 0.2, 1, true);
+        run(&mut k, &mut t, 100, 255, 0.2, 1, false);
+        let (cmds, _) = run(&mut k, &mut t, 6_000, 255, 0.2, 1, true);
+        assert_eq!(last_cmd(&cmds), Some(R2_REPORTED_CMD));
+        assert!(jolts(&cmds).is_empty());
+
+        // 8. reset() clears jolt and resets tier to 0 while staying in game-reported mode.
+        k.set_drift_tier(3);
+        run(&mut k, &mut t, 100, 255, 0.2, 1, true);
+        k.reset();
+        assert_eq!(k.tick_cmd(1, t), Some(KartCmd::Off));
+        let (cmds, _) = run(&mut k, &mut t, 6_000, 255, 0.2, 1, true);
+        assert_eq!(last_cmd(&cmds), Some(R2_REPORTED_CMD));
+        assert!(jolts(&cmds).is_empty());
+
+        // 9. Reporting a level while not drifting treats it as 0 (no later jolt, disables timer).
+        let mut idle = KartTrigger::new();
+        let mut ti = 0u32;
+        run(&mut idle, &mut ti, 100, 0, 0.2, 1, true);
+        idle.set_drift_tier(2);
+        let (cmds, _) = run(&mut idle, &mut ti, 6_000, 255, 0.2, 1, true);
+        assert_eq!(last_cmd(&cmds), Some(R2_REPORTED_CMD));
+        assert!(jolts(&cmds).is_empty());
+
+        // 10. Negative value (< 0) restores timer mode.
+        k.set_drift_tier(-5);
+        run(&mut k, &mut t, 100, 0, 0.2, 1, true);
+        let (cmds, _) = run(&mut k, &mut t, 9_000, 255, 0.2, 1, true);
+        assert_eq!(
+            last_cmd(&cmds),
+            Some(KartCmd::Feedback {
+                start: 4,
+                strength: 4
+            })
+        );
+    }
+
+    #[test]
+    fn game_reported_impacts_disable_guessing_and_cooldown() {
+        let step = |k: &mut KartTrigger,
+                    t: &mut u32,
+                    ms: u32,
+                    l2: u8,
+                    r2: u8,
+                    rumble: f32,
+                    in_race: bool| {
+            let mut out = [Vec::new(), Vec::new()];
+            for _ in 0..(ms / 5).max(1) {
+                *t += 5;
+                k.update(l2, r2, 0.5, 1, in_race, rumble, *t);
+                for side in 0..2 {
+                    if let Some(cmd) = k.tick_cmd(side, *t) {
+                        out[side as usize].push((*t, cmd));
+                    }
+                }
+            }
+            out
+        };
+        let impacts = |cmds: &[(u32, KartCmd)]| {
+            cmds.iter()
+                .filter(|&&(_, c)| matches!(c, KartCmd::Vibration { .. }))
+                .map(|&(_, c)| c)
+                .collect::<Vec<_>>()
+        };
+
+        // Default (no set_impact call) still guesses from rumble spikes.
+        let mut def = KartTrigger::new();
+        let mut td = 0u32;
+        step(&mut def, &mut td, 200, 255, 255, 0.02, true);
+        let out = step(&mut def, &mut td, 200, 255, 255, 0.8, true);
+        assert_eq!(impacts(&out[0]), vec![IMPACT_CMD]);
+        assert_eq!(impacts(&out[1]), vec![IMPACT_CMD]);
+
+        // set_impact(0) disables rumble-spike guessing.
+        let mut k = KartTrigger::new();
+        let mut t = 0u32;
+        k.set_drift_tier(0);
+        k.set_impact(0);
+        step(&mut k, &mut t, 200, 255, 255, 0.02, true);
+        let out = step(&mut k, &mut t, 300, 255, 255, 0.8, true);
+        assert!(impacts(&out[0]).is_empty());
+        assert!(impacts(&out[1]).is_empty());
+
+        // set_impact(1) jolts every currently held trigger.
+        k.set_impact(1);
+        let out = step(&mut k, &mut t, 200, 255, 255, 0.0, true);
+        assert_eq!(impacts(&out[0]), vec![IMPACT_CMD]);
+        assert_eq!(impacts(&out[1]), vec![IMPACT_CMD]);
+
+        // Only held triggers jolt.
+        step(&mut k, &mut t, 300, 0, 255, 0.0, true);
+        k.set_impact(1);
+        let out = step(&mut k, &mut t, 200, 0, 255, 0.0, true);
+        assert!(impacts(&out[0]).is_empty());
+        assert_eq!(impacts(&out[1]), vec![IMPACT_CMD]);
+
+        // Cooldown is HOST_IMPACT_COOLDOWN_MS (300 ms).
+        step(&mut k, &mut t, 400, 0, 255, 0.0, true);
+        let mut burst = Vec::new();
+        for _ in 0..10 {
+            k.set_impact(1);
+            let out = step(&mut k, &mut t, 20, 0, 255, 0.0, true);
+            burst.extend(out[1].iter().copied());
+        }
+        assert_eq!(impacts(&burst).len(), 1);
+
+        // Collision takes priority over a simultaneous drift tier jolt.
+        let mut prio = KartTrigger::new();
+        let mut tp = 0u32;
+        prio.set_drift_tier(0);
+        prio.set_impact(0);
+        step(&mut prio, &mut tp, 300, 0, 255, 0.0, true);
+        prio.set_impact(1);
+        prio.set_drift_tier(1);
+        let out = step(&mut prio, &mut tp, 300, 0, 255, 0.0, true);
+        assert_eq!(impacts(&out[1]), vec![IMPACT_CMD]);
+
+        // Ignored outside race; negative value restores rumble guessing.
+        step(&mut k, &mut t, 100, 0, 0, 0.0, false);
+        k.set_impact(1);
+        let out = step(&mut k, &mut t, 100, 0, 0, 0.0, false);
+        assert!(impacts(&out[1]).is_empty());
+
+        k.set_impact(-1);
+        step(&mut k, &mut t, 300, 255, 255, 0.02, true);
+        let out = step(&mut k, &mut t, 200, 255, 255, 0.8, true);
+        assert_eq!(impacts(&out[1]), vec![IMPACT_CMD]);
     }
 }

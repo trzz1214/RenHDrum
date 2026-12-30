@@ -1,6 +1,6 @@
 # `mkw-recomp`: Upgrading the RenHDrum `0.5` Bridge to `0.7.2`
 
-> Applies to the `mkw-recomp` RenHDrum `0.5` bridge (upgrading to `0.7.2`), kept as history. For current `0.9.0` hosts, see [`UPGRADING.md`](../../UPGRADING.md).
+> Applies to the `mkw-recomp` RenHDrum `0.5` bridge (upgrading to `0.7.2`), kept as history. For current `0.9.1` hosts, see [`UPGRADING.md`](../../UPGRADING.md). For my `mkw-recomp` `v0.1.29` build with RenHDrum `0.9.1`, see [`mkw-0.1.29-renhdrum-0.9.1-changes.md`](mkw-0.1.29-renhdrum-0.9.1-changes.md).
 
 This page is for the [`mkw-recomp`](https://github.com/adriadam10/mkw-recomp) developers. `mkw-recomp` ships its own integration on the `0.5` bridge, which accepts `renhdrum.dll` `0.5.0` only. I am not opening a pull request: take whatever is useful, and I am happy to answer questions.
 

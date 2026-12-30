@@ -30,7 +30,7 @@ dotnet run -c Release --no-build
 ## Expected Output
 
 ```text
-RenHDrum C# Integration Example (Version 0x000900)
+RenHDrum C# Integration Example (Version 0x000901)
 Emitted Subcommand 0x10 packet at t=15 ms:
   10 01 ...
 RenHDrum C# tick loop completed successfully.

@@ -159,6 +159,10 @@ static struct {
     void (*tri_note_action)(RenHdcTriTrigger *, uint32_t);
     int32_t (*tri_update_xbox)(RenHdcTriTrigger *, uint32_t, uint8_t, float, float, float, float, bool, uint16_t *); /* 0.8.0+ */
     int32_t (*tri_set_xbox_enabled)(RenHdcTriTrigger *, bool); /* optional (0.9.0+) */
+    int32_t (*trigger_scale_force)(const uint8_t *, int32_t, uint8_t *); /* optional (0.9.0+) */
+    uint16_t (*trigger_scale_xbox)(uint16_t, int32_t); /* optional (0.9.0+) */
+    int32_t (*tri_set_force_set)(RenHdcTriTrigger *, int32_t); /* optional (0.9.0+) */
+    int32_t (*tri_set_sensitivity)(RenHdcTriTrigger *, int32_t); /* optional (0.9.0+) */
     RenHdcTriggerPreset *(*preset_create)(void);
     void (*preset_destroy)(RenHdcTriggerPreset *);
     void (*preset_set)(RenHdcTriggerPreset *, uint8_t, float, uint32_t);
@@ -177,6 +181,8 @@ static struct {
     int32_t (*dir_set_item_rules)(RenHdcTriggerDirector *, const char *);
     void (*dir_pull)(RenHdcTriggerDirector *, uint8_t, float, uint32_t);
     void (*dir_racing)(RenHdcTriggerDirector *, float, int8_t, bool, uint32_t); /* optional */
+    void (*dir_racing_charge)(RenHdcTriggerDirector *, int32_t); /* optional */
+    void (*dir_racing_impact)(RenHdcTriggerDirector *, int32_t); /* optional */
     void (*dir_ammo)(RenHdcTriggerDirector *, uint8_t, int32_t);
     void (*dir_game_rumble)(RenHdcTriggerDirector *, float, uint32_t);
     int32_t (*dir_tick)(RenHdcTriggerDirector *, uint8_t, uint32_t, uint8_t *);
@@ -479,6 +485,8 @@ typedef struct RhUserOpts {
     int ds4_enabled;
     int ds4_strength;
     int flydigi_triggers;
+    int trigger_strength;
+    int trigger_sensitivity;
 } RhUserOpts;
 
 static int rh_store_get_locked(const char *key, int fallback) {
@@ -513,6 +521,12 @@ static RhUserOpts rh_read_opts(void) {
     u.flydigi_triggers = rh_store_get_locked("flydigi_triggers", 4);
     if (u.flydigi_triggers < 0) u.flydigi_triggers = 0;
     if (u.flydigi_triggers > 4) u.flydigi_triggers = 4;
+    u.trigger_strength = rh_store_get_locked("trigger_strength", 100);
+    if (u.trigger_strength < 0) u.trigger_strength = 0;
+    if (u.trigger_strength > 125) u.trigger_strength = 125;
+    u.trigger_sensitivity = rh_store_get_locked("trigger_sensitivity", 1);
+    if (u.trigger_sensitivity < 0) u.trigger_sensitivity = 0;
+    if (u.trigger_sensitivity > 2) u.trigger_sensitivity = 2;
     ReleaseSRWLockShared(&rh_store_lock);
     return u;
 }
@@ -554,12 +568,43 @@ static int rh_build_exe_sibling_path(const rh_path_char *filename, rh_path_char 
     return 1;
 }
 
+int rh_migrate_trigger_strength(int has_ds_str, int ds_str, int has_fly, int fly_mode,
+                                int has_ds_hd, int ds_hd, int *out_strength, int *out_follow) {
+    if (has_ds_str) {
+        int s = ds_str < 0 ? 0 : (ds_str > 3 ? 3 : ds_str);
+        if (out_strength) *out_strength = (s + 1) * 25;
+        if (out_follow) *out_follow = has_ds_hd ? (ds_hd != 0) : 1;
+        return 1;
+    }
+    if (has_fly) {
+        if (fly_mode <= 0) {
+            if (out_strength) *out_strength = 0;
+            if (out_follow) *out_follow = has_ds_hd ? (ds_hd != 0) : 1;
+        } else if (fly_mode == 1) {
+            if (out_strength) *out_strength = 100;
+            if (out_follow) *out_follow = has_ds_hd ? (ds_hd != 0) : 0;
+        } else if (fly_mode == 2) {
+            if (out_strength) *out_strength = 50;
+            if (out_follow) *out_follow = has_ds_hd ? (ds_hd != 0) : 1;
+        } else if (fly_mode == 3) {
+            if (out_strength) *out_strength = 75;
+            if (out_follow) *out_follow = has_ds_hd ? (ds_hd != 0) : 1;
+        } else {
+            if (out_strength) *out_strength = 100;
+            if (out_follow) *out_follow = has_ds_hd ? (ds_hd != 0) : 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void rh_ini_load_locked(void) {
     if (!rh_store || !rh.store_set) return;
     rh_path_char ini_path[MAX_PATH];
     if (!rh_build_exe_sibling_path(RH_PATH("renhdrum.ini"), ini_path, MAX_PATH)) return;
     FILE *fp = rh_path_fopen(ini_path, RH_PATH("r"));
     if (!fp) return;
+    int has_new_str = 0, has_ds_str = 0, ds_str = 3, has_fly = 0, fly_mode = 4, has_ds_hd = 0, ds_hd = 1;
     char line[512];
     while (fgets(line, sizeof(line), fp)) {
         char *p = rh_trim(line);
@@ -573,10 +618,21 @@ static void rh_ini_load_locked(void) {
         char *end = NULL;
         long val = strtol(val_str, &end, 10);
         if (end != val_str && *end == '\0') {
+            if (strcmp(key, "trigger_strength") == 0) has_new_str = 1;
+            else if (strcmp(key, "dualsense_trigger_strength") == 0) { has_ds_str = 1; ds_str = (int)val; }
+            else if (strcmp(key, "flydigi_triggers") == 0) { has_fly = 1; fly_mode = (int)val; }
+            else if (strcmp(key, "dualsense_hd_triggers") == 0) { has_ds_hd = 1; ds_hd = (int)val; }
             rh.store_set(rh_store, key, (int32_t)val);
         }
     }
     fclose(fp);
+    if (!has_new_str) {
+        int m_str = 100, m_follow = 1;
+        if (rh_migrate_trigger_strength(has_ds_str, ds_str, has_fly, fly_mode, has_ds_hd, ds_hd, &m_str, &m_follow)) {
+            rh.store_set(rh_store, "trigger_strength", (int32_t)m_str);
+            if (!has_ds_hd && !m_follow) rh.store_set(rh_store, "dualsense_hd_triggers", 0);
+        }
+    }
 }
 
 static SRWLOCK rh_ini_lock = SRWLOCK_INIT;
@@ -1281,6 +1337,154 @@ static void rh_deck_step(int64_t now_us) {
 /* ---- DualSense state (per-pad slots; lock order: restart_lock -> tri_lock -> lock -> dsp_lock -> audio_claim_lock) ---- */
 /* An IMPACT_PULSE beats layer 1 this long: the core pulse length (IMPACT_DURATION_MS 150 in RenHDrum). */
 #define RH_PULSE_BEATS_TRI_MS 150
+static const uint8_t RH_TRIG_OFF[11] = {0x05};
+static volatile LONG rh_trig_strength_pct = 100;
+static volatile LONG rh_trig_sens = 1;         /* 0 Low, 1 Normal, 2 High */
+static volatile LONG rh_trig_test_gen = 0;     /* bumped when Test vibration is pressed */
+
+/* Single force-scaling point for every 11-byte trigger effect (DualSense USB/BT and Flydigi Apex 5). */
+static void scale_trigger_effect(const uint8_t in11[11], int pct, uint8_t out11[11]) {
+    if (rh.trigger_scale_force) {
+        rh.trigger_scale_force(in11, pct, out11);
+    } else {
+        memcpy(out11, pct <= 0 ? RH_TRIG_OFF : in11, 11);
+    }
+}
+
+/* Single force-scaling point for Xbox trigger motor levels. */
+static uint16_t scale_xbox_trigger(uint16_t level, int pct) {
+    if (rh.trigger_scale_xbox) return rh.trigger_scale_xbox(level, pct);
+    return pct <= 0 ? 0 : level;
+}
+
+static RenHdcTriTrigger *make_tri_trigger(void) {
+    if (!rh.tri_create) return NULL;
+    RenHdcTriTrigger *t = rh.tri_create();
+    if (t) {
+        if (rh.tri_set_force_set) rh.tri_set_force_set(t, 1);
+        if (rh.tri_set_sensitivity)
+            rh.tri_set_sensitivity(t, (int)InterlockedCompareExchange(&rh_trig_sens, 1, 1));
+    }
+    return t;
+}
+
+typedef struct RhTrigTest {
+    RenHdcTriTrigger *tri[2];
+    uint32_t seen_gen;
+    uint32_t start_ms[2];
+    uint8_t active[2];
+    uint16_t xbox_lvl[2];
+} RhTrigTest;
+
+static void trig_test_init(RhTrigTest *tt) {
+    memset(tt, 0, sizeof *tt);
+    tt->seen_gen = (uint32_t)InterlockedCompareExchange(&rh_trig_test_gen, 0, 0);
+}
+
+static void trig_test_drop(RhTrigTest *tt) {
+    for (int s = 0; s < 2; s++) {
+        if (tt->tri[s] && rh.tri_destroy) rh.tri_destroy(tt->tri[s]);
+        tt->tri[s] = NULL;
+        tt->active[s] = 0;
+        tt->xbox_lvl[s] = 0;
+    }
+}
+
+static void trig_test_sample(uint32_t dt, float *al, float *fl, float *ah, float *fh, int *done) {
+    *done = 0;
+    if (dt < 60u) {
+        *al = 0.20f; *fl = 180.0f; *ah = 0.01f; *fh = 250.0f;
+    } else if (dt < 350u) {
+        *al = 0.0f; *fl = 160.0f; *ah = 0.0f; *fh = 320.0f;
+    } else if (dt < 600u) {
+        *al = 0.60f; *fl = 160.0f; *ah = 0.10f; *fh = 320.0f;
+    } else {
+        *al = 0.0f; *fl = 160.0f; *ah = 0.0f; *fh = 320.0f;
+        *done = 1;
+    }
+}
+
+static int trig_test_step_ds(RhTrigTest *tt, uint32_t ms, const int depth[2], uint8_t out_eff[2][11]) {
+    const uint32_t gen = (uint32_t)InterlockedCompareExchange(&rh_trig_test_gen, 0, 0);
+    if (gen != tt->seen_gen) {
+        tt->seen_gen = gen;
+        for (int s = 0; s < 2; s++) {
+            tt->active[s] = 0;
+            if (depth[s] > 12) {
+                if (tt->tri[s] && rh.tri_destroy) rh.tri_destroy(tt->tri[s]);
+                tt->tri[s] = make_tri_trigger();
+                tt->start_ms[s] = ms;
+                tt->active[s] = tt->tri[s] != NULL;
+            }
+        }
+    }
+    int mask = 0;
+    for (int s = 0; s < 2; s++) {
+        if (!tt->active[s]) continue;
+        const int32_t signed_dt = (int32_t)(ms - tt->start_ms[s]);
+        const uint32_t dt = signed_dt < 0 ? 0u : (uint32_t)signed_dt;
+        float al, fl, ah, fh;
+        int done = 0;
+        trig_test_sample(dt, &al, &fl, &ah, &fh, &done);
+        if (done) {
+            tt->active[s] = 0;
+            if (tt->tri[s] && rh.tri_destroy) rh.tri_destroy(tt->tri[s]);
+            tt->tri[s] = NULL;
+            memcpy(out_eff[s], RH_TRIG_OFF, 11);
+            mask |= 1 << s;
+        } else if (tt->tri[s] && rh.tri_update) {
+            if (rh.tri_update(tt->tri[s], ms, (uint8_t)(depth[s] > 12 ? depth[s] : 13),
+                              al, fl, ah, fh, true, out_eff[s]) == 1) {
+                mask |= 1 << s;
+            }
+        }
+    }
+    return mask;
+}
+
+static int trig_test_step_xbox(RhTrigTest *tt, uint32_t ms, const int depth[2]) {
+    const uint32_t gen = (uint32_t)InterlockedCompareExchange(&rh_trig_test_gen, 0, 0);
+    if (gen != tt->seen_gen) {
+        tt->seen_gen = gen;
+        for (int s = 0; s < 2; s++) {
+            tt->active[s] = 0;
+            tt->xbox_lvl[s] = 0;
+            if (depth[s] > 12) {
+                if (tt->tri[s] && rh.tri_destroy) rh.tri_destroy(tt->tri[s]);
+                tt->tri[s] = make_tri_trigger();
+                tt->start_ms[s] = ms;
+                tt->active[s] = tt->tri[s] != NULL;
+            }
+        }
+    }
+    int active_any = 0;
+    for (int s = 0; s < 2; s++) {
+        if (!tt->active[s]) { tt->xbox_lvl[s] = 0; continue; }
+        const int32_t signed_dt = (int32_t)(ms - tt->start_ms[s]);
+        const uint32_t dt = signed_dt < 0 ? 0u : (uint32_t)signed_dt;
+        float al, fl, ah, fh;
+        int done = 0;
+        trig_test_sample(dt, &al, &fl, &ah, &fh, &done);
+        if (done) {
+            tt->active[s] = 0;
+            tt->xbox_lvl[s] = 0;
+            if (tt->tri[s] && rh.tri_destroy) rh.tri_destroy(tt->tri[s]);
+            tt->tri[s] = NULL;
+        } else if (tt->tri[s] && rh.tri_update_xbox) {
+            uint16_t lv = 0;
+            if (rh.tri_update_xbox(tt->tri[s], ms, (uint8_t)(depth[s] > 12 ? depth[s] : 13),
+                                   al, fl, ah, fh, true, &lv) >= 0) {
+                tt->xbox_lvl[s] = lv;
+            }
+            active_any = 1;
+        }
+    }
+    return active_any;
+}
+
+void rh_trigger_test_start(void) {
+    InterlockedIncrement(&rh_trig_test_gen);
+}
 typedef struct RhDsSlot {
     SRWLOCK restart_lock;
     SRWLOCK tri_lock;
@@ -1330,6 +1534,11 @@ typedef struct RhDsSlot {
     int tri_last_valid[2];
     int dir_active[2];
     int trig_held[2];
+    int trig_off;
+    uint8_t raw_trig[2][11];
+    uint8_t sent_trig[2][11];
+    int last_trig_pct;
+    RhTrigTest trig_test;
     uint8_t bt_effect[2][11];
     int bt_effect_set[2];
     int bt_release_once[2];
@@ -1376,7 +1585,9 @@ static uint16_t rh_xb_tri_level[2];
 static uint16_t rh_xb_kart_level[2];
 static int rh_xb_tri_due;
 static int64_t rh_xb_trig_sent_us;
+static uint16_t rh_xb_trig_sent[2];
 static uint16_t rh_xb_made[4];  /* last motors the core made, replayed when only the trigger level changed */
+static RhTrigTest rh_xb_trig_test;
 
 /* ---- Steam Controller 2026 grips state ---- */
 static SRWLOCK rh_sv_lock = SRWLOCK_INIT;
@@ -2143,7 +2354,7 @@ static int rh_slot_make_triggers(RhDsSlot *slot, int *created) {
     int first = 0;
     for (int s = 0; s < 2; s++) {
         if (!slot->tri[s]) {
-            slot->tri[s] = rh.tri_create();
+            slot->tri[s] = make_tri_trigger();
             if (slot->tri[s]) {
                 if (created) *created = 1;
                 if (!slot->trigger_logged) {
@@ -2169,6 +2380,7 @@ static int rh_slot_make_triggers(RhDsSlot *slot, int *created) {
 /* 1 = there was something to drop, so the pad needs an Off effect. */
 static int rh_slot_drop_triggers(RhDsSlot *slot) {
     int had = 0;
+    trig_test_drop(&slot->trig_test);
     for (int s = 0; s < 2; s++) {
         slot->dir_active[s] = 0;
         if (slot->tri[s]) {
@@ -3140,7 +3352,6 @@ static void rh_fly_sync(void) {
     const int mode = rh_fly_trig_mode();
     ReleaseSRWLockShared(&rh_store_lock);
     const int want = mode != 0;
-    InterlockedExchange(&rh_fly_trig_strength_pct, (LONG)rh_fly_trig_strength(mode));
     int log_on = 0;
     int created = 0;
     AcquireSRWLockExclusive(&rh_fly_slot.tri_lock);
@@ -3197,6 +3408,13 @@ static void rh_fly_open(void *pad, void *joy) {
     rh_fly_slot.pad = pad;
     rh_fly_slot.joy = joy;
     rh_fly_slot.tri_fresh[0] = rh_fly_slot.tri_fresh[1] = 0;
+    rh_fly_slot.trig_off = 0;
+    rh_fly_slot.last_trig_pct = -1;
+    memcpy(rh_fly_slot.raw_trig[0], RH_TRIG_OFF, 11);
+    memcpy(rh_fly_slot.raw_trig[1], RH_TRIG_OFF, 11);
+    memcpy(rh_fly_slot.sent_trig[0], RH_TRIG_OFF, 11);
+    memcpy(rh_fly_slot.sent_trig[1], RH_TRIG_OFF, 11);
+    trig_test_init(&rh_fly_slot.trig_test);
     rh_fly_slot.active = 1;
     ReleaseSRWLockExclusive(&rh_fly_slot.lock);
     ReleaseSRWLockExclusive(&rh_fly_slot.tri_lock);
@@ -3264,8 +3482,31 @@ static void rh_fly_flush(int64_t now_us) {
 
 static const uint8_t OFF_EFFECT11[11] = {0x05};
 
-/* "dualsense_trigger_strength" (CHOICE 0..3 = 25/50/75/100 %) as percent; refreshed by the DualSense loop. */
-static volatile LONG rh_trig_strength_pct = 100;
+/* Send an 11-byte trigger effect through the single force-scaling point (caller holds tri_lock, lock). */
+static void rh_ds_emit_trigger_locked(RhDsSlot *slot, int is_right, const uint8_t raw11[11], int pct, int bt36,
+                                      void *joy, int *send_usb, uint8_t out_scaled[11]) {
+    scale_trigger_effect(raw11, pct, out_scaled);
+    memcpy(slot->raw_trig[is_right], raw11, 11);
+    memcpy(slot->sent_trig[is_right], out_scaled, 11);
+    slot->trig_held[is_right] = (out_scaled[0] != 0x05 && out_scaled[0] != 0x00) ? 1 : 0;
+    *send_usb = 0;
+    if (slot == &rh_fly_slot) {
+        rh_fly_queue(is_right, out_scaled);
+    } else if (bt36) {
+        AcquireSRWLockExclusive(&slot->dsp_lock);
+        if (out_scaled[0] == 0x05) {
+            slot->bt_effect_set[is_right] = 0;
+            slot->bt_release_once[is_right] = 1;
+        } else {
+            memcpy(slot->bt_effect[is_right], out_scaled, 11);
+            slot->bt_effect_set[is_right] = 1;
+            slot->bt_release_once[is_right] = 0;
+        }
+        ReleaseSRWLockExclusive(&slot->dsp_lock);
+    } else if (joy && rh.hd_trigger_block && sdl.send_effect) {
+        *send_usb = 1;
+    }
+}
 
 /* One trigger of a DualSense slot or of rh_fly_slot. */
 static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
@@ -3286,8 +3527,10 @@ static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
     }
     void *pad = NULL;
     void *joy = NULL;
+    const int trig_pct = (int)InterlockedCompareExchange(
+        slot == &rh_fly_slot ? &rh_fly_trig_strength_pct : &rh_trig_strength_pct, 100, 100);
     AcquireSRWLockShared(&slot->lock);
-    if (slot->active && slot->tri[is_right] && slot->pad && slot->joy) {
+    if (slot->active && slot->pad && slot->joy && (slot->tri[is_right] || trig_pct <= 0 || slot->trig_off)) {
         pad = slot->pad;
         joy = slot->joy;
     }
@@ -3301,24 +3544,113 @@ static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
     if (axis < 0) axis = 0;
     if (axis > 32767) axis = 32767;
     uint8_t depth = (uint8_t)(axis * 255 / 32767);
+    int both_depth[2] = {0, 0};
+    {
+        int other_axis = rh_sdl_get_axis(pad, is_right ? 4 : 5);
+        if (other_axis < 0) other_axis = 0;
+        if (other_axis > 32767) other_axis = 32767;
+        both_depth[is_right] = (int)depth;
+        both_depth[!is_right] = (int)(other_axis * 255 / 32767);
+    }
 
     /* Action buttons (exclude BACK=4, GUIDE=5, START=6, paddles, touchpad, misc) + opposite trigger */
     static const int action_buttons[12] = {0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14};
-    int other_axis = rh_sdl_get_axis(pad, is_right ? 4 : 5);
-    if (other_axis < 0) other_axis = 0;
-    int other_action = (other_axis * 255 / 32767) > 12;
+    int other_action = both_depth[!is_right] > 12;
     for (size_t i = 0; !other_action && i < 12; i++) {
         other_action = rh_sdl_get_button(pad, action_buttons[i]);
     }
 
     uint8_t effect11[11];
+    uint8_t scaled11[11];
     int changed = 0;
     int bt36 = 0;
+    int send_usb = 0;
     int log_pulse = 0, log_pulse_tri = 0;   /* logged after slot->lock is released */
     static uint32_t pulse_log_ms[2];
     AcquireSRWLockExclusive(&slot->lock);
-    if (slot->active && slot->tri[is_right]) {
+    if (slot->active) {
         uint32_t now_ms = (uint32_t)(now_us / 1000);
+        bt36 = slot->bt_report36;
+        joy = slot->joy;
+
+        /* At 0%, send Off once and release both triggers until strength rises above 0. */
+        if (trig_pct <= 0) {
+            trig_test_drop(&slot->trig_test);
+            if (!slot->trig_off) {
+                (void)rh_slot_drop_triggers(slot);
+                slot->trig_off = 1;
+                slot->last_trig_pct = 0;
+                for (int s = 0; s < 2; s++) {
+                    int su = 0;
+                    uint8_t sc[11];
+                    rh_ds_emit_trigger_locked(slot, s, RH_TRIG_OFF, 0, bt36, joy, &su, sc);
+                    if (su && joy && rh.hd_trigger_block && sdl.send_effect) {
+                        uint8_t blk[RENHDRUM_DS5_EFFECTS_SIZE];
+                        if (rh.hd_trigger_block(s, sc, blk) == RENHDRUM_OK) {
+                            sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
+                        }
+                    }
+                }
+            }
+            ReleaseSRWLockExclusive(&slot->lock);
+            ReleaseSRWLockExclusive(&slot->tri_lock);
+            return;
+        }
+        if (slot->trig_off) {
+            slot->trig_off = 0;
+            for (int s = 0; s < 2; s++) {
+                memcpy(slot->raw_trig[s], RH_TRIG_OFF, 11);
+                memcpy(slot->sent_trig[s], RH_TRIG_OFF, 11);
+            }
+            slot->last_trig_pct = -1;
+            if (slot != &rh_fly_slot || rh_fly.hid) (void)rh_slot_make_triggers(slot, NULL);
+        }
+        if (!slot->tri[is_right]) {
+            ReleaseSRWLockExclusive(&slot->lock);
+            ReleaseSRWLockExclusive(&slot->tri_lock);
+            return;
+        }
+        const int pct_changed = (slot->last_trig_pct != trig_pct);
+        if (is_right == 1 || slot->last_trig_pct < 0) slot->last_trig_pct = trig_pct;
+
+        /* Test vibration pulses held triggers without calling tri_note_action. */
+        uint8_t out_test[2][11];
+        const int test_mask = (is_right == 0) ? trig_test_step_ds(&slot->trig_test, now_ms, both_depth, out_test) : 0;
+        const int in_test = slot->trig_test.active[0] || slot->trig_test.active[1] || test_mask != 0;
+        if (in_test) {
+            for (int s = 0; s < 2; s++) {
+                if (test_mask & (1 << s)) {
+                    int su = 0;
+                    uint8_t sc[11];
+                    rh_ds_emit_trigger_locked(slot, s, out_test[s], trig_pct, bt36, joy, &su, sc);
+                    if (su && joy && rh.hd_trigger_block && sdl.send_effect) {
+                        uint8_t blk[RENHDRUM_DS5_EFFECTS_SIZE];
+                        if (rh.hd_trigger_block(s, sc, blk) == RENHDRUM_OK) {
+                            sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
+                        }
+                    }
+                } else if (pct_changed && slot->trig_test.active[s] &&
+                           slot->raw_trig[s][0] != 0x05 && slot->raw_trig[s][0] != 0x00) {
+                    uint8_t rescaled[11];
+                    scale_trigger_effect(slot->raw_trig[s], trig_pct, rescaled);
+                    if (memcmp(rescaled, slot->sent_trig[s], 11) != 0) {
+                        int su = 0;
+                        uint8_t sc[11];
+                        rh_ds_emit_trigger_locked(slot, s, slot->raw_trig[s], trig_pct, bt36, joy, &su, sc);
+                        if (su && joy && rh.hd_trigger_block && sdl.send_effect) {
+                            uint8_t blk[RENHDRUM_DS5_EFFECTS_SIZE];
+                            if (rh.hd_trigger_block(s, sc, blk) == RENHDRUM_OK) {
+                                sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
+                            }
+                        }
+                    }
+                }
+            }
+            ReleaseSRWLockExclusive(&slot->lock);
+            ReleaseSRWLockExclusive(&slot->tri_lock);
+            return;
+        }
+
         /* use_dir was decided before the axis reads above, which wait while the game thread polls SDL. A preset the
            host set meanwhile must not be taken as the director's leftover and dropped. rh_trigger_preset raises manual
            before gen, so reading gen first means: a new gen here always comes with its manual flag. */
@@ -3381,9 +3713,8 @@ static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
                     LONG packed = InterlockedCompareExchange(&rh_preset_packed[is_right], 0, 0);
                     uint8_t pid = (uint8_t)((packed >> 16) & 0xFF);
                     float plvl = (float)(packed & 0xFFFF) / 1000.0f;
-                    const LONG spct = InterlockedCompareExchange(
-                        slot == &rh_fly_slot ? &rh_fly_trig_strength_pct : &rh_trig_strength_pct, 0, 0);
-                    if (rh.preset_set_strength) rh.preset_set_strength(slot->preset[is_right], (int32_t)spct);
+                    /* Presets stay at 100%; trigger_strength scales once right before sending. */
+                    if (rh.preset_set_strength) rh.preset_set_strength(slot->preset[is_right], 100);
                     rh.preset_set(slot->preset[is_right], pid, plvl, now_ms);
                     if (pid == 12) {   /* IMPACT_PULSE: for RH_PULSE_BEATS_TRI_MS it beats layer 1 */
                         slot->pulse_until_ms[is_right] = now_ms + RH_PULSE_BEATS_TRI_MS;
@@ -3397,9 +3728,6 @@ static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
                 const int in_pulse = slot->pulse_until_ms[is_right] && now_ms < slot->pulse_until_ms[is_right];
                 uint8_t p11[11];
                 int pt = rh.preset_tick(slot->preset[is_right], now_ms, p11);
-                /* Which bytes go out, in this order: (a) a pulse is on: the preset's bytes; (b) layer 1 (the game's
-                   rumble-following trigger) has an effect: its new bytes whenever they change, whatever the preset does; (c) layer 1 has
-                   none: the preset's bytes (Off too); (d) layer 1 just went Off: the running preset's last bytes, else Off. */
                 if (pt == 1) {
                     slot->preset_active[is_right] = p11[0] != 0x05;
                     if (slot->preset_active[is_right]) memcpy(slot->preset_last[is_right], p11, 11);
@@ -3418,7 +3746,6 @@ static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
                     memcpy(effect11, slot->preset_active[is_right] ? slot->preset_last[is_right] : OFF_EFFECT11, 11);
                     changed = 1;
                 }
-                /* The pulse is over: give the trigger back to layer 1 if it has an effect, else the running preset, else Off. */
                 if (slot->pulse_until_ms[is_right] && !in_pulse) {
                     slot->pulse_until_ms[is_right] = 0;
                     if (!changed) {
@@ -3436,29 +3763,26 @@ static void rh_ds_trigger_step(RhDsSlot *slot, int64_t now_us, int is_right,
                 changed = 1;
             }
         }
-        if (changed == 1) {
-            slot->trig_held[is_right] = (effect11[0] != 0x05) ? 1 : 0;
+        /* Live strength change while holding a trigger re-scales the last raw effect immediately. */
+        if (!changed && pct_changed && slot->raw_trig[is_right][0] != 0x05 && slot->raw_trig[is_right][0] != 0x00) {
+            uint8_t rescaled[11];
+            scale_trigger_effect(slot->raw_trig[is_right], trig_pct, rescaled);
+            if (memcmp(rescaled, slot->sent_trig[is_right], 11) != 0) {
+                memcpy(effect11, slot->raw_trig[is_right], 11);
+                changed = 1;
+            }
         }
-        bt36 = slot->bt_report36;
-        joy = slot->joy;
+        if (changed == 1) {
+            rh_ds_emit_trigger_locked(slot, is_right, effect11, trig_pct, bt36, joy, &send_usb, scaled11);
+        }
     }
     ReleaseSRWLockExclusive(&slot->lock);
 
     if (log_pulse) hos_log("trigger: pulse side=%d tri=%d", is_right, log_pulse_tri);
-    if (changed == 1) {
-        if (slot == &rh_fly_slot) {
-            rh_fly_queue(is_right, effect11);
-        } else if (bt36) {
-            AcquireSRWLockExclusive(&slot->dsp_lock);
-            memcpy(slot->bt_effect[is_right], effect11, 11);
-            slot->bt_effect_set[is_right] = 1;
-            slot->bt_release_once[is_right] = 0;
-            ReleaseSRWLockExclusive(&slot->dsp_lock);
-        } else if (joy && rh.hd_trigger_block && sdl.send_effect) {
-            uint8_t blk[RENHDRUM_DS5_EFFECTS_SIZE];
-            if (rh.hd_trigger_block(is_right, effect11, blk) == RENHDRUM_OK) {
-                sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
-            }
+    if (send_usb && joy && rh.hd_trigger_block && sdl.send_effect) {
+        uint8_t blk[RENHDRUM_DS5_EFFECTS_SIZE];
+        if (rh.hd_trigger_block(is_right, scaled11, blk) == RENHDRUM_OK) {
+            sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
         }
     }
     ReleaseSRWLockExclusive(&slot->tri_lock);
@@ -3539,7 +3863,14 @@ static int rh_ds_detach_slot(int slot_idx, int untrack_pad) {
     slot->pulse_until_ms[0] = slot->pulse_until_ms[1] = 0;
     slot->tri_last_valid[0] = slot->tri_last_valid[1] = 0;
     slot->dir_active[0] = slot->dir_active[1] = 0;
+    slot->trig_off = 0;
+    slot->last_trig_pct = -1;
+    trig_test_drop(&slot->trig_test);
     memset(slot->tri_last, 0, sizeof(slot->tri_last));
+    memcpy(slot->raw_trig[0], RH_TRIG_OFF, 11);
+    memcpy(slot->raw_trig[1], RH_TRIG_OFF, 11);
+    memcpy(slot->sent_trig[0], RH_TRIG_OFF, 11);
+    memcpy(slot->sent_trig[1], RH_TRIG_OFF, 11);
     InterlockedExchange(&slot->bt_run, 0);
     ReleaseSRWLockExclusive(&slot->lock);
 
@@ -4123,6 +4454,24 @@ static void rh_xb_tri_step(int64_t now_us) {
     const int on = InterlockedCompareExchange(&rh_fx_want, 0, 0) && !muted && react_on;
     const int dir_ok = InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0 && rh.dir_tick_xbox != NULL;
     int strength_synced = 0;
+    int test_depth[2] = {0, 0};
+    if (rh_xb_pad) {
+        for (int s = 0; s < 2; s++) {
+            int ax = rh_sdl_get_axis(rh_xb_pad, s ? 5 : 4);
+            if (ax < 0) ax = 0;
+            if (ax > 32767) ax = 32767;
+            test_depth[s] = ax * 255 / 32767;
+        }
+    }
+    if (trig_test_step_xbox(&rh_xb_trig_test, ms, test_depth)) {
+        for (int s = 0; s < 2; s++) {
+            if (rh_xb_trig_test.xbox_lvl[s] != rh_xb_tri_level[s]) {
+                rh_xb_tri_level[s] = rh_xb_trig_test.xbox_lvl[s];
+                rh_xb_tri_due = 1;
+            }
+        }
+        return;
+    }
     for (int s = 0; s < 2; s++) {
         if (!rh_xb_tri[s] && !(dir_ok && rh_xb_triggers)) {
             rh_xb_kart_level[s] = 0;
@@ -4139,12 +4488,8 @@ static void rh_xb_tri_step(int64_t now_us) {
                 int queried = 0;
                 AcquireSRWLockShared(&rh_store_lock);
                 if (rh_dir && rh.dir_tick_xbox) {
-                    if (!strength_synced) { /* choice index 0..3 -> 25..100 % */
-                        int sidx = rh_store_get_locked("dualsense_trigger_strength", 3);
-                        if (sidx < 0) sidx = 0;
-                        if (sidx > 3) sidx = 3;
-                        InterlockedExchange(&rh_trig_strength_pct, (LONG)((sidx + 1) * 25));
-                        if (rh.dir_set_strength) rh.dir_set_strength(rh_dir, (int32_t)((sidx + 1) * 25));
+                    if (!strength_synced) { /* Director stays at 100%; trigger_strength scales once before send. */
+                        if (rh.dir_set_strength) rh.dir_set_strength(rh_dir, 100);
                         strength_synced = 1;
                     }
                     rc = rh.dir_tick_xbox(rh_dir, (uint8_t)s, ms, &klevel);
@@ -4221,20 +4566,10 @@ static void rh_dir_eval(RhDirEval *d, int64_t now_us) {
                rh_store_get_locked("dualsense_hd_triggers", 1) != 0;
     d->fly_mode = rh_fly_trig_mode();
     d->fly_on = d->fly_mode >= 2;
-    int ds_pct = 100;
-    {   /* choice index 0..3 -> 25..100 %; 100 % = unchanged feel */
-        int sidx = rh_store_get_locked("dualsense_trigger_strength", 3);
-        if (sidx < 0) sidx = 0;
-        if (sidx > 3) sidx = 3;
-        ds_pct = (sidx + 1) * 25;
-        InterlockedExchange(&rh_trig_strength_pct, (LONG)ds_pct);
-    }
-    const int fly_pct = rh_fly_trig_strength(d->fly_mode);
-    InterlockedExchange(&rh_fly_trig_strength_pct, (LONG)fly_pct);
+    (void)any_ds;
     if (rh_dir && rh.dir_set_strength) {
-        /* When both DualSense and Apex 5 are connected with the director on, DualSense's strength wins. */
-        const int want_pct = (any_ds && d->ds_on) ? ds_pct : (d->fly_on ? fly_pct : ds_pct);
-        rh.dir_set_strength(rh_dir, (int32_t)want_pct);
+        /* Director presets stay at 100%; trigger_strength scales once right before sending. */
+        rh.dir_set_strength(rh_dir, 100);
     }
     if (rh_dir && rh.dir_tick && (d->ds_on || d->fly_on)) {
         for (int s = 0; s < 2; s++) {
@@ -4480,11 +4815,19 @@ static DWORD WINAPI rh_worker(void *arg) {
             }
             int ok = sdl.rumble_joy ? sdl_ok(sdl.rumble_joy(xb_target, motors[0], motors[1], 2000)) : 0;
             if (xb_trig && sdl.rumble_joy_trig) {
-                if (!xb_trig_on) {
+                const int trig_pct = (int)InterlockedCompareExchange(&rh_trig_strength_pct, 100, 100);
+                if (!xb_trig_on || trig_pct <= 0) {
                     motors[2] = 0;
                     motors[3] = 0;
+                } else {
+                    for (int s = 0; s < 2; s++)
+                        motors[2 + s] = scale_xbox_trigger(motors[2 + s], trig_pct);
                 }
-                sdl.rumble_joy_trig(xb_target, motors[2], motors[3], 200);
+                if (motors[2] != rh_xb_trig_sent[0] || motors[3] != rh_xb_trig_sent[1] || motors[2] || motors[3]) {
+                    rh_xb_trig_sent[0] = motors[2];
+                    rh_xb_trig_sent[1] = motors[3];
+                    sdl.rumble_joy_trig(xb_target, motors[2], motors[3], 200);
+                }
             }
             if (!ok && rh.xb_resend) {
                 AcquireSRWLockExclusive(&rh_xb_lock);
@@ -5125,6 +5468,10 @@ int rh_load(void) {
     rh_load_proc(&rh.tri_note_action, rh.dll, "renhdrum_tri_trigger_note_action");
     rh_load_proc(&rh.tri_update_xbox, rh.dll, "renhdrum_tri_trigger_update_xbox");
     rh_load_proc(&rh.tri_set_xbox_enabled, rh.dll, "renhdrum_tri_trigger_set_xbox_enabled");
+    rh_load_proc(&rh.trigger_scale_force, rh.dll, "renhdrum_trigger_scale_force");
+    rh_load_proc(&rh.trigger_scale_xbox, rh.dll, "renhdrum_trigger_scale_xbox");
+    rh_load_proc(&rh.tri_set_force_set, rh.dll, "renhdrum_tri_trigger_set_force_set");
+    rh_load_proc(&rh.tri_set_sensitivity, rh.dll, "renhdrum_tri_trigger_set_sensitivity");
     rh_load_proc(&rh.preset_create, rh.dll, "renhdrum_trigger_preset_create");
     rh_load_proc(&rh.preset_destroy, rh.dll, "renhdrum_trigger_preset_destroy");
     rh_load_proc(&rh.preset_set, rh.dll, "renhdrum_trigger_preset_set");
@@ -5147,6 +5494,8 @@ int rh_load(void) {
     rh_load_proc(&rh.dir_set_item_rules, rh.dll, "renhdrum_trigger_director_set_item_rules");
     rh_load_proc(&rh.dir_pull, rh.dll, "renhdrum_trigger_director_pull");
     rh_load_proc(&rh.dir_racing, rh.dll, "renhdrum_trigger_director_racing");
+    rh_load_proc(&rh.dir_racing_charge, rh.dll, "renhdrum_trigger_director_racing_charge");
+    rh_load_proc(&rh.dir_racing_impact, rh.dll, "renhdrum_trigger_director_racing_impact");
     rh_load_proc(&rh.dir_ammo, rh.dll, "renhdrum_trigger_director_ammo");
     rh_load_proc(&rh.dir_game_rumble, rh.dll, "renhdrum_trigger_director_game_rumble");
     rh_load_proc(&rh.dir_tick, rh.dll, "renhdrum_trigger_director_tick");
@@ -5226,6 +5575,15 @@ int rh_load(void) {
         rh_store = rh.store_create();
         rh_ini_load_locked();
         ini_enable = rh_store_get_locked("enable_hd_rumble", 1);
+        int ts = rh_store_get_locked("trigger_strength", 100);
+        if (ts < 0) ts = 0;
+        if (ts > 125) ts = 125;
+        int sens = rh_store_get_locked("trigger_sensitivity", 1);
+        if (sens < 0) sens = 0;
+        if (sens > 2) sens = 2;
+        InterlockedExchange(&rh_trig_strength_pct, (LONG)ts);
+        InterlockedExchange(&rh_fly_trig_strength_pct, (LONG)ts);
+        InterlockedExchange(&rh_trig_sens, (LONG)sens);
     }
     ReleaseSRWLockExclusive(&rh_store_lock);
 
@@ -5583,9 +5941,16 @@ void rh_attach(void *pad) {
             slot->tri_last_valid[0] = slot->tri_last_valid[1] = 0;
             slot->dir_active[0] = slot->dir_active[1] = 0;
             slot->trig_held[0] = slot->trig_held[1] = 0;
+            slot->trig_off = 0;
+            slot->last_trig_pct = -1;
+            trig_test_init(&slot->trig_test);
             memset(slot->tri_last, 0, sizeof(slot->tri_last));
             slot->tri_last[0][0] = 0x05;
             slot->tri_last[1][0] = 0x05;
+            memcpy(slot->raw_trig[0], RH_TRIG_OFF, 11);
+            memcpy(slot->raw_trig[1], RH_TRIG_OFF, 11);
+            memcpy(slot->sent_trig[0], RH_TRIG_OFF, 11);
+            memcpy(slot->sent_trig[1], RH_TRIG_OFF, 11);
             slot->at[0] = slot->at[1] = 0;
             slot->muted[0] = slot->muted[1] = 0;
             memset(slot->bt_effect_set, 0, sizeof(slot->bt_effect_set));
@@ -5680,9 +6045,16 @@ void rh_attach(void *pad) {
         slot->tri_last_valid[0] = slot->tri_last_valid[1] = 0;
         slot->dir_active[0] = slot->dir_active[1] = 0;
         slot->trig_held[0] = slot->trig_held[1] = 0;
+        slot->trig_off = 0;
+        slot->last_trig_pct = -1;
+        trig_test_init(&slot->trig_test);
         memset(slot->tri_last, 0, sizeof(slot->tri_last));
         slot->tri_last[0][0] = 0x05;
         slot->tri_last[1][0] = 0x05;
+        memcpy(slot->raw_trig[0], RH_TRIG_OFF, 11);
+        memcpy(slot->raw_trig[1], RH_TRIG_OFF, 11);
+        memcpy(slot->sent_trig[0], RH_TRIG_OFF, 11);
+        memcpy(slot->sent_trig[1], RH_TRIG_OFF, 11);
         slot->at[0] = slot->at[1] = 0;
         slot->muted[0] = slot->muted[1] = 0;
         memset(slot->bt_effect_set, 0, sizeof(slot->bt_effect_set));
@@ -5846,10 +6218,12 @@ void rh_attach(void *pad) {
         rh_xb_kart_level[0] = rh_xb_kart_level[1] = 0;
         rh_xb_tri_due = 0;
         rh_xb_trig_sent_us = 0;
+        rh_xb_trig_sent[0] = rh_xb_trig_sent[1] = 0;
+        trig_test_init(&rh_xb_trig_test);
         /* Situation triggers only on a 4-motor pad, and only when the core has every call (else as before). */
         if (rh_xb_tri_ok(kind, has_trig)) {
-            rh_xb_tri[0] = rh.tri_create();
-            rh_xb_tri[1] = rh.tri_create();
+            rh_xb_tri[0] = make_tri_trigger();
+            rh_xb_tri[1] = make_tri_trigger();
             if (rh.tri_set_xbox_enabled) {
                 if (rh_xb_tri[0]) rh.tri_set_xbox_enabled(rh_xb_tri[0], react_on != 0);
                 if (rh_xb_tri[1]) rh.tri_set_xbox_enabled(rh_xb_tri[1], react_on != 0);
@@ -6560,6 +6934,37 @@ int rh_option_set(const char *key, int value) {
     if (strcmp(key, "enable_hd_rumble") == 0) {
         rh_set_enabled(value != 0);
     }
+    if (strcmp(key, "trigger_strength") == 0) {
+        int clamped = value < 0 ? 0 : (value > 125 ? 125 : value);
+        InterlockedExchange(&rh_trig_strength_pct, (LONG)clamped);
+        InterlockedExchange(&rh_fly_trig_strength_pct, (LONG)clamped);
+    }
+    if (strcmp(key, "trigger_sensitivity") == 0) {
+        int clamped = value < 0 ? 0 : (value > 2 ? 2 : value);
+        if (InterlockedExchange(&rh_trig_sens, (LONG)clamped) != (LONG)clamped && rh.tri_set_sensitivity) {
+            for (int i = 0; i < RH_MAX_PADS; i++) {
+                RhDsSlot *slot = &rh_ds_slots[i];
+                AcquireSRWLockShared(&slot->lock);
+                for (int s = 0; s < 2; s++) {
+                    if (slot->tri[s]) rh.tri_set_sensitivity(slot->tri[s], clamped);
+                    if (slot->trig_test.tri[s]) rh.tri_set_sensitivity(slot->trig_test.tri[s], clamped);
+                }
+                ReleaseSRWLockShared(&slot->lock);
+            }
+            AcquireSRWLockShared(&rh_fly_slot.lock);
+            for (int s = 0; s < 2; s++) {
+                if (rh_fly_slot.tri[s]) rh.tri_set_sensitivity(rh_fly_slot.tri[s], clamped);
+                if (rh_fly_slot.trig_test.tri[s]) rh.tri_set_sensitivity(rh_fly_slot.trig_test.tri[s], clamped);
+            }
+            ReleaseSRWLockShared(&rh_fly_slot.lock);
+            AcquireSRWLockShared(&rh_xb_lock);
+            for (int s = 0; s < 2; s++) {
+                if (rh_xb_tri[s]) rh.tri_set_sensitivity(rh_xb_tri[s], clamped);
+                if (rh_xb_trig_test.tri[s]) rh.tri_set_sensitivity(rh_xb_trig_test.tri[s], clamped);
+            }
+            ReleaseSRWLockShared(&rh_xb_lock);
+        }
+    }
     if (is_hd_triggers) {
         int on = value != 0 ? 1 : 0;
         if (prev_triggers != on) {
@@ -6605,6 +7010,7 @@ int rh_option_set(const char *key, int value) {
         int new_fly = value < 0 ? 0 : value > 4 ? 4 : value;
         if (prev_fly != new_fly) {
             hos_log("renhdrum: flydigi triggers %d", new_fly);
+            InterlockedExchange(&rh_fly_trig_strength_pct, (LONG)rh_fly_trig_strength(new_fly));
             int resync = (prev_fly == 1 && new_fly >= 2);
             if (!resync && prev_fly >= 2 && new_fly >= 2) {
                 AcquireSRWLockShared(&rh_store_lock);
@@ -6676,6 +7082,32 @@ void rh_option_reset(void) {
     ReleaseSRWLockExclusive(&rh_store_lock);
     if (res != RENHDRUM_OK) return;
 
+    InterlockedExchange(&rh_trig_strength_pct, 100);
+    InterlockedExchange(&rh_fly_trig_strength_pct, 100);
+    InterlockedExchange(&rh_trig_sens, 1);
+    if (rh.tri_set_sensitivity) {
+        for (int i = 0; i < RH_MAX_PADS; i++) {
+            RhDsSlot *slot = &rh_ds_slots[i];
+            AcquireSRWLockShared(&slot->lock);
+            for (int s = 0; s < 2; s++) {
+                if (slot->tri[s]) rh.tri_set_sensitivity(slot->tri[s], 1);
+                if (slot->trig_test.tri[s]) rh.tri_set_sensitivity(slot->trig_test.tri[s], 1);
+            }
+            ReleaseSRWLockShared(&slot->lock);
+        }
+        AcquireSRWLockShared(&rh_fly_slot.lock);
+        for (int s = 0; s < 2; s++) {
+            if (rh_fly_slot.tri[s]) rh.tri_set_sensitivity(rh_fly_slot.tri[s], 1);
+            if (rh_fly_slot.trig_test.tri[s]) rh.tri_set_sensitivity(rh_fly_slot.trig_test.tri[s], 1);
+        }
+        ReleaseSRWLockShared(&rh_fly_slot.lock);
+        AcquireSRWLockShared(&rh_xb_lock);
+        for (int s = 0; s < 2; s++) {
+            if (rh_xb_tri[s]) rh.tri_set_sensitivity(rh_xb_tri[s], 1);
+            if (rh_xb_trig_test.tri[s]) rh.tri_set_sensitivity(rh_xb_trig_test.tri[s], 1);
+        }
+        ReleaseSRWLockShared(&rh_xb_lock);
+    }
     rh_set_enabled(1);
     if (!prev_triggers || prev_fly != 4) {
         if (!prev_triggers) hos_log("renhdrum: hd triggers on");
@@ -6747,7 +7179,25 @@ void rh_trigger_racing(float steer, int accel, int in_race) {
     ReleaseSRWLockShared(&rh_store_lock);
 }
 
-#define RH_BRIDGE_VERSION_STRING "0.9.0"
+void rh_trigger_racing_charge(int level) {
+    if (InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_racing_charge) {
+        rh.dir_racing_charge(rh_dir, (int32_t)level);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+void rh_trigger_racing_impact(int level) {
+    if (InterlockedCompareExchange(&rh_director_ready, 0, 0) == 0) return;
+    AcquireSRWLockShared(&rh_store_lock);
+    if (rh_dir && rh.dir_racing_impact) {
+        rh.dir_racing_impact(rh_dir, (int32_t)level);
+    }
+    ReleaseSRWLockShared(&rh_store_lock);
+}
+
+#define RH_BRIDGE_VERSION_STRING "0.9.1"
 const char *rh_bridge_version(void) { return RH_BRIDGE_VERSION_STRING; }
 uint32_t rh_bridge_abi_major(void) { return (uint32_t)RENHDRUM_VERSION >> 16; }
 

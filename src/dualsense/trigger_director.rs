@@ -839,6 +839,18 @@ impl TriggerDirector {
             .update(l2, r2, steer, accel, in_race, self.rumble_amp, now_ms);
     }
 
+    /// Reports the game's real drift charge tier for kart racing.
+    /// `-1` (or any negative value) restores the internal timer; `0..=3` selects game-reported
+    /// mode (`> 3` clamps to `3`). Reporting while not drifting is treated as `0`.
+    pub fn racing_charge(&mut self, level: i32) {
+        self.kart.set_drift_tier(level);
+    }
+
+    /// Reports a kart collision (`< 0` = guess from rumble, `0` = game-reported mode, `> 0` = hit now).
+    pub fn racing_impact(&mut self, level: i32) {
+        self.kart.set_impact(level);
+    }
+
     /// Advances kart Xbox trigger output for `side` (`0 = L2`, `1 = R2`).
     /// Returns `Some(level)` (multiple of 655, scaled by strength percent) when an `ITEM_KART`
     /// side changes level, `Some(0)` once when leaving `ITEM_KART` / entering a direct override

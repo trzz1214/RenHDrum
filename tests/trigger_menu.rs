@@ -83,15 +83,30 @@ fn default_is_byte_identical() {
 
 #[test]
 fn firm_set_only_changes_force() {
+    let off = Fx::off().data;
     let (std, firm) = (run(|_| {}), run(|t| t.set_force_set(1)));
-    assert_eq!(std.len(), firm.len());
-    for (a, b) in std.iter().zip(&firm) {
-        let mut want = a.1;
-        if want[0] == Fx::MODE_VIBRATION {
-            want = Fx::vibration("", 2, [0, 0, 5, 6, 7][force(&want)], i32::from(want[9])).data;
+    let on_only = |log: &[(u32, [u8; 11])]| -> Vec<(u32, [u8; 11])> {
+        log.iter().copied().filter(|e| e.1 != off).collect()
+    };
+    let (std_on, firm_on) = (on_only(&std), on_only(&firm));
+    assert_eq!(std_on.len(), firm_on.len());
+    for (a, b) in std_on.iter().zip(&firm_on) {
+        assert_eq!(a.0, b.0);
+        assert_eq!(a.1[0], Fx::MODE_VIBRATION);
+        if b.1[0] == Fx::MODE_FEEDBACK {
+            assert!(
+                matches!(force(&a.1), 2 | 3),
+                "unexpected sharp force {}",
+                force(&a.1)
+            );
+            assert_eq!(b.1, Fx::feedback("", 0, 8).data);
+        } else {
+            let want = Fx::vibration("", 2, [0, 0, 5, 6, 7][force(&a.1)], i32::from(a.1[9])).data;
+            assert_eq!(want, b.1);
         }
-        assert_eq!((a.0, want), *b);
     }
+    assert!(firm_on.iter().any(|e| e.1[0] == Fx::MODE_FEEDBACK));
+    assert!(firm_on.iter().any(|e| e.1[0] == Fx::MODE_VIBRATION));
 }
 
 #[test]
@@ -245,7 +260,8 @@ fn c_abi_trigger_scale_and_settings() {
             ),
             1
         );
-        assert_eq!(force(&out), 5);
+        assert_eq!(out[0], Fx::MODE_FEEDBACK);
+        assert_eq!(out, Fx::feedback("", 0, 8).data);
         renhdrum_tri_trigger_destroy(h);
 
         // Options table: legacy flags at 37/46 and new rows at 47/48.

@@ -82,7 +82,7 @@ Optional global force level: hosts apply `trigger_strength` (`0..125 %`, step `2
 - **Menu & quiet release**: `RENHDRUM_INTENT_MENU` and `RENHDRUM_INTENT_QUIET` immediately release both triggers (`L2` and `R2`) and ignore events and item-based inference until the host calls `_intent(..., RENHDRUM_INTENT_NONE, ...)` or another sustained intent.
 
 ### Kart racing (`RENHDRUM_ITEM_KART`)
-Equip `RENHDRUM_ITEM_KART` (`7`) on L2 (`side = 0`, item notch, relaxed while held) and R2 (`side = 1`, hop notch when released, steer-weighted drift tension plus Mini/Super/Ultra charge tiers at `0.8 / 2.0 / 3.8 s` while held and moving). The host must call `renhdrum_trigger_director_racing` on every input poll; leaving a race or missing updates for `> 350 ms` releases both triggers immediately. Impact spikes from `renhdrum_trigger_director_game_rumble` trigger a single short jolt on held triggers (max once per `1.2 s`). Force scales with `renhdrum_trigger_director_set_strength` (minimum `1` for active commands, `Off` stays `Off`). On Xbox controllers, poll `renhdrum_trigger_director_tick_xbox` for RT/LT impulse trigger levels.
+Equip `RENHDRUM_ITEM_KART` (`7`) on L2 (`side = 0`, item notch, relaxed while held) and R2 (`side = 1`, hop notch when released, steer-weighted drift tension plus Mini/Super/Ultra charge tiers at `0.8 / 2.0 / 3.8 s` while held and moving). The host must call `renhdrum_trigger_director_racing` on every input poll; leaving a race or missing updates for `> 350 ms` releases both triggers immediately. If the game exposes real drift charge events, call `renhdrum_trigger_director_racing_charge(dir, level)` (`0..3` switches to game-reported mode and disables the internal timer, `> 3` clamps to `3`, `< 0` restores timer mode; R2 holds constant light `Feedback` `start = 2, strength = 1` and each newly reached higher tier emits one `40 Hz`, `60 ms` `Vibration` jolt at strength `4 / 6 / 8` [Xbox `0.20 / 0.32 / 0.45`]; reporting while not drifting is treated as `0`; releasing R2, stopping, leaving the race, or `reset()` clears any jolt and resets the tier to `0` while staying in game-reported mode). Impact spikes from `renhdrum_trigger_director_game_rumble` trigger a single short jolt on held triggers (max once per `1.2 s`) unless the host calls `renhdrum_trigger_director_racing_impact(dir, level)` (`0` switches to game-reported collision mode with no rumble guessing, `> 0` jolts every held trigger with a `300 ms` cooldown, `< 0` restores rumble guessing). Force scales with `renhdrum_trigger_director_set_strength` (minimum `1` for active commands, `Off` stays `Off`). On Xbox controllers, poll `renhdrum_trigger_director_tick_xbox` for RT/LT impulse trigger levels.
 
 ```c
 renhdrum_trigger_director_item(dir, 0, RENHDRUM_ITEM_KART);
@@ -90,6 +90,10 @@ renhdrum_trigger_director_item(dir, 1, RENHDRUM_ITEM_KART);
 renhdrum_trigger_director_pull(dir, 0, l2, now_ms);
 renhdrum_trigger_director_pull(dir, 1, r2, now_ms);
 renhdrum_trigger_director_racing(dir, steer, accel, in_race, now_ms);
+/* Optional: override drift timer with real game charge tier (0..3, -1 = timer). */
+renhdrum_trigger_director_racing_charge(dir, drift_tier);
+/* Optional: switch to game-reported collisions (0 = arm, > 0 = hit now, -1 = rumble guess). */
+renhdrum_trigger_director_racing_impact(dir, impact_level);
 if (renhdrum_trigger_director_tick(dir, 1, now_ms, out11) == 1) send_ds5_r2(out11);
 if (renhdrum_trigger_director_tick_xbox(dir, 1, now_ms, &rt_lv) == 1) send_xbox_rt(rt_lv);
 ```

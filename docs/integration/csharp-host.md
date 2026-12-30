@@ -52,7 +52,7 @@ namespace MyEmulator.Input
     internal static partial class RenHDrumNative
     {
         private const string LibName = "renhdrum";
-        private const uint ExpectedVersion = 0x000900; // match include/renhdrum.h RENHDRUM_VERSION
+        private const uint ExpectedVersion = 0x000901; // match include/renhdrum.h RENHDRUM_VERSION
 
         [LibraryImport(LibName)]
         public static partial uint renhdrum_version();

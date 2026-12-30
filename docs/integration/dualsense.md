@@ -165,7 +165,7 @@ HD Haptics+ upgrades HD Rumble on the DualSense. The game still sends only HD Ru
 ### 6.1 What each part does
 - **Motors, studio style.** The usual rumble law, plus heavy hits and explosions pulled down to 75 Hz for a deeper thump (lowered only, never raised).
 - **Speaker.** The speaker taps by kind of sound (rain and menu clicks, gravel, metal, long friction as noise), with four variants of each so it does not repeat. It stays quiet when the game plays music notes or real game audio plays on the speaker. From `0.9.0`, the speaker opens on audio path `0x38` (louder than `0x30` used earlier), and `dualsense_speaker_taps` / `dualsense_speaker_taps_volume` (`0..100 %`, step `10`, default `60 = RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT`) control the inferred taps separately from game audio (`0` drops the Bluetooth `0x36` speaker block). Optional `dualsense_material_sounds` (experimental, default off) adds short recorded surface sounds via `renhdrum_dualsense_dsp_play_material`.
-- **Triggers.** They kick back only while the player holds them, with one rule for every game (sharp hit, heavy hit, explosion). The rule uses only the rumble signal and the buttons the player presses; nothing is read from the game. Music and constant rumble leave the triggers quiet.
+- **Triggers.** They kick back only while the player holds them, with one rule for every game (sharp hit, heavy hit, explosion). The rule uses only the rumble signal and the buttons the player presses; nothing is read from the game. Music and constant rumble leave the triggers quiet. With the firm force set (`renhdrum_tri_trigger_set_force_set(h, 1)`), sharp hits emit a single `50 ms` full-travel `Feedback` push (strength `8`, same shape as `KNOCK`) instead of shaking, while heavy hits use strength `6` and explosions use strength `7`.
 
 ### 6.2 Wired USB
 Keep the 4-channel stream of sections 3-5. The speaker and the triggers are opened and driven by 47-byte effects blocks that the core builds and the host sends with HID:
@@ -180,6 +180,9 @@ RenHdcTriTrigger *tri = renhdrum_tri_trigger_create();
 // renhdrum_tri_trigger_update(...) fills an 11-byte effect per trigger (1 = changed, 0 = unchanged);
 // renhdrum_hd_haptics_trigger_block(is_right, effect11_or_null, block) turns it into the block (NULL = release).
 // Call renhdrum_tri_trigger_note_action(tri, now_ms) every tick while the player holds another button.
+// Hold-to-run detection is automatic (a button held over 3/4 of the time stops muting triggers,
+// scales the five rumble thresholds by 0.7 so light bumps kick too, and turns off the music filter;
+// held time is remembered up to 90 s). Hosts keep calling it unchanged.
 ```
 
 Send trigger blocks from **one thread only**, release the speaker and the triggers on unplug and on exit, and give each wired DualSense its own audio stream. Signatures: [c-abi-reference.md](c-abi-reference.md) and `include/renhdrum.h`.
@@ -227,6 +230,7 @@ if (n == 1) { /* send report with HID output report 0x36 */ }
 - Pass `crisp_notes = false` when creating the DSP over Bluetooth (matching core default `dualsense_bt_crisp_notes = false` and the `recomp-c` bridge; over Bluetooth the 3 kHz stream makes per-note accents too strong).
 - Also call `renhdrum_dualsense_dsp_set_speaker` on Bluetooth. If you never do, the core turns the speaker on by itself at the HD Haptics+ level, and turns it off again when you go back to the plain `0x32` builder.
 - To play only real game audio without synthesized taps or material sounds, pass `0` to `renhdrum_dualsense_dsp_set_speaker` and `1` to `renhdrum_dualsense_dsp_set_game_speaker`.
+- Do not open and close a game sound quickly to follow the rumble. Keep it open for at least about `100 ms`, and let short sounds finish. See [Do not chop the sound into small pieces](speaker-follows-rumble.md#do-not-chop-the-sound-into-small-pieces).
 - The speaker audio is compressed with Opus (48 kHz stereo, constant 160 kb/s, exactly 200 bytes per report) inside the core. The encoder (libopus 1.5.2, BSD-3-Clause) is linked into `renhdrum.dll` (`librenhdrum.so` / `librenhdrum.dylib`): nothing extra to install, no extra DLL, and the send path allocates no memory.
 - With HD Haptics+ off, or the speaker at 0, the report is the same as before the speaker was added.
 - When HD Haptics+ is off and you use the rumble-only report `0x32` (`renhdrum_dualsense_dsp_build_bt_report`), `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT` is **`64`** in `0.9.0` (was `0xFF` in `0.8.x`) for lower latency. Because the macro is compiled into the host, rebuild with the `0.9.0` header to pick it up, or pass `0xFF` explicitly to keep the older buffer.

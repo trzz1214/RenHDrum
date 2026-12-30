@@ -37,7 +37,7 @@ clang -I../../include minimal_tick_loop.c -L../../target/release -lrenhdrum -Wl,
 ## Expected Output
 
 ```text
-RenHDrum C Integration Example (Version 0x000900)
+RenHDrum C Integration Example (Version 0x000901)
 Emitted Subcommand 0x10 packet at t=15 ms:
   10 01 ...
 RenHDrum tick loop completed successfully.

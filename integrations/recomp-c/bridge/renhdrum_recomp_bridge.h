@@ -89,6 +89,9 @@ typedef struct RenHdcTriggerPreset RenHdcTriggerPreset;
    trigger director stops sending on that side until rh_trigger_preset(side, RENHDRUM_TRIG_OFF, 0.0f)
    is called. */
 void rh_trigger_preset(int side, uint8_t id, float level);
+void rh_trigger_test_start(void);
+int rh_migrate_trigger_strength(int has_ds_str, int ds_str, int has_fly, int fly_mode,
+                                int has_ds_hd, int ds_hd, int *out_strength, int *out_follow);
 int rh_hd_triggers_on(void); /* 1 = HD Triggers on, DualSense and Flydigi Apex 5 (core keys dualsense_haptics, dualsense_hd_haptics, dualsense_hd_triggers); game-state trigger layers check it before rh_trigger_preset */
 /* The game's last rumble amplitude 0..1 (the larger of both sides' al / ah), 0 when the last sample is older than 60 ms. */
 float rh_game_rumble_amp(void);
@@ -166,6 +169,8 @@ void rh_trigger_item_code(int side, int32_t code);
 void rh_trigger_item(int side, int kind);
 void rh_trigger_pull(int side, float depth01);
 void rh_trigger_racing(float steer, int accel, int in_race);
+void rh_trigger_racing_charge(int level);
+void rh_trigger_racing_impact(int level);
 void rh_trigger_ammo(int side, int32_t n);
 void rh_trigger_intent(int side, int intent, float level);
 

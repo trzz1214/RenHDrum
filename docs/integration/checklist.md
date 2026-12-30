@@ -1,6 +1,6 @@
 # Host Integration Checklist
 
-The eight rules every host must follow when integrating RenHDrum. They come from real integration reviews (the `totk-pc-recomp` PR #596 review of 16/11/2026 and the `mkw-recomp` issue #803 lesson) plus the failure modes we have seen in shipped builds. Work through this list before you publish; each item exists because a host got it wrong and players noticed.
+The nine rules every host must follow when integrating RenHDrum. They come from real integration reviews (the `totk-pc-recomp` PR #596 review of 16/11/2026 and the `mkw-recomp` issue #803 lesson) plus the failure modes we have seen in shipped builds. Work through this list before you publish; each item exists because a host got it wrong and players noticed.
 
 Machine-readable compatibility data lives in [`docs/compatibility.json`](../compatibility.json); the per-host table of contents is [`hosts-summary.md`](hosts-summary.md); exact signatures are in the [C ABI Reference](c-abi-reference.md).
 
@@ -36,8 +36,12 @@ On every path that leaves the integration — normal quit, hot reload, DLL unloa
 
 If the game already drives adaptive triggers itself (bow tension, trigger kicks, resistance effects), do not fight it. Hand trigger ownership to the game with `renhdrum_trigger_owner_set` (C ABI) or `rh_trigger_external` (recomp-c bridge): RenHDrum stops sending trigger effect packets for that side while HD haptics, the controller speaker, and motor rumble keep running. Two trigger writers on one pad produce mush; pick an owner per side, per game. Note: the `recomp-c` bridge's trigger API (`rh_trigger_*`) covers a single player only (one shared trigger state, not independent triggers per player).
 
+## 9. Do not chop sounds on the controller speaker
+
+Use rumble to decide whether a game sound starts on the DualSense speaker, then let it finish. For long sounds, hold the speaker open across short gaps in the rumble and fade out. Never open it for less than about `100 ms`: rapid opening and closing sounds choppy or crackly even without clipping. Details and measurements: [Do not chop the sound into small pieces](speaker-follows-rumble.md#do-not-chop-the-sound-into-small-pieces).
+
 ---
 
-- Rules and signatures: [C ABI Reference](c-abi-reference.md) · [Upgrading to 0.9.0](../../UPGRADING.md)
+- Rules and signatures: [C ABI Reference](c-abi-reference.md) · [Upgrading to 0.9.1](../../UPGRADING.md)
 - Which host runs which version: [hosts-summary.md](hosts-summary.md) and [`docs/compatibility.json`](../compatibility.json)
 - General how-to: [README](README.md) · [recomp games](recomp-games.md) · [SDL3 hosts](sdl3-host.md) · [C# hosts](csharp-host.md)

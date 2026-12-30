@@ -103,8 +103,8 @@ I do not own every controller (especially the Switch 2 Pro Controller and Steam 
 
 | Build | `renhdrum.dll` needed | Notes |
 |---|---|---|
-| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.9.0`** (drop-in) | Works without rebuilding the game or emulator. |
-| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.0`** (drop-in, `>=` build version) | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). `dkb-pc-recomp` `v0.5.5+` downloads it automatically. |
+| Built with `0.6.x` (Brontide-NS2 `1.5.0`, Longshot `rh2`, ...) | **`0.9.1`** (drop-in) | Works without rebuilding the game or emulator. |
+| Built with `0.7.x` (TotK `rh070`, Longshot `rh3`, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.1`** (drop-in, `>=` build version) | A `0.6.x` DLL is rejected and the game falls back to standard rumble (`RenHDrum not used` in the log). `dkb-pc-recomp` `v0.5.5+` downloads it automatically. |
 | `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | [**`0.5.0`**](https://github.com/trzz1214/RenHDrum/releases/download/v0.5.0/renhdrum.dll) | Every version from `0.6` up is rejected. `mkw-recomp` downloads `0.5.0` automatically; `dkb-pc-recomp <= v0.5.4` reads `0.5.0` beside `dkb.exe`. |
 
 Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
