@@ -69,7 +69,7 @@ impl HdDenseDetector {
         self.dense
     }
 
-    /// USB spacing to use: the configured one, raised to [`DENSE_SPACING_MS`] while the stream is dense.
+    /// USB spacing to use: the configured one, raised to `DENSE_SPACING_MS` while the stream is dense.
     pub fn spacing(configured_ms: i32, dense: bool) -> i32 {
         if dense {
             configured_ms.max(Self::DENSE_SPACING_MS)

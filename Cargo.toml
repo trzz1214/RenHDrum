@@ -11,6 +11,23 @@ homepage = "https://ryuhdr.threedola.workers.dev"
 readme = "README.md"
 keywords = ["hd-rumble", "dualsense", "haptics", "sdl3", "emulation"]
 categories = ["game-development", "hardware-support", "multimedia::audio"]
+# What goes to crates.io: the library, the C header and the vendored Opus sources build.rs compiles.
+# A new file that src/ or build.rs needs outside these folders must be added here.
+include = [
+    "/build.rs",
+    "/src/**",
+    "/include/**",
+    "/vendor/opus/**",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/NOTICE",
+]
+
+# build.rs compiles C, so docs.rs builds only its native Linux target (no cross compiler needed).
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
 
 [lib]
 name = "renhdrum"

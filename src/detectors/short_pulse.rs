@@ -1,6 +1,6 @@
 /// Counts the game's short vibration pulses on a Bluetooth pad (0.2.5.10, count only, nothing sent differently),
 /// to judge card B3 (one three-sample packet that carries a short pulse and its stop).
-/// A pulse starts from silence; it is "short" when it is silent again within [`MAX_PULSE_MS`].
+/// A pulse starts from silence; it is "short" when it is silent again within `MAX_PULSE_MS`.
 /// "Frequency held": every sounding band of the pulse's first sample has the frequency the pad still holds
 /// from the last two-wave packet, so 5-bit three-sample codes could carry it without setting a frequency.
 #[derive(Debug, Clone, Default)]

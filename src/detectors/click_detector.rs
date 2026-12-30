@@ -1,5 +1,5 @@
 /// Finds short vibration pulses in the game's sample stream (0.2.4.7, experimental).
-/// A pulse is "short" when it starts from silence and is silent again within [`max_pulse_ms`];
+/// A pulse is "short" when it starts from silence and is silent again within `max_pulse_ms`;
 /// the backend then sends one controller MCU click packet instead of the peak-hold two-wave packet plus the stop packet.
 /// One detector covers both sides: a packet is one pulse for the pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

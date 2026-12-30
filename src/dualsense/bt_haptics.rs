@@ -1,5 +1,5 @@
 //! DualSense voice-coil haptics over Bluetooth: HID output report 0x32.
-//! Report layout from egormanga's SAxense (https://apps.sdore.me/SAxense, MPL-2.0),
+//! Report layout from egormanga's SAxense (<https://apps.sdore.me/SAxense>, MPL-2.0),
 //! reimplemented here; no SAxense code is copied.
 
 use super::haptics::{
