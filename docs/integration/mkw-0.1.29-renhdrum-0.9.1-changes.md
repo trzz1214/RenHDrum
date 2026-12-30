@@ -1,13 +1,13 @@
 # `mkw-recomp` `0.1.29-renhdrum.1` Changes for RenHDrum `0.9.1`
 
-This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.1`** on top of upstream `mkw-recomp` `v0.1.29` (starting from the `0.9.0` bridge and feel log commit `67792fd5`, through final commit `f0d3a782` on branch `renhdrum-271`). The Windows package is published separately and contains no game files; players supply their own dump of Mario Kart World (`1.0.0`, `1.8.0`, or `1.9.0`). The final release package will bundle `renhdrum.dll` `0.9.1`.
+This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.1`** on top of upstream `mkw-recomp` `v0.1.29` (starting from the `0.9.0` bridge and feel log commit `67792fd5`, through final commit `cd58d71d` on branch `renhdrum-271`). The [Windows package](https://ryuhdr.threedola.workers.dev/download.html#dl-mkw) contains no game files; players supply their own dump of Mario Kart World (`1.0.0`, `1.8.0`, or `1.9.0`). The package includes `renhdrum.dll` `0.9.1`.
 
 | | |
 |---|---|
 | Upstream base | `mkw-recomp` `v0.1.29` (base commit `67792fd5` with the `0.9.0` bridge and feel log) |
-| Final build commit | `f0d3a782` (branch `renhdrum-271`) |
+| Final build commit | `cd58d71d` (branch `renhdrum-271`) |
 | Build label | `0.1.29-renhdrum.1` |
-| Core | RenHDrum `0.9.1` (`RENHDRUM_VERSION` `0x000901`), bundled in the final package |
+| Core | RenHDrum `0.9.1` (`RENHDRUM_VERSION` `0x000901`), bundled in the package |
 | Package | Windows x64, `0` game files (players supply their own dump) |
 | Date | 30 December 2026 |
 | Credits | `mkw-recomp` (upstream authors); RenHDrum core (MIT OR Apache-2.0) |
@@ -16,7 +16,7 @@ This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.1`** on top
 
 ---
 
-## 1. What this build includes (`67792fd5..f0d3a782`)
+## 1. What this build includes (`67792fd5..cd58d71d`)
 
 ### Rumble (DualSense sound-shaped haptics)
 
