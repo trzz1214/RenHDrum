@@ -25,7 +25,10 @@ int64_t hos_now_ns(void) {
 }
 
 int hos_sdl_init(uint32_t subsystems) {
-    (void)subsystems; /* call SDL_InitSubSystem(subsystems) here; 0 = failed, non-zero = ok */
+    /* Call SDL_InitSubSystem(subsystems) here; 0 = failed, non-zero = ok. Keep that one successful init and return 1 on
+       later calls without calling SDL again: SDL counts these calls in 8 bits, and the 256th one restarts SDL audio,
+       which silences the game. */
+    (void)subsystems;
     return 1;
 }
 

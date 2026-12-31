@@ -2528,6 +2528,20 @@ static void rh_ds_finish_audio_open(RhDsSlot *slot, uint32_t open_gen) {
     ReleaseSRWLockExclusive(&slot->lock);
 }
 
+#define RH_SDL_AUDIO_INIT_MAX 32
+
+/* SDL counts SDL_InitSubSystem calls in 8 bits: the 256th unbalanced call wraps the count to 0, SDL starts audio again
+   and the game's own stream dies. Take SDL audio once for all pads and keep it. The cap also covers a host that
+   reports success as 0; a negative value is a failure. */
+static void rh_sdl_audio_init_once(void) {
+    static volatile LONG held;
+    static volatile LONG tries;
+    if (InterlockedCompareExchange(&held, 0, 0) != 0) return;
+    if (InterlockedCompareExchange(&tries, 0, 0) >= RH_SDL_AUDIO_INIT_MAX) return;
+    InterlockedIncrement(&tries);
+    if (hos_sdl_init(0x10 /* HOS_SDL_AUDIO */) > 0) InterlockedExchange(&held, 1);
+}
+
 static void rh_ds_try_open_audio(int slot_idx) {
     if (slot_idx < 0 || slot_idx >= RH_MAX_PADS) return;
     RhDsSlot *slot = &rh_ds_slots[slot_idx];
@@ -2551,7 +2565,7 @@ static void rh_ds_try_open_audio(int slot_idx) {
     memcpy(sdl_cid, slot->sdl_container_id, sizeof(sdl_cid));
     ReleaseSRWLockExclusive(&slot->lock);
 
-    hos_sdl_init(0x10 /* HOS_SDL_AUDIO */);
+    rh_sdl_audio_init_once();
 
     if (sdl.is_sdl3) {
         if (!sdl.get_playback_devs || !sdl.get_dev_name || !sdl.get_dev_format || !sdl.open_audio_stream) {

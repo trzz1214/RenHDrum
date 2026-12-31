@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `recomp-c` bridge: the game no longer goes silent after about 21 minutes when a wired DualSense is connected but Windows shows no speaker for it. The bridge asked the host to start SDL audio (`hos_sdl_init(0x10)`) on every retry; SDL counts those calls in 8 bits, so the 256th one made SDL restart audio and closed the game's own stream. The bridge now starts SDL audio once for all pads and keeps it, with at most 32 tries if the host reports a failure. The 2 s and 5 s retries are unchanged. **Hosts must copy the new `renhdrum_recomp_bridge.c` and rebuild: replacing only `renhdrum.dll` does not fix this.** The host template and the DKB and TotK reference patches now also keep a single SDL audio init.
+
 ## [0.9.1] - 2026-12-30
 
 ### Added

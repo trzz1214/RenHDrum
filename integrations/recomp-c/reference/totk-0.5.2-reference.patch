@@ -1137,7 +1137,7 @@ index 06efb9c..101e169 100644
 +}
 +
 +int hos_sdl_init(uint32_t subsystems) {
-+    return SDL_InitSubSystem(subsystems) ? 1 : 0;
++    static int held; return held || (held = SDL_InitSubSystem(subsystems) ? 1 : 0);
 +}
 +#endif
 +

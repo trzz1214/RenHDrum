@@ -199,6 +199,7 @@ jobs:
           where clang.exe >NUL 2>&1 || if exist "C:\Program Files\LLVM\bin\clang.exe" set "CC=C:\Program Files\LLVM\bin\clang.exe"
           python integrations\recomp-c\tests\fx_bridge_check.py --cc "%CC%" --dll target\release\renhdrum.dll || exit /b 1
           python integrations\recomp-c\tests\multi_pad_bridge_check.py --cc "%CC%" || exit /b 1
+          python integrations\recomp-c\tests\sdl_audio_init_check.py --cc "%CC%" || exit /b 1
           python tools\pack-bridge.py --tu-kiem || exit /b 1
           python tools\check-host.py --tu-kiem || exit /b 1
 
