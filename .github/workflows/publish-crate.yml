@@ -1,0 +1,219 @@
+name: Publish crate
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to crates.io (leave unchecked for a dry run)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-crate
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check release
+    if: github.repository == 'trzz1214/RenHDrum'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      IS_REAL_PUBLISH: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish == true) }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version from Cargo.toml
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "renhdrum") | .version')
+          if [ -z "$version" ]; then
+            echo "::error::Could not read version for package 'renhdrum' from cargo metadata." >&2
+            exit 1
+          fi
+          line_count=$(printf '%s\n' "$version" | wc -l | tr -d '[:space:]')
+          if [ "$line_count" -ne 1 ]; then
+            echo "::error::Expected a single version for package 'renhdrum', got: $version" >&2
+            exit 1
+          fi
+          echo "Cargo.toml version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check ref matches version
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          expected_ref="refs/tags/v${VERSION}"
+          if [ "${IS_REAL_PUBLISH}" = "true" ]; then
+            if [ "${GITHUB_REF}" != "$expected_ref" ]; then
+              echo "::error::Real publish requires ref '${expected_ref}', but workflow ran on '${GITHUB_REF}'." >&2
+              exit 1
+            fi
+            echo "Verified tag '${GITHUB_REF_NAME}' matches Cargo.toml version ${VERSION}."
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            if [ "${GITHUB_REF}" != "$expected_ref" ]; then
+              echo "::error::Tag '${GITHUB_REF_NAME}' does not match Cargo.toml version '${VERSION}' (expected 'v${VERSION}')." >&2
+              exit 1
+            fi
+            echo "Dry run on tag '${GITHUB_REF_NAME}': matches Cargo.toml version ${VERSION}."
+          elif [[ "${GITHUB_REF}" == refs/heads/* ]]; then
+            echo "Dry run on branch '${GITHUB_REF_NAME}': skipping tag-to-version check."
+          else
+            echo "Dry run on ref '${GITHUB_REF}': skipping tag-to-version check."
+          fi
+
+      - name: Check whether version already exists on crates.io
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          url="https://crates.io/api/v1/crates/renhdrum/${VERSION}"
+          http_code=$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: renhdrum-publish-workflow" "$url") || {
+            echo "::error::Failed to query crates.io API at ${url}." >&2
+            exit 1
+          }
+          case "$http_code" in
+            404)
+              echo "crates.io does not have renhdrum ${VERSION} yet (HTTP 404)."
+              ;;
+            200)
+              if [ "${IS_REAL_PUBLISH}" = "true" ]; then
+                echo "::error::renhdrum ${VERSION} is already published on crates.io (HTTP 200). Refusing to publish again." >&2
+                exit 1
+              else
+                echo "::warning::renhdrum ${VERSION} is already published on crates.io (HTTP 200). Continuing because this is a dry run."
+              fi
+              ;;
+            *)
+              echo "::error::Unexpected HTTP status ${http_code} from crates.io when checking renhdrum ${VERSION}." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Wait for CI workflow to succeed on this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          max_wait_seconds=3600
+          no_run_timeout_seconds=600
+          poll_interval_seconds=30
+          SECONDS=0
+
+          endpoint="repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=100"
+          echo "Checking CI runs for commit ${GITHUB_SHA}..."
+
+          while true; do
+            if ! response=$(gh api "$endpoint" 2>&1); then
+              echo "::error::Failed to query CI workflow runs via gh api (${endpoint}): ${response}" >&2
+              exit 1
+            fi
+
+            run_count=$(printf '%s' "$response" | jq '.workflow_runs | length')
+            if [ "$run_count" -eq 0 ]; then
+              if [ "$SECONDS" -ge "$no_run_timeout_seconds" ]; then
+                echo "::error::No ci.yml workflow runs found for commit ${GITHUB_SHA} after 10 minutes." >&2
+                exit 1
+              fi
+              echo "No ci.yml runs found yet (${SECONDS}s / ${no_run_timeout_seconds}s). Waiting ${poll_interval_seconds}s..."
+              sleep "$poll_interval_seconds"
+              continue
+            fi
+
+            pending_count=$(printf '%s' "$response" | jq '[.workflow_runs[] | select(.status != "completed")] | length')
+            if [ "$pending_count" -gt 0 ]; then
+              if [ "$SECONDS" -ge "$max_wait_seconds" ]; then
+                echo "::error::Timed out after 60 minutes waiting for ci.yml runs on commit ${GITHUB_SHA} to complete." >&2
+                printf '%s' "$response" | jq -r '.workflow_runs[] | "Run \(.id) [\(.event)]: status=\(.status) conclusion=\(.conclusion // "null") \(.html_url)"' >&2
+                exit 1
+              fi
+              echo "${pending_count} of ${run_count} ci.yml run(s) still in progress (${SECONDS}s / ${max_wait_seconds}s). Waiting ${poll_interval_seconds}s..."
+              sleep "$poll_interval_seconds"
+              continue
+            fi
+
+            non_success_count=$(printf '%s' "$response" | jq '[.workflow_runs[] | select(.conclusion != "success")] | length')
+            if [ "$non_success_count" -gt 0 ]; then
+              echo "::error::Not all ci.yml runs succeeded for commit ${GITHUB_SHA} (${non_success_count} of ${run_count} did not succeed)." >&2
+              printf '%s' "$response" | jq -r '.workflow_runs[] | "Run \(.id) [\(.event)]: status=\(.status) conclusion=\(.conclusion // "null") \(.html_url)"' >&2
+              exit 1
+            fi
+
+            echo "All ${run_count} ci.yml run(s) succeeded for commit ${GITHUB_SHA}."
+            break
+          done
+
+      - name: Dry-run cargo publish
+        shell: bash
+        run: cargo publish --dry-run --locked
+
+  publish:
+    name: Publish to crates.io
+    needs: check
+    if: github.repository == 'trzz1214/RenHDrum'
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Request short-lived crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Confirm dry run
+        if: github.event_name != 'release' && !(github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        shell: bash
+        run: 'echo "Token received from crates.io. Dry run: nothing is published."'
+
+      - name: Re-check crates.io before publishing
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          url="https://crates.io/api/v1/crates/renhdrum/${VERSION}"
+          http_code=$(curl -sS -o /dev/null -w "%{http_code}" -H "User-Agent: renhdrum-publish-workflow" "$url") || {
+            echo "::error::Failed to query crates.io API at ${url}." >&2
+            exit 1
+          }
+          case "$http_code" in
+            404)
+              echo "crates.io does not have renhdrum ${VERSION} yet (HTTP 404). Proceeding to publish."
+              ;;
+            200)
+              echo "::error::renhdrum ${VERSION} is already published on crates.io (HTTP 200). Refusing to publish again." >&2
+              exit 1
+              ;;
+            *)
+              echo "::error::Unexpected HTTP status ${http_code} from crates.io when re-checking renhdrum ${VERSION}." >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Publish crate to crates.io
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
+        shell: bash
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
