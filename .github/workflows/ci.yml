@@ -62,6 +62,12 @@ jobs:
       - name: Run clippy linter
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      - name: Run clippy linter (no default features)
+        run: cargo clippy --lib --no-default-features --locked -- -D warnings
+
+      - name: Build library (no default features)
+        run: cargo build --lib --no-default-features --locked
+
       - name: Build release binary
         run: cargo build --release --locked
 

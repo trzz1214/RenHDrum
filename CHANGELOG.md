@@ -7,8 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2027-01-01
+
+### Added
+- `bundled-opus` Cargo feature (enabled by default, existing builds unchanged) so Rust hosts that already link their own libopus can build with `default-features = false`.
+- `tools/check-host.py`: added read-only `--package <dir|zip>` (optional `--dll-sha256 <hex>`) and `--source` checks (`sdl-patch`, `dll`, `game-audio`, `pad-hints`, `audio-once`, `dll-path`) with `OK|WARN|FAIL|NOTE` output and `renhdrum-host.json` / `--exceptions` support.
+- Synthesized FX moment kinds and true-strength flag: `RENHDRUM_FX_MOMENT_CHARGE` (`35`), `RENHDRUM_FX_MOMENT_SPLASH` (`36`), `RENHDRUM_FX_MOMENT_CLOTH` (`37`), `RENHDRUM_FX_MOMENT_BLAST` (`38`), and `RENHDRUM_FX_MOMENT_FIRE` (`39`) with no repeat decay (`T2`/`T2`/`T2`/`T3`/`T3`), bringing `RENHDRUM_FX_KIND_COUNT` from `35` to `40`, backed by new `Linear` and `DecayAm` envelopes. OR `RENHDRUM_FX_MOMENT` (`0x100u`) into `kind` in `renhdrum_fx_play` / `renhdrum_fx_play_curated` to skip the `0.5 + 0.5 * (-front)` attenuation (always active for kinds `35` and above; other unknown high bits return `RENHDRUM_ERR_INVALID_ARG`). Unflagged kinds `0..34` keep their existing behavior.
+
+### Changed
+- `RENHDRUM_FAMILY_XBOX` and `RENHDRUM_FAMILY_FLYDIGI` now keep the high band of synthesized FX one-shots marked as moments (`RENHDRUM_FX_MOMENT` or kinds `35` and above). Unflagged legacy kinds `0..34`, continuous layers, and `renhdrum_fx_tone` still drop the high band as before.
+- `recomp-c` bridge: synthesized effects (`rh_fx_*`) now run in Xbox Direct mode (`xbox_mode = 1`) as well, mixing from the unshaped game sample (`rh_fx_game_raw`) before calling `renhdrum_xbox_direct_push` and recreating `RenHdcFx` when switching between RenHDrum and Direct modes.
+- `recomp-c` bridge: synthesized effects (`rh_fx_*`) now also route to Steam Controller 2026 grips via `RH_FX_STEAM` (`RENHDRUM_FAMILY_STEAM`), mixing from the shaped game sample (`rh_fx_game`) under `rh_sv_lock` (including `rh_sv_tone` when active) while excluding Steam Input stand-in pads and guarding against detached handles. Not yet hand-tested on hardware with effects.
+
 ### Fixed
 - `recomp-c` bridge: the game no longer goes silent after about 21 minutes when a wired DualSense is connected but Windows shows no speaker for it. The bridge asked the host to start SDL audio (`hos_sdl_init(0x10)`) on every retry; SDL counts those calls in 8 bits, so the 256th one made SDL restart audio and closed the game's own stream. The bridge now starts SDL audio once for all pads and keeps it, with at most 32 tries if the host reports a failure. The 2 s and 5 s retries are unchanged. **Hosts must copy the new `renhdrum_recomp_bridge.c` and rebuild: replacing only `renhdrum.dll` does not fix this.** The host template and the DKB and TotK reference patches now also keep a single SDL audio init.
+
+### Docs
+- Added `docs/integration/rust-host.md` covering the `renhdrum` crate on crates.io and `default-features = false`, and linked it from `README.md`, `docs/integration/README.md`, and `src/lib.rs`.
+- Documented the separate DualSense **Game moments** toggle across `docs/integration/`, updated `docs/research/14-rumble-that-means-something.md`, and added guidance for authoring moments on non-DualSense controllers in `docs/integration/haptic-profiles.md` plus `check-host.py` usage in `docs/integration/checklist.md` and `docs/integration/check-host-action.yml`.
+- Refreshed `integrations/recomp-c/reference/longshot-reference.patch` (`v4.3.1` to `eeaac20b6`) and `totk-reference.patch` (`v0.6.0` to `13336ee2`, keeping the earlier `v0.5.1` patch as `totk-0.5.1-reference.patch`), and added `docs/integration/longshot-4.3.1-renhdrum-0.9.2-changes.md` and `docs/integration/totk-0.6.0-renhdrum-0.9.2-changes.md`.
 
 ## [0.9.1] - 2026-12-30
 

@@ -1,3 +1,5 @@
+//! Test patterns for checking by hand how a Switch controller plays clicks and AM/FM packets.
+
 /// Experimental test patterns of the Rumble dialog (Nintendo HD Rumble pads only): the 0.2.4.5 click patterns
 /// (hidden since 0.2.5, see docs/hdrumble-click-pulse.md) and the AM/FM hearing tests (0.2.5.2, 0.2.5.5).
 /// Each segment runs 2 s with a 1 s pause; the log names the segment that is running.

@@ -1,5 +1,7 @@
+#[cfg(feature = "bundled-opus")]
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "bundled-opus")]
 fn collect_c_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()))
@@ -10,6 +12,7 @@ fn collect_c_files(dir: &Path, out: &mut Vec<PathBuf>) {
     out.extend(entries);
 }
 
+#[cfg(feature = "bundled-opus")]
 fn main() {
     let opus_dir = Path::new("vendor/opus");
     println!("cargo:rerun-if-changed={}", opus_dir.display());
@@ -59,4 +62,18 @@ fn main() {
 
     build.files(&sources);
     build.compile("opus");
+}
+
+#[cfg(not(feature = "bundled-opus"))]
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    // Cargo also builds the cdylib of a dependency; the host links its own libopus into the
+    // final program, and the cdylib built this way is not for shipping.
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    if target_env == "msvc" {
+        println!("cargo:rustc-link-arg-cdylib=/FORCE:UNRESOLVED");
+    } else if target_os == "macos" {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-undefined,dynamic_lookup");
+    }
 }

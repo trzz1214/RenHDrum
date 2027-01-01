@@ -16,7 +16,7 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 
 | Constant | Value | Description |
 |---|---|---|
-| `RENHDRUM_VERSION` | `0x000901` | Encoded as `0xMMNNPP` (Major 0, Minor 9, Patch 1). |
+| `RENHDRUM_VERSION` | `0x000902` | Encoded as `0xMMNNPP` (Major 0, Minor 9, Patch 2). |
 | `RENHDRUM_OK` | `0` | Call completed successfully. |
 | `RENHDRUM_ERR_NULL_PTR` | `-1` | A required pointer argument was null. |
 | `RENHDRUM_ERR_INVALID_ARG` | `-2` | An argument value was outside acceptable bounds. |
@@ -29,8 +29,8 @@ Library name: `renhdrum.dll` (Windows), `librenhdrum.so` (Linux), `librenhdrum.d
 | Host / game build | Compatible `renhdrum.dll` | Behavior |
 |---|---|---|
 | Built with the `0.5` bridge (`mkw-recomp`, `dkb-pc-recomp` `<= v0.5.4`) | **`0.5.0` only** | Checks exact `0x0005xx` branch; rejects `0.6.x`, `0.7.x`, `0.8.x` and `0.9.x`. |
-| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`–`0.9.1` (drop-in) | `0.9.1` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
-| Built with `0.7.x` or `0.8.x` (TotK, Longshot, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.1`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; an older DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
+| Built with `0.6.x` (`RENHDRUM_ABI_COMPATIBLE`, e.g. Brontide-NS2 `1.5.0`, Longshot `rh2`) | `0.6.x`–`0.9.2` (drop-in) | `0.9.2` keeps every `0.6.x` export unchanged (the API only grew); drop it in without rebuilding. |
+| Built with `0.7.x` or `0.8.x` (TotK, Longshot, `dkb-pc-recomp` `v0.5.5+`) | **`0.9.2`** (`>=` header) | `RENHDRUM_ABI_COMPATIBLE` requires the same major (`v >> 16`) and `DLL >= header`; an older DLL is rejected and the host falls back to standard rumble (`RenHDrum not used`). |
 
 Use the latest `renhdrum.dll`: it works with any build made for RenHDrum `0.6` or newer. Only `0.5` bridge builds need `0.5.0`, and never copy an older DLL over a newer build.
 
@@ -113,7 +113,7 @@ These functions perform pure mathematical transformations and packet encoding wi
 ```c
 uint32_t renhdrum_version(void);
 ```
-Returns the integer library version `0x000901` (for `0.9.1`).
+Returns the integer library version `0x000902` (for `0.9.2`).
 
 ### `renhdrum_set_nx2_mode`
 ```c
@@ -658,7 +658,7 @@ int32_t renhdrum_sound_table_name_of(const RenHdcSoundTable *t, uint32_t crc, ch
 A block that makes short, curated rumble moments the game never sent (rain, a landing, a heal) and mixes them into the game's HD Rumble. It has no output of its own: `renhdrum_fx_mix` makes `RenHdSideSample` every 5 ms, and you feed the result into the sink you already use. Full guide, kinds table and host duties: [hd-haptics-plus.md](hd-haptics-plus.md#7-synthesized-effects-renhdrum_fx_).
 
 ```c
-RenHdcFx *renhdrum_fx_create(int32_t family);   /* RENHDRUM_FAMILY_*; Xbox keeps only the low band */
+RenHdcFx *renhdrum_fx_create(int32_t family);   /* RENHDRUM_FAMILY_*; Xbox keeps the high band for moment one-shots */
 void      renhdrum_fx_destroy(RenHdcFx *fx);    /* NULL is a no-op */
 int32_t renhdrum_fx_play(RenHdcFx *fx, uint32_t kind, float strength, float pan, float front, uint32_t now_ms);
 int32_t renhdrum_fx_loop(RenHdcFx *fx, uint32_t loop_kind, float level, float pan, uint32_t now_ms);
@@ -668,7 +668,7 @@ int32_t renhdrum_fx_mix(RenHdcFx *fx, uint32_t now_ms, const RenHdSideSample *ga
 ```
 
 - `renhdrum_fx_create`: `NULL` on failure.
-- `renhdrum_fx_play`: one-shot, `kind` is `RENHDRUM_FX_*` (`0..34`, `RENHDRUM_FX_KIND_COUNT` = `35`). `strength` `0..1`, `pan` `-1..+1`, `front` `-1` (behind) to `+1` (ahead). Returns a voice id `>= 0`, `RENHDRUM_FX_DROPPED` (swallowed by a cooldown, suspend or busy hands; not an error), or `< 0` on error (unknown kind is `RENHDRUM_ERR_INVALID_ARG`).
+- `renhdrum_fx_play`: one-shot, `kind` is `RENHDRUM_FX_*` (`0..39`, `RENHDRUM_FX_KIND_COUNT` = `40`), optionally ORed with `RENHDRUM_FX_MOMENT` (`0x100u`) to play at true strength without the `0.5 + 0.5 * (-front)` scaling (always on for kinds `35` and above; other unknown high bits return `RENHDRUM_ERR_INVALID_ARG`). `strength` `0..1`, `pan` `-1..+1`, `front` `-1` (behind) to `+1` (ahead). Returns a voice id `>= 0`, `RENHDRUM_FX_DROPPED` (swallowed by a cooldown, suspend or busy hands; not an error), or `< 0` on error (unknown kind is `RENHDRUM_ERR_INVALID_ARG`).
 - `renhdrum_fx_loop`: continuous layer, `loop_kind` is `RENHDRUM_FX_LOOP_*` (`0..8`, `RENHDRUM_FX_LOOP_COUNT` = `9`). `level` `0` fades out; call again to change level or pan.
 - `renhdrum_fx_state`: report `RENHDRUM_FX_STATE_*` flags (`SUSPEND`, `HANDS_BUSY`, `UNDERWATER`, `HARD_MUTE`) every frame.
 - `renhdrum_fx_mix`: call once per 5 ms on the output thread. `game_l` / `game_r` may be `NULL` (silence).
@@ -839,7 +839,7 @@ The following functions are strictly guaranteed to perform **zero heap allocatio
 ## Upgrading from 0.5 to 0.6
 
 1. **Replace `include/renhdrum.h` and `renhdrum.dll` together.** Check compatibility at load time with `RENHDRUM_ABI_COMPATIBLE(renhdrum_version())` (same major `v >> 16`, `DLL >= header`).
-2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.9.1 list and checklist.
+2. **All 0.5 functions keep identical signatures.** Behavior is not fully identical: later releases changed a few things a 0.5 host can notice (a 1 s silence watchdog and the Linux settings file read by `renhdrum_settings_resolve` in `0.6.1`, the options table index shift in `0.7.0`, the Mode 2 curve, and `renhdrum_store_shape_amplitude` input checks). See [UPGRADING.md](../../UPGRADING.md) for the full 0.5 → 0.9.2 list and checklist.
 3. **All new 0.6 functions are optional.** Load them by name if you use them:
    - Adaptive trigger presets: `renhdrum_trigger_preset_create` / `destroy` / `set` / `tick`
    - Switch 2 Pro HD Rumble 2 (experimental): `renhdrum_pro2_create` / `destroy` / `push_half_sample` / `build_report` / `silent_report`
@@ -888,4 +888,13 @@ API only grew: every `0.6.x`–`0.9.0` export keeps its signature, so hosts buil
 1. **Optional kart-director exports**: `renhdrum_trigger_director_racing_charge` (game-reported drift tiers with `40 Hz` / `60 ms` jolts) and `renhdrum_trigger_director_racing_impact` (game-reported collision jolts, `300 ms` cooldown).
 2. **Hold-to-run detection in `TriTrigger`**: `renhdrum_tri_trigger_note_action` automatically detects buttons held over 3/4 of the time, stopping action muting, scaling thresholds by `0.7`, and turning off the music filter while held (remembered up to `90 s`).
 3. **Shared `recomp-c` bridge fix**: applies `trigger_strength` (`0–125 %`) and `trigger_sensitivity` live with the firm force set, migrates legacy trigger keys, and exposes `rh_trigger_test_start()`.
-4. `RENHDRUM_VERSION` is now `0x000901`.
+4. `RENHDRUM_VERSION` was `0x000901`.
+
+### New in 0.9.2
+
+API only grew: every `0.6.x` to `0.9.1` export keeps its signature, and no function was added or removed, so hosts built for `0.6` or newer take `0.9.2` as a drop-in.
+
+1. **Moment FX kinds**: `RENHDRUM_FX_MOMENT_CHARGE` (`35u`), `RENHDRUM_FX_MOMENT_SPLASH` (`36u`), `RENHDRUM_FX_MOMENT_CLOTH` (`37u`), `RENHDRUM_FX_MOMENT_BLAST` (`38u`), and `RENHDRUM_FX_MOMENT_FIRE` (`39u`). `RENHDRUM_FX_KIND_COUNT` goes from `35u` to `40u`.
+2. **Moment flag**: `RENHDRUM_FX_MOMENT` (`0x100u`). OR it into `kind` in `renhdrum_fx_play` or `renhdrum_fx_play_curated` to play at true strength (skips `0.5 + 0.5 * (-front)` scaling). Always active for kinds `35` and above.
+3. **`renhdrum_fx_create` high band**: Xbox drops the high band except for moment one-shots.
+4. `RENHDRUM_VERSION` is now `0x000902`.

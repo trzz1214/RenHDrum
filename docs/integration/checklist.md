@@ -1,6 +1,6 @@
 # Host Integration Checklist
 
-The nine rules every host must follow when integrating RenHDrum. They come from real integration reviews (the `totk-pc-recomp` PR #596 review of 16/11/2026 and the `mkw-recomp` issue #803 lesson) plus the failure modes we have seen in shipped builds. Work through this list before you publish; each item exists because a host got it wrong and players noticed.
+The eleven rules every host must follow when integrating RenHDrum. They come from real integration reviews (the `totk-pc-recomp` PR #596 review of 16/11/2026 and the `mkw-recomp` issue #803 lesson) plus the failure modes I have seen in shipped builds. Work through this list before you publish; each item exists because a host got it wrong and players noticed.
 
 Machine-readable compatibility data lives in [`docs/compatibility.json`](../compatibility.json); the per-host table of contents is [`hosts-summary.md`](hosts-summary.md); exact signatures are in the [C ABI Reference](c-abi-reference.md).
 
@@ -40,8 +40,37 @@ If the game already drives adaptive triggers itself (bow tension, trigger kicks,
 
 Use rumble to decide whether a game sound starts on the DualSense speaker, then let it finish. For long sounds, hold the speaker open across short gaps in the rumble and fade out. Never open it for less than about `100 ms`: rapid opening and closing sounds choppy or crackly even without clipping. Details and measurements: [Do not chop the sound into small pieces](speaker-follows-rumble.md#do-not-chop-the-sound-into-small-pieces).
 
+## 10. Ship a patched `SDL3.dll`, and check the file inside the package
+
+On SDL3 hosts, the detailed 5 ms mode of the Switch 1 Pro Controller needs `0001-hdrumble.patch` and `0002-hdrumble-idle-write.patch` from [`integrations/sdl3/sdl3-patches/`](../../integrations/sdl3/sdl3-patches/). With stock SDL3 nothing fails: the bridge quietly falls back to the slower compatible mode, so the only way to notice is to check.
+
+- **Match the patch to the SDL version.** The current `0002` applies to SDL 3.4.22. For 3.4.18 and 3.4.20 use the previous revision of that file from the git history (the one before "update 0002-hdrumble-idle-write for SDL 3.4.22"). Pin the SDL version and the SHA-256 of the source archive, the patches and the finished DLL.
+- **Check the exports.** `SDL3.dll` must export `SDL_HDRumbleSetNoQueue`, `SDL_HDRumbleSetNoQueueBluetooth` and `SDL_HDRumbleSetBluetoothAfterInput`. Check the DLL inside the finished package, not the one in your build folder: packaging scripts have picked up a stock copy from another path.
+- **Read the log once with a real pad.** The bridge prints `on (usb no-queue 5ms)` or `on (bluetooth detailed 5ms)` when the patch is active.
+- **If you build a stock SDL as a baseline, put the patched one back.** A host that sends its own packets to the pad and does not need the patch should say so in its build notes.
+
+## 11. Check DualSense Game moments both off and on
+
+If your host adds extra rumble on DualSense and exposes the separate **Game moments** toggle under **HD Haptics+**, verify both states on a real pad (or equivalent integration test):
+
+- **Visibility and default**: default **On**, stored under its own key separate from the non-DualSense toggle, hidden when **HD Haptics+** is **Off**, and omitted completely if the game adds no extra rumble on DualSense.
+- **When Off**: silent game moments produce no extra body rumble and keep the controller speaker silent; moments where the game itself rumbles still play the game's own vibration, sound detail shaped to that rumble (held until the game's own rumble arrives), and speaker audio; adaptive triggers keep working as usual; switching **Off** mid-effect returns the DualSense body to the game's own rumble immediately.
+- **When On**: added moment rumble, sound detail, speaker cues, and adaptive triggers work as designed, and non-DualSense controllers remain unaffected either way.
+
 ---
 
-- Rules and signatures: [C ABI Reference](c-abi-reference.md) · [Upgrading to 0.9.1](../../UPGRADING.md)
+- Rules and signatures: [C ABI Reference](c-abi-reference.md) · [Upgrading to 0.9.2](../../UPGRADING.md)
 - Which host runs which version: [hosts-summary.md](hosts-summary.md) and [`docs/compatibility.json`](../compatibility.json)
 - General how-to: [README](README.md) · [recomp games](recomp-games.md) · [SDL3 hosts](sdl3-host.md) · [C# hosts](csharp-host.md)
+
+## Run the checker
+
+Before publishing a host update or release archive, run [`tools/check-host.py`](../../tools/check-host.py) (read-only, standard library only):
+
+```sh
+# Check bridge integrity, version pin, and host source rules
+python tools/check-host.py --manifest MANIFEST.json --host path/to/host --source
+
+# Check a release directory or zip (optionally verify renhdrum.dll SHA-256)
+python tools/check-host.py --package path/to/release-package --dll-sha256 <hex>
+```

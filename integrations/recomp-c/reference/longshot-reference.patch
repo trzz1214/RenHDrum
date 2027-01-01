@@ -1,8 +1,9 @@
 # Base: Longshot v4.3.1 (d5018a967)
-# Packaged build: Longshot 4.3.1 - RenHDrum 0.9.0 (911169a51)
-# Core: RenHDrum 0.9.0 (third_party/renhdrum excluded; MIT OR Apache-2.0)
+# Packaged build: Longshot 4.3.1 - RenHDrum 0.9.2 (eeaac20b6)
+# Core: RenHDrum 0.9.2 (third_party/renhdrum excluded; MIT OR Apache-2.0)
 # License: GPL-3.0-or-later (credit: MagicBeanDev and Longshot contributors)
 # Scope: haptic, rumble, speaker, trigger, controller and HDrumble menu files only
+# Left out: controller-speaker.test.ts, menu translations and pictures (see the source package)
 diff --git a/builder/crates/build-core/src/flydigi.rs b/builder/crates/build-core/src/flydigi.rs
 new file mode 100644
 index 000000000..0827605ab
@@ -5000,10 +5001,10 @@ index 8ad5451eb..7925568db 100644
 +    }
  }
 diff --git a/game/crates/api/src/services/settings_host.rs b/game/crates/api/src/services/settings_host.rs
-index a31bc9e2d..39798c88e 100644
+index a31bc9e2d..ea6898754 100644
 --- a/game/crates/api/src/services/settings_host.rs
 +++ b/game/crates/api/src/services/settings_host.rs
-@@ -27,6 +27,40 @@ use host_sys::settings_link as link;
+@@ -27,6 +27,41 @@ use host_sys::settings_link as link;
  use super::menu_flow::{Effect, Target};
  use serde_json::{Value as J, json};
  
@@ -5017,7 +5018,7 @@ index a31bc9e2d..39798c88e 100644
 +
 +/// The rows of the HDrumble and Advanced pages (game/mods/controls, audio, controller-speaker), which Reset to
 +/// recommended puts back to their defaults.
-+const HD_HAPTICS_ROWS: [&str; 21] = [
++const HD_HAPTICS_ROWS: [&str; 22] = [
 +    "vibration",
 +    "rumble_strength",
 +    "rumble_effects",
@@ -5032,6 +5033,7 @@ index a31bc9e2d..39798c88e 100644
 +    "pad_speaker_volume",
 +    "pad_speaker_enabled",
 +    "dualsense_hd_haptics",
++    "dualsense_game_moments",
 +    "softer_hookshot",
 +    "rumble_low_boost",
 +    "dualsense_crisp_notes",
@@ -5044,7 +5046,7 @@ index a31bc9e2d..39798c88e 100644
  use crate::settings::{AREA_MODS, MenuRow, SettingKind, SettingValue};
  use host_sys::settings_link::LsCapabilities;
  
-@@ -1520,6 +1554,7 @@ impl Services {
+@@ -1520,6 +1555,7 @@ impl Services {
              fog_area_loaded: at.as_ref().is_some_and(|a| a.fog_area_loaded()),
              dynamic_resolution: at.as_ref().and_then(|a| a.dynamic_resolution()),
              gyro,
@@ -5052,7 +5054,7 @@ index a31bc9e2d..39798c88e 100644
              missing,
              hint,
              setting: &setting,
-@@ -1710,6 +1745,7 @@ impl Services {
+@@ -1710,6 +1746,7 @@ impl Services {
          f[Fact::PromptFace as usize] = i64::from(self.prompt_face());
          f[Fact::Switch2Pro as usize] = i64::from(self.switch2_pro());
          f[Fact::Gyro as usize] = i64::from(host_sys::input::gyro_status());
@@ -5060,7 +5062,7 @@ index a31bc9e2d..39798c88e 100644
          f[Fact::CapsState as usize] = caps_hashes().1;
          f[Fact::HiddenSettings as usize] = self.hidden_hash();
          f
-@@ -1859,7 +1895,21 @@ impl Services {
+@@ -1859,7 +1896,21 @@ impl Services {
                  if super::recordings::owns(k) {
                      return self.settings_host.borrow_mut().recordings.state(k).unwrap_or(J::Null);
                  }
@@ -5083,7 +5085,7 @@ index a31bc9e2d..39798c88e 100644
                  let mut j = service_state_json_in(r, caps.as_deref(), status.as_ref(), pending.iter().any(|p| p == k));
                  self.rules_state(rows, index, r, &mut j, status.as_ref(), caps.as_deref(), gyro);
                  // (the Output resolution's closed row: the picture drawn, short)
-@@ -2134,6 +2184,15 @@ impl SettingsHostApi for Services {
+@@ -2134,6 +2185,15 @@ impl SettingsHostApi for Services {
              }
          }) {
              promise.resolve(Value::Bool(true));
@@ -5099,7 +5101,7 @@ index a31bc9e2d..39798c88e 100644
          } else if self.service_row(key).is_some() {
              promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
          } else {
-@@ -2170,6 +2229,18 @@ impl SettingsHostApi for Services {
+@@ -2170,6 +2230,18 @@ impl SettingsHostApi for Services {
              self.binds_moved();
              self.refresh_menu_settings();
              promise.resolve(Value::Bool(true));
@@ -5205,6 +5207,51 @@ index e8b1ebb96..c0ebeaed1 100644
              "missing" => Some(Val::Int(i64::from(self.missing))),
              n if COMPUTED.iter().any(|(c, _)| *c == n) => self.computed(n),
              // (a preset's row with no value reads as its Default, as the presets read it)
+diff --git a/game/crates/api/tests/settings_keys.rs b/game/crates/api/tests/settings_keys.rs
+index 3a12bd59c..00a7e716f 100644
+--- a/game/crates/api/tests/settings_keys.rs
++++ b/game/crates/api/tests/settings_keys.rs
+@@ -86,7 +86,12 @@ const FROZEN: &[(&str, &str)] = &[
+     ("drs_target", "&opts.drs_target"), // (a choice until it became a slider with presets: RETIRED, read once as drs_target_fps)
+     ("drs_target_fps", "&opts.drs_target_fps"), // (Dynamic res. target in FPS: any rate)
+     ("dualsense_hd_haptics", "&opts.ds_hd_haptics"),
++    ("dualsense_game_moments", "&opts.dualsense_game_moments"),
+     ("dualsense_hd_triggers", "&opts.ds_hd_triggers"),
++    ("dualsense_triggers_off", "&opts.dualsense_triggers_off"),
++    ("dualsense_trigger_strength", "&opts.dualsense_trigger_strength"),
++    ("trigger_strength", "&opts.trigger_strength"),
++    ("trigger_sensitivity", "&opts.trigger_sensitivity"),
+     ("dualsense_light_bar", "&opts.dualsense_light_bar"),
+     ("sag", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+     ("spacing", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+@@ -94,12 +99,19 @@ const FROZEN: &[(&str, &str)] = &[
+     ("hookshot_deep_fire", "&opts.hookshot_deep_fire"),
+     ("hookshot_cancel", "&opts.hookshot_cancel"),
+     ("dualsense_crisp_notes", "&opts.dualsense_crisp_notes"),
++    ("rumble_effects", "&opts.rumble_effects"),
++    ("softer_hookshot", "&opts.softer_hookshot"),
+     ("rumble_low_boost", "&opts.rumble_low_boost"),
+     ("weather", "game:CHRISTMAS"), // (#4352: the 2026 Christmas event's row; it stays in FROZEN while the mod reads it)
+     ("xbox_rumble_direct", "&opts.xbox_rumble_direct"),
+     ("xbox_rumble_detail", "&opts.xbox_rumble_detail"),
+     ("xbox_rumble_accents", "&opts.xbox_rumble_accents"),
+     ("xbox_trigger_mix", "&opts.xbox_trigger_mix"),
++    ("xbox_trigger_rumble", "&opts.xbox_trigger_rumble"),
++    ("steam_trackpads", "&opts.steam_trackpads"),
++    ("flydigi_triggers", "&opts.flydigi_triggers"),
++    ("switch_pro_detailed", "&opts.switch_pro_detailed"),
++    ("switch2_pro_hd", "&opts.switch2_pro_hd"),
+     ("dynamic_resolution", "&dyn_res_ui"),
+     ("fast_forward_toggle", "&opts.fast_forward_toggle"), // (#3643: system/gameplay's Fast-forward toggle, an area mod's setting)
+     ("fast_forward_speed", "&opts.fast_forward_speed"), // (#2800: system/gameplay's Fast-forward speed, an area mod's setting)
+@@ -221,6 +233,7 @@ const FROZEN: &[(&str, &str)] = &[
+     ("motion_sensitivity_x", "&opts.gyro_sens_x"),
+     ("motion_sensitivity_y", "&opts.gyro_sens_y"),
+     ("pad_speaker_enabled", "game:CONTROLLER_SPEAKER"),
++    ("pad_speaker_kind", "&opts.pad_speaker_kind"),
+     ("pad_speaker_volume", "&opts.pad_speaker_volume"),
+     ("pad_speaker_sync", "&opts.pad_speaker_sync"),
+     ("pad_speaker_headphones", "&opts.pad_speaker_headphones"),
 diff --git a/game/crates/game-core/src/actors.rs b/game/crates/game-core/src/actors.rs
 index 09c6496f5..d6a1b323a 100644
 --- a/game/crates/game-core/src/actors.rs
@@ -5319,7 +5366,7 @@ index 000000000..b400e8b57
 --- /dev/null
 +++ b/game/crates/game-core/src/fx.rs
 @@ -0,0 +1,2087 @@
-+//! Pure synthesized haptics rules for gameplay events (Plan 188, Lượt H + Lượt E1):
++//! Pure synthesized haptics rules for gameplay events (my notes, my notes + Lượt E1):
 +//! restraint-first 3-group model (silence by default; hit/heal/low-life/death/max-life/items/high fall/guard/combat/ocarina).
 +
 +use crate::fx_tap::FxTapEvent;
@@ -7412,7 +7459,7 @@ index 000000000..d173fc1cc
 --- /dev/null
 +++ b/game/crates/game-core/src/fx_tap.rs
 @@ -0,0 +1,226 @@
-+//! Native Rust tap queue (Plan 188 E0) for forwarding `MainThread` (`Acquire`) events
++//! Native Rust tap queue (my notes E0) for forwarding `MainThread` (`Acquire`) events
 +//! from `actors`, `rules::damage`, `guard`, and `ocarina` to `game_core::fx` without
 +//! draining or starving user mod subscriptions. Zero overhead when `Effects` is disabled.
 +
@@ -7644,7 +7691,7 @@ index 000000000..9155cac71
 --- /dev/null
 +++ b/game/crates/game-core/src/fx_test.rs
 @@ -0,0 +1,1063 @@
-+//! Quick haptics preview table & pure stepper for `HOS_FX_TEST=1` (Plan 188, ported from Lượt H).
++//! Quick haptics preview table & pure stepper for `HOS_FX_TEST=1` (my notes, ported from my notes).
 +//! Disabled by default: when `enabled == false`, `step()` does nothing and returns `false` without reading keys or emitting output.
 +
 +use crate::fx::{
@@ -7799,7 +7846,7 @@ index 000000000..9155cac71
 +    pub drafts: &'static [DraftStep],
 +}
 +
-+/// All 30 test scenarios matching Lượt H (`#1..=#30`).
++/// All 30 test scenarios matching my notes (`#1..=#30`).
 +pub static TEST_TABLE: &[TestItem] = &[
 +    TestItem {
 +        id: 1,
@@ -9379,7 +9426,7 @@ index ec2ad577b..11f51b991 100644
  #[must_use]
  pub fn pad_device() -> Device {
 diff --git a/game/crates/host-sys/src/settings_abi.rs b/game/crates/host-sys/src/settings_abi.rs
-index cded6b498..8f958c0be 100644
+index cded6b498..ce38d551b 100644
 --- a/game/crates/host-sys/src/settings_abi.rs
 +++ b/game/crates/host-sys/src/settings_abi.rs
 @@ -12,6 +12,7 @@ pub const LAYOUT_TEXT: &str = concat!(
@@ -9390,10 +9437,11 @@ index cded6b498..8f958c0be 100644
      "pad_speaker_volume int32_t 0\n",
      "pad_speaker_sync int32_t 0\n",
      "pad_speaker_headphones int32_t 0\n",
-@@ -41,11 +42,16 @@ pub const LAYOUT_TEXT: &str = concat!(
+@@ -41,11 +42,17 @@ pub const LAYOUT_TEXT: &str = concat!(
      "vibration int32_t 0\n",
      "rumble_strength int32_t 0\n",
      "dualsense_hd_haptics int32_t 0\n",
++    "dualsense_game_moments int32_t 0\n",
 +    "trigger_strength int32_t 0\n",
 +    "trigger_sensitivity int32_t 0\n",
      "dualsense_hd_triggers int32_t 0\n",
@@ -9407,7 +9455,7 @@ index cded6b498..8f958c0be 100644
      "dualsense_crisp_notes int32_t 0\n",
      "rumble_low_boost int32_t 0\n",
      "xbox_rumble_direct int32_t 0\n",
-@@ -84,6 +90,12 @@ pub const LAYOUT_TEXT: &str = concat!(
+@@ -84,6 +91,12 @@ pub const LAYOUT_TEXT: &str = concat!(
      "bind_sprint int32_t 0\n",
      "minimap_button int32_t 0\n",
      "minimap int32_t 0\n",
@@ -9420,7 +9468,7 @@ index cded6b498..8f958c0be 100644
      "autosave int32_t 0\n",
      "skip_cinematics int32_t 0\n",
      "frame_pacing int32_t 0\n",
-@@ -375,6 +387,7 @@ pub struct LsSettings {
+@@ -375,6 +388,7 @@ pub struct LsSettings {
      pub microphone: i32,
      pub microphone_id: [u8; 512],
      pub microphone_gain: i32,
@@ -9428,10 +9476,11 @@ index cded6b498..8f958c0be 100644
      pub pad_speaker_volume: i32,
      pub pad_speaker_sync: i32,
      pub pad_speaker_headphones: i32,
-@@ -404,11 +417,16 @@ pub struct LsSettings {
+@@ -404,11 +418,17 @@ pub struct LsSettings {
      pub vibration: i32,
      pub rumble_strength: i32,
      pub dualsense_hd_haptics: i32,
++    pub dualsense_game_moments: i32,
 +    pub trigger_strength: i32,
 +    pub trigger_sensitivity: i32,
      pub dualsense_hd_triggers: i32,
@@ -9445,7 +9494,7 @@ index cded6b498..8f958c0be 100644
      pub dualsense_crisp_notes: i32,
      pub rumble_low_boost: i32,
      pub xbox_rumble_direct: i32,
-@@ -447,6 +465,12 @@ pub struct LsSettings {
+@@ -447,6 +467,12 @@ pub struct LsSettings {
      pub bind_sprint: i32,
      pub minimap_button: i32,
      pub minimap: i32,
@@ -9458,12 +9507,12 @@ index cded6b498..8f958c0be 100644
      pub autosave: i32,
      pub skip_cinematics: i32,
      pub frame_pacing: i32,
-@@ -708,11 +732,12 @@ pub struct LsSettings {
+@@ -708,11 +734,12 @@ pub struct LsSettings {
  }
  
  /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
 -pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
-+pub static SETTINGS: [(&str, &str, &[&str], bool); 339] = [
++pub static SETTINGS: [(&str, &str, &[&str], bool); 340] = [
      ("output_device", "device", &["host"], false),
      ("audio_output", "int", &["host"], true),
      ("microphone", "mic", &["host"], false),
@@ -9472,10 +9521,11 @@ index cded6b498..8f958c0be 100644
      ("pad_speaker_volume", "int", &["host"], false),
      ("pad_speaker_sync", "int", &["host"], false),
      ("pad_speaker_headphones", "int", &["host"], false),
-@@ -742,11 +767,16 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
+@@ -742,11 +769,17 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
      ("vibration", "int", &["renderer", "host"], false),
      ("rumble_strength", "int", &["host"], false),
      ("dualsense_hd_haptics", "int", &["host"], false),
++    ("dualsense_game_moments", "int", &["host"], false),
 +    ("trigger_strength", "int", &["host"], false),
 +    ("trigger_sensitivity", "int", &["host"], false),
      ("dualsense_hd_triggers", "int", &["host"], false),
@@ -9489,7 +9539,7 @@ index cded6b498..8f958c0be 100644
      ("dualsense_crisp_notes", "int", &["host"], false),
      ("rumble_low_boost", "int", &["host"], false),
      ("xbox_rumble_direct", "int", &["host"], false),
-@@ -785,6 +815,12 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
+@@ -785,6 +818,12 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 327] = [
      ("bind_sprint", "binding", &["host"], false),
      ("minimap_button", "int", &["host"], false),
      ("minimap", "int", &["host"], false),
@@ -9502,7 +9552,7 @@ index cded6b498..8f958c0be 100644
      ("autosave:", "int", &["renderer", "host"], false),
      ("skip_cinematics", "int", &["host"], false),
      ("frame_pacing", "int", &["renderer"], false),
-@@ -1053,6 +1089,7 @@ impl LsSettings {
+@@ -1053,6 +1092,7 @@ impl LsSettings {
              microphone: 0,
              microphone_id: [0; 512],
              microphone_gain: 0,
@@ -9510,10 +9560,11 @@ index cded6b498..8f958c0be 100644
              pad_speaker_volume: 0,
              pad_speaker_sync: 0,
              pad_speaker_headphones: 0,
-@@ -1082,11 +1119,16 @@ impl LsSettings {
+@@ -1082,11 +1122,17 @@ impl LsSettings {
              vibration: 0,
              rumble_strength: 0,
              dualsense_hd_haptics: 0,
++            dualsense_game_moments: 0,
 +            trigger_strength: 0,
 +            trigger_sensitivity: 0,
              dualsense_hd_triggers: 0,
@@ -9527,7 +9578,7 @@ index cded6b498..8f958c0be 100644
              dualsense_crisp_notes: 0,
              rumble_low_boost: 0,
              xbox_rumble_direct: 0,
-@@ -1125,6 +1167,12 @@ impl LsSettings {
+@@ -1125,6 +1171,12 @@ impl LsSettings {
              bind_sprint: 0,
              minimap_button: 0,
              minimap: 0,
@@ -9540,7 +9591,7 @@ index cded6b498..8f958c0be 100644
              autosave: 0,
              skip_cinematics: 0,
              frame_pacing: 0,
-@@ -1394,6 +1442,7 @@ impl LsSettings {
+@@ -1394,6 +1446,7 @@ impl LsSettings {
              "audio_output" => self.audio_output = v,
              "microphone" => self.microphone = v,
              "microphone_gain" => self.microphone_gain = v,
@@ -9548,10 +9599,11 @@ index cded6b498..8f958c0be 100644
              "pad_speaker_volume" => self.pad_speaker_volume = v,
              "pad_speaker_sync" => self.pad_speaker_sync = v,
              "pad_speaker_headphones" => self.pad_speaker_headphones = v,
-@@ -1423,11 +1472,16 @@ impl LsSettings {
+@@ -1423,11 +1476,17 @@ impl LsSettings {
              "vibration" => self.vibration = v,
              "rumble_strength" => self.rumble_strength = v,
              "dualsense_hd_haptics" => self.dualsense_hd_haptics = v,
++            "dualsense_game_moments" => self.dualsense_game_moments = v,
 +            "trigger_strength" => self.trigger_strength = v,
 +            "trigger_sensitivity" => self.trigger_sensitivity = v,
              "dualsense_hd_triggers" => self.dualsense_hd_triggers = v,
@@ -9565,7 +9617,7 @@ index cded6b498..8f958c0be 100644
              "dualsense_crisp_notes" => self.dualsense_crisp_notes = v,
              "rumble_low_boost" => self.rumble_low_boost = v,
              "xbox_rumble_direct" => self.xbox_rumble_direct = v,
-@@ -1466,6 +1520,12 @@ impl LsSettings {
+@@ -1466,6 +1525,12 @@ impl LsSettings {
              "bind_sprint" => self.bind_sprint = v,
              "minimap_button" => self.minimap_button = v,
              "minimap" => self.minimap = v,
@@ -9578,7 +9630,7 @@ index cded6b498..8f958c0be 100644
              "autosave:" => self.autosave = v,
              "skip_cinematics" => self.skip_cinematics = v,
              "frame_pacing" => self.frame_pacing = v,
-@@ -1729,6 +1789,7 @@ impl LsSettings {
+@@ -1729,6 +1794,7 @@ impl LsSettings {
              "audio_output" => self.audio_output,
              "microphone" => self.microphone,
              "microphone_gain" => self.microphone_gain,
@@ -9586,10 +9638,11 @@ index cded6b498..8f958c0be 100644
              "pad_speaker_volume" => self.pad_speaker_volume,
              "pad_speaker_sync" => self.pad_speaker_sync,
              "pad_speaker_headphones" => self.pad_speaker_headphones,
-@@ -1758,11 +1819,16 @@ impl LsSettings {
+@@ -1758,11 +1824,17 @@ impl LsSettings {
              "vibration" => self.vibration,
              "rumble_strength" => self.rumble_strength,
              "dualsense_hd_haptics" => self.dualsense_hd_haptics,
++            "dualsense_game_moments" => self.dualsense_game_moments,
 +            "trigger_strength" => self.trigger_strength,
 +            "trigger_sensitivity" => self.trigger_sensitivity,
              "dualsense_hd_triggers" => self.dualsense_hd_triggers,
@@ -9603,7 +9656,7 @@ index cded6b498..8f958c0be 100644
              "dualsense_crisp_notes" => self.dualsense_crisp_notes,
              "rumble_low_boost" => self.rumble_low_boost,
              "xbox_rumble_direct" => self.xbox_rumble_direct,
-@@ -1801,6 +1867,12 @@ impl LsSettings {
+@@ -1801,6 +1873,12 @@ impl LsSettings {
              "bind_sprint" => self.bind_sprint,
              "minimap_button" => self.minimap_button,
              "minimap" => self.minimap,
@@ -10858,10 +10911,10 @@ index 9822086dd..345a9dbc9 100644
  [[settings]]
  id = "volume"
 diff --git a/game/mods/controller-speaker/README.md b/game/mods/controller-speaker/README.md
-index 057d8b427..6376620ae 100644
+index 057d8b427..2040cfc57 100644
 --- a/game/mods/controller-speaker/README.md
 +++ b/game/mods/controller-speaker/README.md
-@@ -2,23 +2,34 @@
+@@ -2,23 +2,33 @@
  
  A system mod, in TypeScript.
  
@@ -10869,11 +10922,11 @@ index 057d8b427..6376620ae 100644
 -voice and flight, Z-targeting, the ocarina, pick-ups, items, fairies, the menus, the Stone of Agony, the low-health
 -alarm, fishing and bottles, each where its row of the Controller speaker page says.
 +Plays the game's own vibration-linked sounds on a DualSense's speaker alongside the TV (on a USB cable or over Bluetooth):
-+shield blocks, hits and damage, entering and wading in water (rested after 4 consecutive sounds), heavy landings, charged
++shield blocks, hits and damage, entering water, heavy landings, charged
 +attacks, the Megaton Hammer, Hookshot/Longshot, bow, slingshot, boomerang, bomb explosions (gated on vibration),
 +enemy/stone/metal hits (gated on vibration), floor switches, closing shutters and iron bars, locked-room enemy counters
 +(gated on vibration), cutscenes and rumbling objects (following real game rumble), pick-ups, the ocarina (vibration
-+halved), low-health alert, fishing and the Stone of Agony. Footsteps, whiffs, equip/sheath, Navi, voices, menus,
++halved), low-health alert, fishing and the Stone of Agony. Footsteps, wading, whiffs, equip/sheath, Navi, voices, menus,
 +fairies and bottles stay on the TV.
  
  ## Settings and keys
@@ -10883,10 +10936,10 @@ index 057d8b427..6376620ae 100644
 -`game/crates/api/tests/settings_keys.rs`). Turning `pad_speaker_enabled` off routes all twelve categories to the TV without
 -erasing their choices. No keys. The speaker's volume, its sync and the headphones' rows are the Audio area
 -mod's: the host reads them.
-+Routes are active (`both`) while **Controller speaker** (`system/audio:pad_speaker_kind`) is **Game sounds** (1),
-+**Game moments** (`system/controls:rumble_effects`) is on, and **Vibration** (`system/controls:vibration`) is not Off;
-+otherwise (including **Off** and **HD Haptics taps**) every route stays on the TV (`tv`). Entries marked `tv: true`
-+always stay on the TV. Changes in the menu apply immediately.
++Routes are active (`both`) while **Controller speaker** (`system/audio:pad_speaker_kind`) is **Game sounds** (1) and
++**Vibration** (`system/controls:vibration`) is not Off; otherwise (including **Off** and **HD Haptics taps**) every route
++stays on the TV (`tv`). On a DualSense, while **Game moments** is off, the host keeps the speaker silent unless the
++game's own vibration plays. Entries marked `tv: true` always stay on the TV. Changes in the menu apply immediately.
 +
 +The master toggle (`pad_speaker_enabled`) and the twelve legacy per-sound settings (`pad_speaker_navi_voice` ...
 +`pad_speaker_bottle`, `game/crates/api/tests/settings_keys.rs`) remain `hidden = true` in `mod.toml` with their original
@@ -10902,12 +10955,11 @@ index 057d8b427..6376620ae 100644
 +- `audio.pad`: `longshot/audio`'s `routeToPad`, one route per entry in `src/sounds.ts` (mode `both` when active,
 +  except `tv: true` guards which stay `tv`, with `needsRumble`, `burst`, `followRumble`, `level`, `touch`, `touchLevel`,
 +  `touchTrigger`, `touchNeedsRumble`, `touchLength` and `rumble` where configured).
-+- `settings.read`: reads `system/audio:pad_speaker_kind`, `system/controls:rumble_effects` and
-+  `system/controls:vibration`.
++- `settings.read`: reads `system/audio:pad_speaker_kind` and `system/controls:vibration`.
  
  ## Sites and hooks
  
-@@ -32,5 +43,5 @@ Longshot.exe mod test game/mods/controller-speaker
+@@ -32,5 +42,5 @@ Longshot.exe mod test game/mods/controller-speaker
  
  ## Why it is built in
  
@@ -10916,7 +10968,7 @@ index 057d8b427..6376620ae 100644
 +It replaces `host/audio_source.h`'s classes and routes vibration-coupled game sounds to the pad speaker; the speaker
 +itself stays the host's (`host/pad_speaker.c`).
 diff --git a/game/mods/controller-speaker/mod.toml b/game/mods/controller-speaker/mod.toml
-index b2e729dc2..0925e9e74 100644
+index b2e729dc2..ed52a5a8f 100644
 --- a/game/mods/controller-speaker/mod.toml
 +++ b/game/mods/controller-speaker/mod.toml
 @@ -2,25 +2,29 @@
@@ -10924,7 +10976,7 @@ index b2e729dc2..0925e9e74 100644
  name = "Controller speaker"
  version = "1.0.0"
 -description = "Which of the game's sounds play on a DualSense's own speaker: Navi, Z-targeting, the ocarina, pick-ups and more, each where its row says."
-+description = "Plays the game's vibration-linked sounds on a DualSense's own speaker alongside the TV while Game moments and Vibration are on."
++description = "Plays the game's vibration-linked sounds on a DualSense's own speaker alongside the TV while Vibration is on."
  author = "Longshot"
  license = "GPL-3.0-or-later"
  api = "0.1"
@@ -10932,7 +10984,7 @@ index b2e729dc2..0925e9e74 100644
  entry = "src/main.ts"
 -permissions = ["audio.pad"]
 +permissions = ["audio.pad", "settings.read"]
-+reads = ["system/audio:pad_speaker_kind", "system/controls:rumble_effects", "system/controls:vibration"]
++reads = ["system/audio:pad_speaker_kind", "system/controls:vibration"]
  system = { enabled = "always" }
  
  [game]
@@ -11072,19 +11124,19 @@ index b2e729dc2..0925e9e74 100644
  store = "options"
  presetExempt = true
 diff --git a/game/mods/controller-speaker/src/main.ts b/game/mods/controller-speaker/src/main.ts
-index 6a135b431..ae81ee770 100644
+index 6a135b431..c4813bae1 100644
 --- a/game/mods/controller-speaker/src/main.ts
 +++ b/game/mods/controller-speaker/src/main.ts
-@@ -1,32 +1,51 @@
+@@ -1,32 +1,49 @@
 -// Controller speaker, a system mod: which of the game's own sounds play on a DualSense's speaker, each kind where its
 -// row of the Controller speaker page says (Off, Controller only, Controller + TV). TypeScript over longshot/audio's
 -// routeToPad (docs/modding/audio.md#the-controller-speaker): the host reads the player's sound archives and plays each
 -// sound a route matches on the pad, and knows no sound's name; the routes are this mod's (./sounds.ts).
 +// Controller speaker, a system mod: plays the game's own vibration-linked sounds on a DualSense's speaker alongside
-+// the TV (mode "both") while system/audio:pad_speaker_kind is 1 (Game sounds), Game moments
-+// (system/controls:rumble_effects) is on and Vibration (system/controls:vibration) is not Off (2). Otherwise (including
-+// Off and HD Haptics taps) every route stays on the TV ("tv"). Entries marked `tv: true` always stay on the TV.
-+// Changes at the menu apply immediately without restarting the game.
++// the TV (mode "both") while system/audio:pad_speaker_kind is 1 (Game sounds) and Vibration
++// (system/controls:vibration) is not Off (2). Otherwise (including Off and HD Haptics taps) every route stays on the TV
++// ("tv"). When DualSense Game moments is off, the host gates the speaker to the game's own vibration. Entries marked
++// `tv: true` always stay on the TV. Changes at the menu apply immediately without restarting the game.
  //
 -// The rows keep the Insert menu's keys (pad_speaker_*, "store": "options": longshot_options.ini) and places. The
 -// speaker's volume, sync and headphones stay the Audio area mod's, read by the host. Turning the mod off takes its
@@ -11102,13 +11154,11 @@ index 6a135b431..ae81ee770 100644
 -const routeMode = (setting: SettingId) =>
 -  settings.get("pad_speaker_enabled") === true ? modeOf(settings.get(setting)) : "tv";
 +const SPEAKER_KIND = "system/audio:pad_speaker_kind";
-+const RUMBLE_EFFECTS = "system/controls:rumble_effects";
 +const VIBRATION = "system/controls:vibration";
 +
 +/** Whether the controller speaker table is active right now ("both" vs "tv"). */
 +const routeMode = (): "both" | "tv" =>
 +  settings.get(SPEAKER_KIND as never) === 1
-+  && settings.get(RUMBLE_EFFECTS as never) === true
 +  && settings.get(VIBRATION as never) !== 2
 +    ? "both"
 +    : "tv";
@@ -11148,13 +11198,13 @@ index 6a135b431..ae81ee770 100644
 +
 +readChanged.on(({ mod, id }) => {
 +  const key = `${mod}:${id}`;
-+  if (key === SPEAKER_KIND || key === RUMBLE_EFFECTS || key === VIBRATION) sync();
++  if (key === SPEAKER_KIND || key === VIBRATION) sync();
 +});
 diff --git a/game/mods/controller-speaker/src/sounds.ts b/game/mods/controller-speaker/src/sounds.ts
-index 06993e3c9..b825c6e20 100644
+index 06993e3c9..b614b9959 100644
 --- a/game/mods/controller-speaker/src/sounds.ts
 +++ b/game/mods/controller-speaker/src/sounds.ts
-@@ -1,59 +1,233 @@
+@@ -1,59 +1,223 @@
 -// The controller speaker's kinds of sound: which of the game's sounds each row of the Controller speaker page routes
 -// (they were host/audio_source.h's classes, by the names of the game's sound archives and of the sounds in them).
 +// The controller speaker's moment table: which of the game's sounds accompany vibration and play on a DualSense's
@@ -11271,16 +11321,6 @@ index 06993e3c9..b825c6e20 100644
 +    touch: 400,
 +    touchNeedsRumble: true,
 +    touchLength: 460,
-+  },
-+  {
-+    why: "Wading through water, rested after a short burst",
-+    archive: "Player_Adult|Player_Child",
-+    asset: "*_WaterMove_Ankle_*|*_WaterMove_Knee_*|*_WaterMove_Shallow_*",
-+    burst: 4,
-+    level: -4,
-+    touch: 1,
-+    touchLevel: -26,
-+    touchLength: 80,
 +  },
 +  {
 +    why: "Heavy landings",
@@ -11435,7 +11475,7 @@ index 06993e3c9..b825c6e20 100644
 +  },
  ];
 diff --git a/game/mods/controls/mod.toml b/game/mods/controls/mod.toml
-index 81ffe59f8..45c9eae00 100644
+index 81ffe59f8..29533dc40 100644
 --- a/game/mods/controls/mod.toml
 +++ b/game/mods/controls/mod.toml
 @@ -307,7 +307,7 @@ help = "How the controller vibrates. Auto plays the best it can: a DualSense its
@@ -11469,7 +11509,7 @@ index 81ffe59f8..45c9eae00 100644
    { text = "Motors" },
  ]
  hintWhen = [
-@@ -355,47 +357,105 @@ hintWhen = [
+@@ -355,47 +357,118 @@ hintWhen = [
    { when = "status.vibration % 16 == 9", text = "Its Bluetooth connection can't be written to here, so its motors play; on a USB cable, its voice coils play the game's fine vibration. On Linux, your distribution's steam-devices package gives that access." },
    { when = "status.vibration % 16 == 10", text = "Its grips play the game's fine vibration. Experimental: made from one person's measurements of the controller." },
    { when = "status.vibration % 16 == 11", text = "The actuators behind its trackpads play the game's vibration, each side at its own pitch." },
@@ -11499,6 +11539,22 @@ index 81ffe59f8..45c9eae00 100644
  abi = ["host"]
 -place = { tab = "controls", section = "controller", order = 90 }
 +place = { tab = "hdrumble", order = 35 }
+ 
+ [[settings]]
+-id = "dualsense_hd_triggers"
++id = "dualsense_game_moments"
+ type = "toggle"
+ default = true
+-label = "DualSense game-aware triggers"
+-help = "R2 follows what Link holds on ZR: the bow and slingshot draw, the Hookshot has a notch to aim at, the hammer is heavy and strikes, Din's Fire hums. Off: the triggers follow the vibration alone."
++label = "Game moments"
++help = "Adds rumble for moments the game itself leaves silent. Off: only the game's own vibration, with its sound detail."
+ shownIf = "dualsense_hd_haptics"
++hideWhen = "vibration == 2 || bit(pad, 1) == 0"
++store = "options"
++presetExempt = true
++abi = ["host"]
++place = { tab = "hdrumble", order = 37 }
 +
 +[[settings]]
 +id = "trigger_strength"
@@ -11533,14 +11589,11 @@ index 81ffe59f8..45c9eae00 100644
 +presetExempt = true
 +abi = ["host"]
 +place = { tab = "hdrumble_advanced", order = 10 }
- 
- [[settings]]
- id = "dualsense_hd_triggers"
- type = "toggle"
- default = true
--label = "DualSense game-aware triggers"
--help = "R2 follows what Link holds on ZR: the bow and slingshot draw, the Hookshot has a notch to aim at, the hammer is heavy and strikes, Din's Fire hums. Off: the triggers follow the vibration alone."
--shownIf = "dualsense_hd_haptics"
++
++[[settings]]
++id = "dualsense_hd_triggers"
++type = "toggle"
++default = true
 +label = "Triggers follow"
 +help = "Whether L2 and R2 follow the item in hand or only react to vibration."
 +textWhen = [
@@ -11586,7 +11639,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "touchpad_map_pause"
-@@ -403,32 +463,74 @@ type = "toggle"
+@@ -403,32 +476,74 @@ type = "toggle"
  default = false
  label = "Touchpad opens Map and Pause"
  help = "A click on the left half of a DualSense or DualShock 4 touchpad presses Minus, on the right half Plus. The touchpad then no longer opens the Insert menu."
@@ -11631,7 +11684,7 @@ index 81ffe59f8..45c9eae00 100644
 +type = "toggle"
 +default = true
 +label = "Game moments"
-+help = "Adds game moments (Hookshot, landings, rain, healing…) on every controller, each in its own way. On a DualSense it also lets the triggers react to the item in hand, and an Xbox One or Series pad's triggers give a short push when you hold them. Off: only the game's own vibration."
++help = "Adds game moments (Hookshot, landings, rain, healing…) on controllers other than DualSense, each in its own way. On an Xbox One or Series pad its triggers also give a short push when you hold them. Off: only the game's own vibration."
 +textWhen = [
 +  { when = "value == 0", text = "Off" },
 +  { when = "status.vibration % 16 == 0", text = "On" },
@@ -11666,7 +11719,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "dualsense_crisp_notes"
-@@ -436,10 +538,11 @@ type = "toggle"
+@@ -436,10 +551,11 @@ type = "toggle"
  default = true
  label = "DualSense: accent each note"
  help = "Sharpens the start of each vibration in a DualSense's fine haptics. On a USB cable only."
@@ -11679,7 +11732,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "rumble_low_boost"
-@@ -451,11 +554,12 @@ default = 0
+@@ -451,11 +567,12 @@ default = 0
  unit = "%"
  label = "Lift weak rumble"
  help = "Makes faint vibration easier to feel, on controllers RenHDrum plays."
@@ -11693,7 +11746,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "xbox_rumble_direct"
-@@ -463,10 +567,11 @@ type = "toggle"
+@@ -463,10 +580,11 @@ type = "toggle"
  default = false
  label = "Xbox direct rumble"
  help = "An Xbox One or Series controller mixes the game's vibration straight onto its grip and trigger motors. Off: RenHDrum's translation."
@@ -11706,7 +11759,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "xbox_rumble_detail"
-@@ -479,11 +584,12 @@ unit = "%"
+@@ -479,11 +597,12 @@ unit = "%"
  label = "Xbox direct: detail on main motor"
  help = "How much of the fine vibration the main motor takes."
  shownIf = "xbox_rumble_direct"
@@ -11720,7 +11773,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "xbox_rumble_accents"
-@@ -496,11 +602,12 @@ unit = "%"
+@@ -496,11 +615,12 @@ unit = "%"
  label = "Xbox direct: hit accents"
  help = "How much sharper hits stand out."
  shownIf = "xbox_rumble_direct"
@@ -11734,7 +11787,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "xbox_trigger_mix"
-@@ -513,11 +620,22 @@ unit = "%"
+@@ -513,11 +633,22 @@ unit = "%"
  label = "Xbox direct: trigger rumble"
  help = "How strongly the trigger motors play."
  shownIf = "xbox_rumble_direct"
@@ -11758,7 +11811,7 @@ index 81ffe59f8..45c9eae00 100644
  
  [[settings]]
  id = "motion_controls"
-@@ -1103,3 +1221,86 @@ hidden = true
+@@ -1103,3 +1234,86 @@ hidden = true
  store = "options"
  presetExempt = true
  abi = ["host"]
@@ -12022,7 +12075,7 @@ index f321c4f29..c67ab5add 100644
    let title = "";
    let wanted = false;   // (the section holds the row a search led to: opened if shut)
 diff --git a/game/mods/menu/src/view.ts b/game/mods/menu/src/view.ts
-index c01fc6641..0fb8f41a0 100644
+index c01fc6641..54f1e7346 100644
 --- a/game/mods/menu/src/view.ts
 +++ b/game/mods/menu/src/view.ts
 @@ -462,6 +462,8 @@ export function modsPart(entries: readonly ModsEntry[]): SearchPart {
@@ -12034,7 +12087,7 @@ index c01fc6641..0fb8f41a0 100644
    if (d.kind === "choice")
      d.choices.forEach((name, i) => {
        const v = d.lo + i;
-@@ -909,6 +911,98 @@ export function rowState(d: SettingsHostDecl, s: SettingsHostRow | null): Settin
+@@ -909,6 +911,99 @@ export function rowState(d: SettingsHostDecl, s: SettingsHostRow | null): Settin
  export const OUTPUT_RES = "output_res";
  export const CUSTOM_OUTPUT_SIZE = "custom_output_size";
  
@@ -12104,6 +12157,7 @@ index c01fc6641..0fb8f41a0 100644
 +      return "grips";
 +    case "rumble_effects":
 +    case "dualsense_hd_haptics":
++    case "dualsense_game_moments":
 +      return "all";
 +    case "dualsense_triggers_off":
 +    case "dualsense_hd_triggers":
@@ -12133,7 +12187,7 @@ index c01fc6641..0fb8f41a0 100644
  /** Whether the Output resolution is Custom (its order's first, a size of the player's own: not `notPickable`), so
   *  Custom output size's field shows. */
  function customShown(decls: readonly SettingsHostDecl[], stateOf: (key: string) => SettingsHostRow | null): boolean {
-@@ -938,10 +1032,14 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
+@@ -938,10 +1033,14 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
        continue;
      if (d.key === CUSTOM_OUTPUT_SIZE && !customShown(decls, stateOf))
        continue;
@@ -12148,8 +12202,389 @@ index c01fc6641..0fb8f41a0 100644
      if (d.kind === "link" && FROM.has(d.opens) && !decls.some((x) => x.page === d.opens && x.mod !== MENU_OWN
        && rowState(x, stateOf(x.key))?.shown))
        continue;
+diff --git a/game/mods/menu/test/menu.test.ts b/game/mods/menu/test/menu.test.ts
+index 2b0aecc0c..3bc39f399 100644
+--- a/game/mods/menu/test/menu.test.ts
++++ b/game/mods/menu/test/menu.test.ts
+@@ -9,9 +9,9 @@
+ // questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
+ // status), the Microphone level line, the bindings and what goes back to the game.
+ 
+-import { BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, drsMinChoices, fitHelp, helpOf,
+-  hintLeads, laidOut, leadOf, pageLines, percentOfTwelfth, resolutionChoices, resolutionStops, snapRenderResolution, swapOf, tabShown,
+-  upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
++import { BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, drsMinChoices, fitHelp,
++  hdrumbleImage, hdrumblePadOf, helpOf, hintLeads, laidOut, leadOf, pageLines, percentOfTwelfth, resolutionChoices,
++  resolutionStops, snapRenderResolution, swapOf, tabShown, upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
+ import { textsOf } from "../src/shared.ts";
+ import { isModsKeybind } from "../src/mods.ts";
+ import { PAGES, TABS } from "../src/layout.ts";
+@@ -128,10 +128,12 @@ function wantKeys(page: string): string[] {
+       continue;   // (the banner's power menu's)
+     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
+       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand"
++      || e === "pad_speaker_volume" || e === "dualsense_game_moments"
+       || declOf(e)?.hideWhen === "motion_style != 1")) {
+       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
+       //  the Output resolution's row while it is Custom; Aim hand is shown with the VR Headset on, off in the fake;
+-      //  the Custom gyro rows are hidden with Motion style at its default Original: their own tests)
++      //  pad_speaker_volume is hidden while pad_speaker_kind is 0 in the fake; the Custom gyro rows are hidden with
++      //  Motion style at its default Original: their own tests)
+       continue;
+     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
+       out.push(e.own);
+@@ -402,7 +404,7 @@ const OWN_LABELS: Record<string, string> = { microphone_level: "Microphone level
+   fixed_keys: "F1 or Select + Start: the menu. F11: full screen." };
+ // (the lines with no default: actions and the meter)
+ const NO_DEFAULT = new Set(["Motion", "Controller speaker", "Bindings", "Your mods' keybinds", "F1 or Select + Start: the menu. F11: full screen.", "Discord status", "Bug report", "Tap tag", "Remove tag",
+-  "Scan tag on controller", "Rescan ReShade presets", "Microphone level"]);
++  "Scan tag on controller", "Rescan ReShade presets", "Microphone level", "HDrumble"]);
+ 
+ /** The table's lines ([tab, option, choices, default]), up to the Debug tab's unless `debug`. */
+ function tableLines(game: Game, debug = false): string[][] {
+@@ -459,7 +461,7 @@ const PLACED: Record<string, readonly string[]> = {
+     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
+   ],
+   audio: [
+-    "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
++    "volume", "mute_in_background", "output_device", "audio_output", "microphone",
+     "microphone_gain", "test_microphone", "= microphone_level",
+   ],
+   // (Gameplay: the HUD first (from Graphics), then Interface, then the game's own rows under General)
+@@ -484,8 +486,7 @@ const PLACED: Record<string, readonly string[]> = {
+     "# general", "> controls_page", "camera_speed", "menu_confirm_button", "menu_back_button", "ocarina_n64_prompts", "disable_camera_centering", "sprint",
+     "# controller",
+     "controller_in_background", "stick_dead_zone_percent", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
+-    "invert_aim_y", "vibration",
+-    "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
++    "invert_aim_y", "hookshot_deep_fire", "hookshot_cancel", "dualsense_light_bar", "touchpad_map_pause", "> motion", "> hdrumble",
+     "minimap_button",
+     "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_sensitivity", "mouse_aim_sensitivity",
+     "invert_mouse_vertical",
+@@ -547,12 +548,15 @@ const PLACED: Record<string, readonly string[]> = {
+     "motion_deadzone", "headset_aim_hand", "recalibrate_gyro", "motion_style", "gyro_active", "gyro_space",
+     "horizontal_sensitivity", "vertical_sensitivity", "gyro_dead_zone", "gyro_tightening", "touchpad_pauses_gyro",
+   ],
+-  controller_speaker: [
+-    "pad_speaker_enabled",
+-    "pad_speaker_volume", "pad_speaker_sync", "pad_speaker_headphones", "pad_speaker_headphone_volume",
+-    "pad_speaker_navi_voice", "pad_speaker_navi_sound", "pad_speaker_target", "pad_speaker_ocarina",
+-    "pad_speaker_pickup", "pad_speaker_item", "pad_speaker_fairy", "pad_speaker_ui", "pad_speaker_agony",
+-    "pad_speaker_low_health", "pad_speaker_fishing", "pad_speaker_bottle",
++  hdrumble: [
++    "vibration", "rumble_strength", "rumble_effects", "dualsense_hd_haptics", "dualsense_game_moments",
++    "trigger_strength", "steam_trackpads", "switch_pro_detailed", "switch2_pro_hd",
++    "pad_speaker_kind", "pad_speaker_volume", "test_vibration", "> hdrumble_advanced",
++  ],
++  hdrumble_advanced: [
++    "dualsense_hd_triggers", "trigger_sensitivity", "softer_hookshot", "rumble_low_boost", "dualsense_crisp_notes",
++    "xbox_trigger_rumble", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
++    "pad_speaker_sync", "pad_speaker_headphones", "pad_speaker_headphone_volume", "hd_haptics_reset",
+   ],
+   // (Customize FPS Counter: the counter's position and size first)
+   fps_details: [
+@@ -957,7 +961,7 @@ export default {
+     ], (x) => x);
+     const keys = (page: string) => out.filter((d) => d.page === page).map((d) => d.key);
+     assert.deepEqual(keys("controls"), ["invert_camera_y", "loop_a", "loop_b", "general", "walk_mode", "sprint",
+-      "controls_page", "menu_shortcut", "controller", "motion", "keyboard_mouse"],
++      "controls_page", "menu_shortcut", "controller", "motion", "hdrumble", "keyboard_mouse"],
+       "before and after a link, each in its order; a loop at the top's end");
+     assert.deepEqual(keys("display"), ["quality_preset", "screen", "hdr_custom", "vsync", "crt_filter", "crt_lines",
+       "output", "framegen", "crt", "picture", "accessibility", "late"],
+@@ -3877,9 +3881,7 @@ export default {
+     ]);
+     const before = drawnKeys(game);
+     assert.deepEqual(before, ["vsync", "hdr"]);
+-    // (the Controller speaker link goes after Audio output, which this test has not: at the top's end, where the
+-    //  layout's own lines come before the rows of the same order)
+-    const after = ["controller_speaker", "volume", "mute_in_background"];
++    const after = ["volume", "mute_in_background"];
+     game.ui.change(game.ui.find({ kind: "Tabs" }), TABS.findIndex((t) => t.key === "audio"));
+     const seen: string[][] = [];
+     for (let f = 0; f < 5; f++) {
+@@ -4492,4 +4494,279 @@ export default {
+       }
+     }
+   },
++
++  "hdrumble rows: DualSense": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 1);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "dualsense_hd_haptics", "dualsense_game_moments", "trigger_strength",
++      "pad_speaker_kind", "pad_speaker_volume", "test_vibration", "hdrumble_advanced",
++    ], "DualSense shows 9 rows on HDrumble (separate Game moments row under HD Haptics+)");
++    const hdOff = hdrumbleVisibleRows(game, "hdrumble", 1, 0, 1, 0);
++    assert.ok(!hdOff.includes("dualsense_game_moments"),
++      `HD Haptics+ Off hides DualSense Game moments: ${hdOff.join(", ")}`);
++    const spkOff = hdrumbleVisibleRows(game, "hdrumble", 1, 0, 0);
++    assert.ok(spkOff.includes("pad_speaker_kind") && !spkOff.includes("pad_speaker_volume"),
++      `Speaker Off hides Speaker volume: ${spkOff.join(", ")}`);
++    const adv = hdrumbleVisibleRows(game, "hdrumble_advanced", 1);
++    assert.ok(adv.includes("dualsense_hd_triggers") && adv.includes("trigger_sensitivity")
++      && !adv.includes("dualsense_hd_haptics") && !adv.includes("dualsense_game_moments")
++      && adv.includes("dualsense_crisp_notes")
++      && adv.includes("pad_speaker_sync") && adv.includes("pad_speaker_headphones")
++      && adv.includes("pad_speaker_headphone_volume"),
++      `DualSense Advanced includes trigger options, DualSense tuning and speaker tuning: ${adv.join(", ")}`);
++    assert.ok(!adv.includes("xbox_rumble_direct"), "DualSense Advanced hides Xbox direct rumble");
++  },
++
++  "hdrumble rows: Steam Controller 2026": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 8, 4 * 16 + 10);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects", "steam_trackpads",
++      "test_vibration", "hdrumble_advanced",
++    ], "Steam Controller 2026 shows its trackpads row and hides other pads' rows");
++    const adv = hdrumbleVisibleRows(game, "hdrumble_advanced", 8, 4 * 16 + 10);
++    assert.ok(!adv.includes("dualsense_hd_haptics") && !adv.includes("dualsense_crisp_notes")
++      && !adv.includes("xbox_rumble_direct"),
++      `Steam Controller 2026 Advanced hides DualSense and Xbox rows: ${adv.join(", ")}`);
++    assert.equal(hdrumbleImage("pad", "steam_trackpads"), "images/hdrumble/pad-grips.png",
++      "Steam Controller trackpads highlights grips");
++  },
++
++  "hdrumble rows: Steam Deck": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 16, 5 * 16 + 11);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects",
++      "test_vibration", "hdrumble_advanced",
++    ], "Steam Deck hides Steam Controller 2026 trackpads, Flydigi, DualSense, Xbox and speaker rows");
++  },
++
++  "hdrumble rows: DualShock 4": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 16, 6 * 16 + 12);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects",
++      "test_vibration", "hdrumble_advanced",
++    ], "DualShock 4 hides pad-specific HDrumble rows");
++  },
++
++  "hdrumble rows: Flydigi Apex 5": async (game: Game, assert: Assert) => {
++    const apexMain = hdrumbleVisibleRows(game, "hdrumble", 16, 8 * 16 + 12);
++    assert.deepEqual(apexMain, [
++      "vibration", "rumble_strength", "rumble_effects", "trigger_strength",
++      "test_vibration", "hdrumble_advanced",
++    ], "Flydigi Apex 5 shows shared trigger_strength and hides DualSense/speaker rows");
++    const apexAdv = hdrumbleVisibleRows(game, "hdrumble_advanced", 16, 8 * 16 + 12);
++    assert.ok(apexAdv.includes("dualsense_hd_triggers") && apexAdv.includes("trigger_sensitivity")
++      && !apexAdv.includes("dualsense_hd_haptics") && !apexAdv.includes("dualsense_crisp_notes")
++      && !apexAdv.includes("pad_speaker_sync") && !apexAdv.includes("pad_speaker_headphones")
++      && !apexAdv.includes("pad_speaker_headphone_volume"),
++      `Flydigi Apex 5 Advanced shows trigger options and hides DualSense and speaker tuning: ${apexAdv.join(", ")}`);
++    assert.equal(hdrumblePadOf(false, false, "On · Flydigi", "Two motors (RenHDrum)", (x) => x, true), "ds");
++    assert.equal(hdrumblePadOf(false, false, "Off", "Two motors (RenHDrum)", (x) => x, true), "ds");
++    assert.equal(hdrumbleImage("ds", "trigger_strength"), "images/hdrumble/ds-triggers.png",
++      "Trigger strength highlights triggers on DualSense picture");
++    assert.equal(hdrumbleImage("ds", "trigger_sensitivity"), "images/hdrumble/ds-triggers.png",
++      "Trigger sensitivity highlights triggers on DualSense picture");
++  },
++
++  "hdrumble rows: Xbox": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 2);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects", "trigger_strength",
++      "test_vibration", "hdrumble_advanced",
++    ], "Xbox shows 6 rows on HDrumble with shared trigger_strength");
++    assert.ok(rows.includes("rumble_effects") && !rows.includes("dualsense_game_moments"),
++      "Xbox only sees rumble_effects, not dualsense_game_moments");
++    const adv = hdrumbleVisibleRows(game, "hdrumble_advanced", 2);
++    assert.ok(adv.includes("xbox_trigger_rumble") && adv.includes("xbox_rumble_direct")
++      && adv.includes("trigger_sensitivity") && !adv.includes("dualsense_hd_triggers"),
++      "Xbox Advanced includes Xbox triggers, direct rumble and sensitivity");
++    assert.ok(!adv.includes("dualsense_hd_haptics") && !adv.includes("pad_speaker_sync")
++      && !adv.includes("pad_speaker_headphones") && !adv.includes("pad_speaker_headphone_volume"),
++      "Xbox Advanced hides DualSense rows and speaker tuning");
++  },
++
++  "hdrumble rows: Switch Pro": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 36, 3 * 16 + 7);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects", "switch_pro_detailed",
++      "test_vibration", "hdrumble_advanced",
++    ], "Switch Pro shows detailed rumble and hides Switch 2 Pro");
++    const adv = hdrumbleVisibleRows(game, "hdrumble_advanced", 36, 3 * 16 + 7);
++    assert.ok(!adv.includes("dualsense_crisp_notes") && !adv.includes("xbox_rumble_direct")
++      && !adv.includes("pad_speaker_sync") && !adv.includes("pad_speaker_headphones")
++      && !adv.includes("pad_speaker_headphone_volume"),
++      "Switch Pro Advanced hides DualSense and Xbox rows");
++    assert.equal(hdrumbleImage("sw", "switch_pro_detailed"), "images/hdrumble/sw-grips.png",
++      "Switch Pro detailed rumble highlights grips");
++  },
++
++  "hdrumble rows: Switch 2 Pro": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 68, 3 * 16 + 7);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects", "switch2_pro_hd",
++      "test_vibration", "hdrumble_advanced",
++    ], "Switch 2 Pro shows Switch 2 Pro HD Rumble and hides Switch Pro detailed");
++    assert.equal(hdrumbleImage("sw", "switch2_pro_hd"), "images/hdrumble/sw-grips.png",
++      "Switch 2 Pro HD Rumble highlights grips");
++  },
++
++  "hdrumble rows: Joy-Con 2": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 4, 3 * 16 + 7);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects", "test_vibration", "hdrumble_advanced",
++    ], "Joy-Con 2 hides both Pro-specific Switch rows");
++    const adv = hdrumbleVisibleRows(game, "hdrumble_advanced", 4, 3 * 16 + 7);
++    assert.ok(!adv.includes("dualsense_crisp_notes") && !adv.includes("xbox_rumble_direct")
++      && !adv.includes("pad_speaker_sync") && !adv.includes("pad_speaker_headphones")
++      && !adv.includes("pad_speaker_headphone_volume"),
++      "Joy-Con 2 Advanced hides DualSense and Xbox rows");
++  },
++
++  "hdrumble rows: no controller": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 0);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "rumble_effects", "dualsense_hd_haptics", "trigger_strength",
++      "steam_trackpads", "switch_pro_detailed", "switch2_pro_hd",
++      "pad_speaker_kind", "pad_speaker_volume", "test_vibration", "hdrumble_advanced",
++    ], "no controller shows all rows so settings can be changed ahead of time");
++    assert.equal(hdrumblePadOf(true, true, "On", "No controller"), "pad");
++  },
++
++  "hdrumble rows: two controllers": async (game: Game, assert: Assert) => {
++    const rows = hdrumbleVisibleRows(game, "hdrumble", 3);
++    assert.deepEqual(rows, [
++      "vibration", "rumble_strength", "dualsense_hd_haptics", "dualsense_game_moments", "trigger_strength",
++      "pad_speaker_kind", "pad_speaker_volume", "test_vibration", "hdrumble_advanced",
++    ], "DualSense and Xbox connected together show shared trigger_strength and speaker");
++    assert.equal(hdrumblePadOf(true, true, "On · DualSense", "Fine haptics (cable)"), "ds");
++    assert.equal(hdrumblePadOf(true, true, "On · Xbox", "Four motors"), "xb");
++    const dsApex = hdrumbleVisibleRows(game, "hdrumble", 17, 8 * 16 + 12);
++    assert.deepEqual(dsApex, [
++      "vibration", "rumble_strength", "dualsense_hd_haptics", "dualsense_game_moments", "trigger_strength",
++      "pad_speaker_kind", "pad_speaker_volume", "test_vibration", "hdrumble_advanced",
++    ], "DualSense and Apex 5 connected together show shared trigger_strength and speaker");
++    assert.equal(hdrumblePadOf(true, false, "On · Flydigi", "Two motors (RenHDrum)", (x) => x, true), "ds");
++    assert.equal(hdrumblePadOf(true, false, "On · DualSense", "Fine haptics (cable)", (x) => x, true), "ds");
++    const bothPro = hdrumbleVisibleRows(game, "hdrumble", 100, 3 * 16 + 7);
++    assert.ok(bothPro.includes("switch_pro_detailed") && bothPro.includes("switch2_pro_hd"),
++      "Switch Pro + Switch 2 Pro connected together show both Switch rows");
++  },
++
++  "hdrumble old settings: speaker 130 stays": async (game: Game, assert: Assert) => {
++    await started(game, hdrumbleDecls(game));
++    game.menu.setRow("pad_speaker_kind", { value: 1 })
++      .setRow("pad_speaker_volume", { value: 130 });
++    await showTabOf(game, "controls");
++    await openLink(game, "hdrumble");
++    const kind = input(game, "pad_speaker_kind");
++    assert.equal(kind.kind, "Choice");
++    assert.deepEqual(kind.props.options, ["Off", "Game sounds", "HD Haptics taps"]);
++    assert.equal(kind.value, 1);
++    const spk = input(game, "pad_speaker_volume");
++    assert.equal(spk.kind, "Slider");
++    assert.equal(spk.value, 130, "saved volume 130% is preserved on the 0-200% slider");
++    const before = game.menu.asked.length;
++    game.ui.change(spk, 0);
++    await reread(game);
++    assert.deepEqual(game.menu.asked.slice(before), ["set pad_speaker_volume 0"], "moving to 0 writes 0");
++  },
++
++  "hdrumble speaker: plain slider ignores pad_speaker_enabled": async (game: Game, assert: Assert) => {
++    await started(game, hdrumbleDecls(game));
++    assert.equal(game.menuRow("pad_speaker_enabled"), null, "pad_speaker_enabled is hidden from the menu");
++    game.menu.setRow("pad_speaker_enabled", { value: 0 })
++      .setRow("pad_speaker_kind", { value: 1 })
++      .setRow("pad_speaker_volume", { value: 50 });
++    await showTabOf(game, "controls");
++    await openLink(game, "hdrumble");
++    const spk = input(game, "pad_speaker_volume");
++    assert.equal(spk.value, 50, "volume slider ignores legacy pad_speaker_enabled");
++    const before = game.menu.asked.length;
++    game.ui.change(spk, 60);
++    await reread(game);
++    assert.deepEqual(game.menu.asked.slice(before), ["set pad_speaker_volume 60"],
++      "changing volume only writes pad_speaker_volume");
++  },
++
++  "hdrumble picture follows the row": async (game: Game, assert: Assert) => {
++    const decls = hdrumbleDecls(game).map((d) =>
++      d.key === "xbox_trigger_rumble" || d.key === "switch_pro_detailed" || d.key === "switch2_pro_hd"
++      ? { ...d, hideWhen: "1" }
++      : d.key === "dualsense_game_moments" ? { ...d, hideWhen: "0" }
++      : d.key === "test_vibration" ? { ...d, textWhen: [{ text: "Fine haptics (cable)" }] }
++      : d);
++    await started(game, decls);
++    await showTabOf(game, "controls");
++    await openLink(game, "hdrumble");
++    const picture = () => game.ui.image(game.ui.find({ kind: "Image" })).src;
++    const checks: readonly (readonly [string, string])[] = [
++      ["vibration", "images/hdrumble/ds-grips.png"],
++      ["rumble_strength", "images/hdrumble/ds-grips.png"],
++      ["dualsense_hd_haptics", "images/hdrumble/ds-all.png"],
++      ["dualsense_game_moments", "images/hdrumble/ds-all.png"],
++      ["trigger_strength", "images/hdrumble/ds-triggers.png"],
++      ["pad_speaker_kind", "images/hdrumble/ds-speaker.png"],
++      ["pad_speaker_volume", "images/hdrumble/ds-speaker.png"],
++      ["test_vibration", "images/hdrumble/ds-grips.png"],
++      ["hdrumble_advanced", "images/hdrumble/ds-none.png"],
++    ];
++    for (const [key, want] of checks) {
++      await focusOn(game, key);
++      await game.frames(2);
++      assert.equal(picture(), want, `${key} highlights ${want}`);
++    }
++    assert.equal(hdrumbleImage("sw", "rumble_effects"), "images/hdrumble/sw-grips.png", "Switch falls back from all to grips");
++    assert.equal(hdrumbleImage("xb", "trigger_strength"), "images/hdrumble/xb-triggers.png", "Xbox triggers highlights triggers");
++    assert.equal(hdrumbleImage("ds", "trigger_sensitivity"), "images/hdrumble/ds-triggers.png", "Trigger sensitivity highlights triggers");
++    assert.equal(hdrumbleImage("pad", "trigger_strength"), "images/hdrumble/pad-none.png", "generic pad falls back to none");
++  },
+ };
++
++/** Evaluates a system setting's `hideWhen` expression for `(pad, vibStatus)` (mirrors `when.rs` for pad-gated rows). */
++function hiddenForPad(expr: unknown, pad: number, vibStatus: number, speakerKind = 1): boolean {
++  if (typeof expr !== "string" || !expr)
++    return false;
++  const evalAtom = (a: string): boolean => {
++    const s = a.replace(/^[(\s]+|[)\s]+$/g, "");
++    if (s === "!rumble_effects")
++      return false;
++    if (s === "pad != 0")
++      return pad !== 0;
++    const sm = /^pad_speaker_kind\s*==\s*(\d+)$/.exec(s);
++    if (sm)
++      return speakerKind === Number(sm[1]);
++    const bm = /^bit\(pad,\s*(\d+)\)\s*(==|!=)\s*0$/.exec(s);
++    if (bm)
++      return bm[2] === "==" ? (pad & Number(bm[1])) === 0 : (pad & Number(bm[1])) !== 0;
++    const vm = /^status\.vibration\s*\/\s*16\s*!=\s*(\d+)$/.exec(s);
++    if (vm)
++      return Math.trunc(vibStatus / 16) !== Number(vm[1]);
++    return false;
++  };
++  return expr.split("||").some((orPart) => orPart.split("&&").every(evalAtom));
++}
++
++function hdrumbleVisibleRows(game: Game, panel: "hdrumble" | "hdrumble_advanced", pad: number, vibStatus = 0, speakerKind = 1, hdHaptics = 1): string[] {
++  const decls = menuDecls(game);
++  const placed = laidOut(decls as any, (x) => x, panel);
++  return pageLines(placed, panel, (key) => {
++    const d = declOf(key);
++    const shownByParent = d?.shownIf !== "dualsense_hd_haptics" || hdHaptics !== 0;
++    return { value: 1, shown: shownByParent && !hiddenForPad(d?.hideWhen, pad, vibStatus, speakerKind), fixed: false, text: "", hint: "", locked: "" };
++  }).map((line) => "heading" in line ? `# ${line.heading.key}` : line.row.key);
++}
++
++/** System settings with real numeric ranges and defaults for the HDrumble merged-row tests. */
++function hdrumbleDecls(game: Game): Decl[] {
++  return menuDecls(game).map((d) => {
++    if (d.key === "dualsense_trigger_strength")
++      return { ...d, lo: 50, hi: 100, step: 25, default: 100, unit: "%" };
++    if (d.key === "pad_speaker_volume")
++      return { ...d, lo: 0, hi: 200, step: 10, default: 50, unit: "%" };
++    if (d.key === "rumble_strength")
++      return { ...d, lo: 25, hi: 200, step: 25, default: 100, unit: "%" };
++    if (d.key === "dualsense_hd_triggers" || d.key === "dualsense_hd_haptics" || d.key === "rumble_effects"
++      || d.key === "pad_speaker_enabled" || d.key === "pad_speaker_kind" || d.key === "xbox_trigger_rumble")
++      return { ...d, default: 1 };
++    return d;
++  });
++}
 diff --git a/game/settings_abi.h b/game/settings_abi.h
-index bdc41cbb1..1f0280fcc 100644
+index bdc41cbb1..4fe406a4e 100644
 --- a/game/settings_abi.h
 +++ b/game/settings_abi.h
 @@ -19,6 +19,7 @@ typedef struct LsSettings {
@@ -12160,10 +12595,11 @@ index bdc41cbb1..1f0280fcc 100644
      int32_t pad_speaker_volume;              /* pad_speaker_volume (audio: host) */
      int32_t pad_speaker_sync;                /* pad_speaker_sync (audio: host) */
      int32_t pad_speaker_headphones;          /* pad_speaker_headphones (audio: host) */
-@@ -48,11 +49,16 @@ typedef struct LsSettings {
+@@ -48,11 +49,17 @@ typedef struct LsSettings {
      int32_t vibration;                       /* vibration (controls: renderer, host) */
      int32_t rumble_strength;                 /* rumble_strength (controls: host) */
      int32_t dualsense_hd_haptics;            /* dualsense_hd_haptics (controls: host) */
++    int32_t dualsense_game_moments;          /* dualsense_game_moments (controls: host) */
 +    int32_t trigger_strength;                /* trigger_strength (controls: host) */
 +    int32_t trigger_sensitivity;             /* trigger_sensitivity (controls: host) */
      int32_t dualsense_hd_triggers;           /* dualsense_hd_triggers (controls: host) */
@@ -12177,7 +12613,7 @@ index bdc41cbb1..1f0280fcc 100644
      int32_t dualsense_crisp_notes;           /* dualsense_crisp_notes (controls: host) */
      int32_t rumble_low_boost;                /* rumble_low_boost (controls: host) */
      int32_t xbox_rumble_direct;              /* xbox_rumble_direct (controls: host) */
-@@ -91,6 +97,12 @@ typedef struct LsSettings {
+@@ -91,6 +98,12 @@ typedef struct LsSettings {
      int32_t bind_sprint;                     /* bind_sprint (controls: host) */
      int32_t minimap_button;                  /* minimap_button (controls: host) */
      int32_t minimap;                         /* minimap (controls: host) */
@@ -12190,7 +12626,7 @@ index bdc41cbb1..1f0280fcc 100644
      int32_t autosave;                        /* autosave: (developer: renderer, host) */
      int32_t skip_cinematics;                 /* skip_cinematics (developer: host) */
      int32_t frame_pacing;                    /* frame_pacing (developer: renderer) */
-@@ -360,6 +372,7 @@ typedef struct LsSettings {
+@@ -360,6 +373,7 @@ typedef struct LsSettings {
      "microphone int32_t 0\n" \
      "microphone_id char 512\n" \
      "microphone_gain int32_t 0\n" \
@@ -12198,10 +12634,11 @@ index bdc41cbb1..1f0280fcc 100644
      "pad_speaker_volume int32_t 0\n" \
      "pad_speaker_sync int32_t 0\n" \
      "pad_speaker_headphones int32_t 0\n" \
-@@ -389,11 +402,16 @@ typedef struct LsSettings {
+@@ -389,11 +403,17 @@ typedef struct LsSettings {
      "vibration int32_t 0\n" \
      "rumble_strength int32_t 0\n" \
      "dualsense_hd_haptics int32_t 0\n" \
++    "dualsense_game_moments int32_t 0\n" \
 +    "trigger_strength int32_t 0\n" \
 +    "trigger_sensitivity int32_t 0\n" \
      "dualsense_hd_triggers int32_t 0\n" \
@@ -12215,7 +12652,7 @@ index bdc41cbb1..1f0280fcc 100644
      "dualsense_crisp_notes int32_t 0\n" \
      "rumble_low_boost int32_t 0\n" \
      "xbox_rumble_direct int32_t 0\n" \
-@@ -432,6 +450,12 @@ typedef struct LsSettings {
+@@ -432,6 +452,12 @@ typedef struct LsSettings {
      "bind_sprint int32_t 0\n" \
      "minimap_button int32_t 0\n" \
      "minimap int32_t 0\n" \
@@ -12228,7 +12665,7 @@ index bdc41cbb1..1f0280fcc 100644
      "autosave int32_t 0\n" \
      "skip_cinematics int32_t 0\n" \
      "frame_pacing int32_t 0\n" \
-@@ -715,6 +739,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr
+@@ -715,6 +741,7 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr
  #define LS_SETTINGS_INTS(X) \
      X(audio_output, "audio_output") \
      X(microphone_gain, "microphone_gain") \
@@ -12236,10 +12673,11 @@ index bdc41cbb1..1f0280fcc 100644
      X(pad_speaker_volume, "pad_speaker_volume") \
      X(pad_speaker_sync, "pad_speaker_sync") \
      X(pad_speaker_headphones, "pad_speaker_headphones") \
-@@ -744,11 +769,16 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr
+@@ -744,11 +771,17 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr
      X(vibration, "vibration") \
      X(rumble_strength, "rumble_strength") \
      X(dualsense_hd_haptics, "dualsense_hd_haptics") \
++    X(dualsense_game_moments, "dualsense_game_moments") \
 +    X(trigger_strength, "trigger_strength") \
 +    X(trigger_sensitivity, "trigger_sensitivity") \
      X(dualsense_hd_triggers, "dualsense_hd_triggers") \
@@ -12253,7 +12691,7 @@ index bdc41cbb1..1f0280fcc 100644
      X(dualsense_crisp_notes, "dualsense_crisp_notes") \
      X(rumble_low_boost, "rumble_low_boost") \
      X(xbox_rumble_direct, "xbox_rumble_direct") \
-@@ -772,6 +802,12 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr
+@@ -772,6 +805,12 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr
      X(touchpad_pauses_gyro, "touchpad_pauses_gyro") \
      X(minimap_button, "minimap_button") \
      X(minimap, "minimap") \
@@ -14100,7 +14538,7 @@ index 000000000..1e878d5ce
 +}
 +#endif
 diff --git a/host/pad_sdl.c b/host/pad_sdl.c
-index 2eee7a83b..678c266ec 100644
+index 2eee7a83b..0a39764e7 100644
 --- a/host/pad_sdl.c
 +++ b/host/pad_sdl.c
 @@ -31,7 +31,7 @@
@@ -14296,7 +14734,7 @@ index 2eee7a83b..678c266ec 100644
  /* Stock SDL does not refresh raw wired Switch reports. The core already schedules Bluetooth resends. */
  static int switch_poll(int i, int64_t now, int strength) {
      void *gc = pads[i].gc;
-@@ -1231,32 +1306,134 @@ static void pads_poll(void) {
+@@ -1231,32 +1306,135 @@ static void pads_poll(void) {
          const int testing = vn.testing, modding = vn.modding;
          const uint16_t mod_level = vn.mod_level;
          uint16_t motors[2];
@@ -14331,6 +14769,7 @@ index 2eee7a83b..678c266ec 100644
 +        const int fx_on = hos_pad_used_dualsense() ? ds_hd : (HOS_SETTING(rumble_effects, 1) != 0);
 +        const int softer_hookshot = HOS_SETTING(softer_hookshot, 0) != 0;
 +        rh_fx_set_enabled(fx_on);
++        rh_fx_set_moments(HOS_SETTING(dualsense_game_moments, 1) != 0);
 +        game_fx_set_enabled(fx_on);
          const int lights = HOS_SETTING(dualsense_light_bar, 1) != 0;
          uint8_t rgb[3];
@@ -14442,7 +14881,7 @@ index 2eee7a83b..678c266ec 100644
              }
          }
          rumble_strength(testing ? 0xC000 : modding ? mod_level : (uint16_t)rumble_low,
-@@ -1406,8 +1583,17 @@ static void pads_poll(void) {
+@@ -1406,8 +1584,17 @@ static void pads_poll(void) {
              }
              if (pads[i].vib == VIB_RH_STEAM) continue;   /* (its own thread plays) */
              if (pads[i].vib == VIB_RH_SWITCH2 && switch2_poll(i, now)) continue;
@@ -14461,7 +14900,7 @@ index 2eee7a83b..678c266ec 100644
                  four_poll(i, now);
                  continue;
              }
-@@ -1434,6 +1620,16 @@ static void pads_poll(void) {
+@@ -1434,6 +1621,16 @@ static void pads_poll(void) {
                                                         mode));
              }
              __atomic_store_n(&vibration_status_now, st, __ATOMIC_RELAXED);
@@ -14479,7 +14918,7 @@ index 2eee7a83b..678c266ec 100644
          motion_poll(now, count);
          /* A sensor exchange can lose the session after the buttons were read. */
 diff --git a/host/pad_speaker.c b/host/pad_speaker.c
-index 778bf483a..8878bf9e7 100644
+index 778bf483a..7766dd684 100644
 --- a/host/pad_speaker.c
 +++ b/host/pad_speaker.c
 @@ -24,7 +24,8 @@
@@ -14595,7 +15034,7 @@ index 778bf483a..8878bf9e7 100644
  }
  
  int hos_pad_speaker_mode(int route) {
-@@ -148,6 +193,143 @@ int hos_pad_speaker_route_rumble(int route) {
+@@ -148,6 +193,144 @@ int hos_pad_speaker_route_rumble(int route) {
      if (route <= AUDIO_SOURCE_NONE || route > AUDIO_SOURCE_ROUTES) return 100;
      return (int)atomic_read(&rumbles[route]);
  }
@@ -14690,7 +15129,7 @@ index 778bf483a..8878bf9e7 100644
 +                return 0.0f;
 +            }
 +        }
-+        if (!atomic_read(&needs_rumble[route])) {
++        if (!atomic_read(&needs_rumble[route]) && rh_fx_moments_on()) {
 +            gate->state = HOS_PAD_GATE_OPEN;
 +            gate->opened_ns = -1;
 +            return 1.0f;
@@ -14703,7 +15142,8 @@ index 778bf483a..8878bf9e7 100644
 +        const int64_t from_ns = start_ns - GATE_BEFORE_NS;
 +        const int64_t limit_ns = start_ns + GATE_AFTER_NS;
 +        const int64_t to_ns = now_ns < limit_ns ? now_ns : limit_ns;
-+        if (rh_rumble_near(from_ns, to_ns)) {
++        const int hit = rh_fx_moments_on() ? rh_rumble_near(from_ns, to_ns) : rh_game_rumble_near(from_ns, to_ns);
++        if (hit) {
 +            gate->state = HOS_PAD_GATE_OPEN;
 +            gate->opened_ns = now_ns;
 +        } else if (now_ns >= limit_ns) {
@@ -14739,7 +15179,7 @@ index 778bf483a..8878bf9e7 100644
  
  /* what the pad's first two channels play now: the speaker, the headphones with the routed sounds, or the headphones
     with all the game's sound */
-@@ -192,6 +374,14 @@ typedef struct {   /* the mixer thread's: hos_pad_speaker_write */
+@@ -192,6 +375,14 @@ typedef struct {   /* the mixer thread's: hos_pad_speaker_write */
      int at;
  } Shape;
  static Shape shape;
@@ -14754,7 +15194,7 @@ index 778bf483a..8878bf9e7 100644
  static void shape_reset(void) {
      const double w0 = 2.0 * 3.14159265358979323846 * HPF_HZ / HOS_PAD_SPEAKER_RATE, c = cos(w0);
      const double alpha = sin(w0) / (2.0 * 0.70710678118654752), a0 = 1.0 + alpha;
-@@ -235,6 +425,9 @@ static float shape_sample(float x) {
+@@ -235,6 +426,9 @@ static float shape_sample(float x) {
  static double read_frac, fill_avg = -1.0;
  static double fill_sum;
  static LONG fill_n;
@@ -14764,7 +15204,7 @@ index 778bf483a..8878bf9e7 100644
  static uint32_t ring_fill(void) { return (uint32_t)ring_w - (uint32_t)ring_r; }
  
  /* Over Bluetooth there is no sound card: the samples go to RenHDrum, which filters, limits and Opus-encodes them into
-@@ -244,30 +437,58 @@ static uint32_t ring_fill(void) { return (uint32_t)ring_w - (uint32_t)ring_r; }
+@@ -244,30 +438,58 @@ static uint32_t ring_fill(void) { return (uint32_t)ring_w - (uint32_t)ring_r; }
  static void bt_write(const float *mono, int frames) {
      float out[256];
      const float scale = speaker_scale() * 2.0f;
@@ -14831,7 +15271,7 @@ index 778bf483a..8878bf9e7 100644
      }
      InterlockedExchange((volatile LONG *)&ring_w, (LONG)(w + (uint32_t)frames));
      ReleaseSRWLockExclusive(&ring_lock);
-@@ -436,6 +657,9 @@ static void close_bt(const char *why) {
+@@ -436,6 +658,9 @@ static void close_bt(const char *why) {
      InterlockedExchange(&route_state, 0);
      InterlockedExchange(&over_bt, 0);
      InterlockedExchange(&test_left, 0);
@@ -14841,7 +15281,7 @@ index 778bf483a..8878bf9e7 100644
      stream_pad = NULL;
      hos_log("pad speaker: no longer over Bluetooth (%s)", why);
  }
-@@ -492,6 +716,7 @@ static void start(void *pad, int to, void *own, const char *how) {
+@@ -492,6 +717,7 @@ static void start(void *pad, int to, void *own, const char *how) {
      InterlockedExchange((volatile LONG *)&ring_r, ring_w);
      InterlockedExchange(&primed, 0);
      shape_reset();   /* (the mixer writes nothing while nothing plays) */
@@ -14849,7 +15289,7 @@ index 778bf483a..8878bf9e7 100644
      ReleaseSRWLockExclusive(&ring_lock);
      stream = own, stream_pad = pad;
      InterlockedExchange(&riding, own == NULL);
-@@ -517,6 +742,9 @@ static void speaker_pad(void *pad, int wired) {
+@@ -517,6 +743,9 @@ static void speaker_pad(void *pad, int wired) {
      if (bt) {
          close_endpoint("the pad is not on a cable");
          if (!atomic_read(&over_bt)) {
@@ -14859,7 +15299,7 @@ index 778bf483a..8878bf9e7 100644
              stream_pad = pad;
              InterlockedExchange(&route_all, 0), InterlockedExchange(&route_hp, 0);
              InterlockedExchange(&over_bt, 1);
-@@ -538,6 +766,7 @@ static void speaker_pad(void *pad, int wired) {
+@@ -538,6 +767,7 @@ static void speaker_pad(void *pad, int wired) {
          InterlockedExchange((volatile LONG *)&ring_r, ring_w);
          InterlockedExchange(&primed, 0);
          shape_reset();
@@ -14867,7 +15307,7 @@ index 778bf483a..8878bf9e7 100644
          InterlockedExchange(&route_all, all_route());   /* (plugged, pulled, or the menu's rows moved: the pad told again) */
          ReleaseSRWLockExclusive(&ring_lock);
          /* Closing the SDL stream also discards samples already pulled from the ring. */
-@@ -616,8 +845,12 @@ int hos_pad_speaker_active(void) {
+@@ -616,8 +846,12 @@ int hos_pad_speaker_active(void) {
      /* (over Bluetooth, HD Haptics off or the pad's haptics gone ends it at once, not at the next second's poll: the
         sounds are back on the TV with this frame) */
      if (atomic_read(&over_bt) && !rh_bt_speaker_ready(stream_pad)) return 0;
@@ -14880,7 +15320,7 @@ index 778bf483a..8878bf9e7 100644
  int hos_pad_speaker_headphones_all(void) { return atomic_read(&route_state) == 2; }
  int hos_pad_speaker_tv_delay(void) { return atomic_read(&route_state) == 1 ? (int)atomic_read(&tv_delay) : 0; }
  
-@@ -628,7 +861,8 @@ void hos_pad_speaker_quiet_seen(int percent) {
+@@ -628,7 +862,8 @@ void hos_pad_speaker_quiet_seen(int percent) {
  }
  int hos_pad_speaker_rumble_percent(void) {   /* (the pads' poll: while such a sound played on the pad in the last 200 ms) */
      const uint32_t since = (uint32_t)(hos_now_ns() / 1000000) - (uint32_t)atomic_read(&quiet_ms);
@@ -14933,10 +15373,10 @@ index 10dfc7b2d..c59c23e62 100644
  void hos_pad_speaker_shutdown(void);
 diff --git a/host/pad_touch.h b/host/pad_touch.h
 new file mode 100644
-index 000000000..11a15fe3b
+index 000000000..175b44a75
 --- /dev/null
 +++ b/host/pad_touch.h
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,453 @@
 +/* (longshot) Sound-shaped haptics bridge (host/pad_touch.h): lock-free event ring and per-DualSense reader.
 +
 +   The audio mixer thread (host/nn_audio.c) never takes rumble_renhdrum.c's lk, never allocates, and never calls
@@ -14970,6 +15410,8 @@ index 000000000..11a15fe3b
 +
 +#define PAD_TOUCH_RUMBLE_BEFORE_NS 60000000LL  /* 60 ms before sound start */
 +#define PAD_TOUCH_RUMBLE_WAIT_NS   40000000LL  /* wait up to 40 ms for game rumble */
++#define PAD_TOUCH_FOLLOW_WAIT_NS   150000000LL /* wait up to 150 ms for game rumble in follow-only mode */
++#define PAD_TOUCH_FOLLOW_HIT_MS    30          /* follow-only touch_hit wait_ms once game rumble arrives */
 +#define PAD_TOUCH_SPK_STALE_NS     150000000LL /* fallback if wired speaker ring stalls */
 +#define PAD_TOUCH_WADE_MIN_NS      350000000LL /* minimum interval between wading haptics events */
 +
@@ -15099,6 +15541,7 @@ index 000000000..11a15fe3b
 +    void (*on_hit)(void *user, uint32_t crc, const RenHdcTouchInfo *info, int wait_ms, int lead_ms);
 +    /* Optional trigger gesture hook called on each successful touch_hit with touch_trigger != 0. */
 +    void (*on_trigger)(void *user, uint8_t trigger_side, const PadTrigShape *shape, int64_t now_ns);
++    int follow_only;
 +    void *user;
 +    void *trig_user;
 +} PadTouchOps;
@@ -15284,10 +15727,29 @@ index 000000000..11a15fe3b
 +            lead_ms = 10;
 +        }
 +        const PadTouchClip *clip = &clips[p->ev.slot];
-+        const float fixed = pad_touch_fixed_level(p->ev.touch_level);
-+        const int32_t id = ops->touch_hit(dsp, &clip->info, (int32_t)p->ev.wait_ms, fixed);
++        int32_t hit_wait_ms = (int32_t)p->ev.wait_ms;
++        float fixed = pad_touch_fixed_level(p->ev.touch_level);
++        if (ops->follow_only) {
++            if (p->ev.touch_trigger == PAD_TOUCH_TRIG_L2 || p->ev.touch_trigger == PAD_TOUCH_TRIG_R2) {
++                if (ops->on_trigger)
++                    ops->on_trigger(ops->trig_user, p->ev.touch_trigger, &clip->trig_shape, now_ns);
++                p->ev.touch_trigger = PAD_TOUCH_TRIG_NONE;
++            }
++            const int has_rumble = ops->game_rumble_near
++                                       ? ops->game_rumble_near(p->ev.start_ns - PAD_TOUCH_RUMBLE_BEFORE_NS, now_ns)
++                                       : 0;
++            if (!has_rumble) {
++                if (now_ns - p->ev.start_ns >= PAD_TOUCH_FOLLOW_WAIT_NS) {
++                    p->active = 0;
++                }
++                continue;
++            }
++            hit_wait_ms = PAD_TOUCH_FOLLOW_HIT_MS;
++            fixed = 0.0f;
++        }
++        const int32_t id = ops->touch_hit(dsp, &clip->info, hit_wait_ms, fixed);
 +        if (id > 0) {
-+            if (ops->on_hit) ops->on_hit(ops->user, p->ev.crc, &clip->info, (int)p->ev.wait_ms, lead_ms);
++            if (ops->on_hit) ops->on_hit(ops->user, p->ev.crc, &clip->info, (int)hit_wait_ms, lead_ms);
 +            if (ops->on_trigger &&
 +                (p->ev.touch_trigger == PAD_TOUCH_TRIG_L2 || p->ev.touch_trigger == PAD_TOUCH_TRIG_R2))
 +                ops->on_trigger(ops->trig_user, p->ev.touch_trigger, &clip->trig_shape, now_ns);
@@ -15374,7 +15836,7 @@ index 000000000..29897d071
 --- /dev/null
 +++ b/host/rh_fx_mix.h
 @@ -0,0 +1,16 @@
-+/* (longshot) Helper deciding whether renhdrum_fx_mix changed a side relative to the game's own sample:
++/* (longshot, my notes) Helper deciding whether renhdrum_fx_mix changed a side relative to the game's own sample:
 +   the fx block only ever adds to the game's amplitude, so a side differs when its mixed amplitude exceeds the
 +   clamped game amplitude. Header-only so host/rumble_renhdrum.c and tests/rh_fx_mix_test.c share the exact check. */
 +#ifndef LONGSHOT_RH_FX_MIX_H
@@ -15391,7 +15853,7 @@ index 000000000..29897d071
 +
 +#endif
 diff --git a/host/rumble_renhdrum.c b/host/rumble_renhdrum.c
-index 9128c33a6..b3e5cef4d 100644
+index 9128c33a6..1ddfd2ea4 100644
 --- a/host/rumble_renhdrum.c
 +++ b/host/rumble_renhdrum.c
 @@ -2,6 +2,8 @@
@@ -15513,7 +15975,7 @@ index 9128c33a6..b3e5cef4d 100644
      rh.set_nx2_mode(2);   /* (a Switch 2 game: RenHDrum's Mode 2 curves, for every pad it plays) */
      const uint32_t v = rh.version();
      hos_log("vibration: RenHDrum %u.%u.%u", (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
-@@ -117,24 +168,351 @@ static int testing;
+@@ -117,24 +168,352 @@ static int testing;
  static volatile LONG gain_percent = 100;
  static volatile LONG usb_gain_percent = 100;
  static RenHdcDualSenseDsp *sv_dsp;   /* (a Steam Controller (2026)'s grips) */
@@ -15613,6 +16075,7 @@ index 9128c33a6..b3e5cef4d 100644
 +    return peak;
 +}
 +static volatile LONG fx_enabled = 1;
++static volatile LONG fx_moments = 1;
 +static int rh_log_level_cached = -1;
 +static int rh_names_level(void) {
 +    int l = __atomic_load_n(&rh_log_level_cached, __ATOMIC_RELAXED);
@@ -15865,7 +16328,7 @@ index 9128c33a6..b3e5cef4d 100644
  static void aim_drop(Aim *a) {   /* (lk held) */
      if (a->d) rh.trigger_director_destroy(a->d);
      memset(a, 0, sizeof *a);
-@@ -154,6 +532,11 @@ typedef struct {
+@@ -154,6 +533,11 @@ typedef struct {
      uint32_t mirror_at;   /* (lk: the next mirrored frame this one plays) */
      float before[RH_MIRROR / 2][2];   /* (its callback's: channels 0 and 1 before the game's sounds went in) */
      int hd;                         /* (the speaker opened and the triggers in use: the pad thread's) */
@@ -15877,7 +16340,7 @@ index 9128c33a6..b3e5cef4d 100644
      int spk_open, spk_told_gain, going;   /* (going: it is being closed, so its speaker is given back) */
      int pinned, was_mute;           /* (HOS_PAD_VOLUME_PIN: Windows' volume as it was, put back at the close) */
      float was_level;
-@@ -163,8 +546,129 @@ typedef struct {
+@@ -163,8 +547,130 @@ typedef struct {
      volatile LONG run, failed;
      volatile LONG jack;   /* (headphones in the pad's jack: rh_bt_jack) */
      uint8_t state[RH_EFFECTS];      /* (both triggers' effects as report 0x36 carries them every time) */
@@ -15971,6 +16434,7 @@ index 9128c33a6..b3e5cef4d 100644
 +        .speaker_pos = rh_touch_cb_speaker_pos,
 +        .on_hit = lb ? rh_touch_cb_on_hit : NULL,
 +        .on_trigger = l ? rh_touch_cb_on_trigger : NULL,
++        .follow_only = !rh_fx_moments_on(),
 +        .user = lb,
 +        .trig_user = l,
 +    };
@@ -16007,7 +16471,7 @@ index 9128c33a6..b3e5cef4d 100644
  /* (lk) what the game's sounds added to the first cable's two speaker channels, kept for the other cabled pads to add to
     their own (their HD Haptics' taps stay theirs): each reads at its own pace */
  static float mirror[RH_MIRROR][2];
-@@ -189,6 +693,38 @@ static Link *link_of(Link links[RH_DS], const void *pad) {
+@@ -189,6 +695,38 @@ static Link *link_of(Link links[RH_DS], const void *pad) {
          if (pad && links[i].pad == pad) return &links[i];
      return NULL;
  }
@@ -16046,7 +16510,7 @@ index 9128c33a6..b3e5cef4d 100644
  static struct {
      void *pad;
      int backend;
-@@ -199,6 +735,42 @@ static struct {
+@@ -199,6 +737,42 @@ static struct {
      RenHdcEngine *engine;
      int detailed;         /* (lk: its engine is the Detailed thread's, below) */
      RenHdcPro2 *pro2;
@@ -16089,7 +16553,7 @@ index 9128c33a6..b3e5cef4d 100644
  } pads[RH_PADS];
  
  static int64_t now_us(void) { return hos_now_ns() / 1000; }
-@@ -210,30 +782,99 @@ static void direct_take(int i, int mask, const uint16_t out[4]) {   /* (lk held)
+@@ -210,30 +784,103 @@ static void direct_take(int i, int mask, const uint16_t out[4]) {   /* (lk held)
      if (mask & 2) pads[i].motors[2] = out[2], pads[i].motors[3] = out[3];
      pads[i].motors_due = 1;
  }
@@ -16190,6 +16654,10 @@ index 9128c33a6..b3e5cef4d 100644
 +    const RenHdSideSample g[2] = {fx_game_sample(0), fx_game_sample(1)};
 +    RenHdSideSample out[2] = {g[0], g[1]};
 +    rh.fx_mix(fx_ctx[fam], ms, &g[0], &g[1], &out[0], &out[1]);
++    if (fam == RH_FXF_DS && !rh_fx_moments_on()) {
++        out[0] = g[0];
++        out[1] = g[1];
++    }
 +    for (int s = 0; s < 2; s++) {
 +        if (rh_fx_side_differs(&out[s], &g[s])) {
 +            feed_family(fam, s, out[s].amp_low, out[s].freq_low, out[s].amp_high, out[s].freq_high);
@@ -16201,7 +16669,7 @@ index 9128c33a6..b3e5cef4d 100644
      }
  }
  
-@@ -243,15 +884,52 @@ void rh_push(int side, const float v[4]) {
+@@ -243,15 +890,52 @@ void rh_push(int side, const float v[4]) {
      al = al > 0.0f ? (al < 1.0f ? al : 1.0f) : 0.0f;   /* (also a NaN: 0) */
      ah = ah > 0.0f ? (ah < 1.0f ? ah : 1.0f) : 0.0f;
      const float fl = v[1] > 0.0f ? v[1] : RH_FREQ_LOW, fh = v[3] > 0.0f ? v[3] : RH_FREQ_HIGH;
@@ -16256,7 +16724,7 @@ index 9128c33a6..b3e5cef4d 100644
  void rh_options(const RhOptions *o) {
      if (!rh_ok || !o) return;
      const int boost = o->low_boost < 0 ? 0 : o->low_boost > 100 ? 100 : o->low_boost;
-@@ -264,10 +942,43 @@ void rh_options(const RhOptions *o) {
+@@ -264,10 +948,43 @@ void rh_options(const RhOptions *o) {
      rh.store_set(store, "xbox_accents", o->xbox_accents);
      rh.store_set(store, "xbox_trigger_mix", o->xbox_trigger_mix);
      InterlockedExchange(&low_boost, boost);
@@ -16300,7 +16768,7 @@ index 9128c33a6..b3e5cef4d 100644
  }
  void rh_tick(int64_t now, int test, float mod, int percent, int usb_percent, int hd) {
      if (!rh_ok) return;
-@@ -275,20 +986,74 @@ void rh_tick(int64_t now, int test, float mod, int percent, int usb_percent, int
+@@ -275,20 +992,74 @@ void rh_tick(int64_t now, int test, float mod, int percent, int usb_percent, int
      InterlockedExchange(&usb_gain_percent, usb_percent);
      const int was_hd = (int)InterlockedExchange(&hd_on, hd != 0);
      AcquireSRWLockExclusive(&lk);
@@ -16377,7 +16845,7 @@ index 9128c33a6..b3e5cef4d 100644
      if (percent != was_percent) recreate_dsps(percent, 0);
      if (percent != was_percent) recreate_pro2(percent);
      if ((hd != 0) != was_hd) {
-@@ -304,9 +1069,16 @@ void rh_tick(int64_t now, int test, float mod, int percent, int usb_percent, int
+@@ -304,9 +1075,16 @@ void rh_tick(int64_t now, int test, float mod, int percent, int usb_percent, int
  static void send_effects(void *pad, const uint8_t block[RH_EFFECTS]) {   /* (never inside lk: SDL's own lock) */
      if (pad && hos_sdl_pad_has_effect()) hos_sdl_pad_effect(pad, block, RH_EFFECTS);
  }
@@ -16395,7 +16863,7 @@ index 9128c33a6..b3e5cef4d 100644
          if (!make && t[s]) rh.tri_trigger_destroy(t[s]), t[s] = NULL;
      }
  }
-@@ -333,9 +1105,12 @@ static int usb_speaker_sync(Link *l) {   /* (life held) */
+@@ -333,9 +1111,12 @@ static int usb_speaker_sync(Link *l) {   /* (life held) */
                       : usb_spk_want == RH_SPEAKER_GAME ? RH_SPEAKER_GAME : RH_SPEAKER_NONE;
      const int jack = want == RH_SPEAKER_JACK, game = want == RH_SPEAKER_GAME;
      const int open = !jack && (l->hd || game);
@@ -16411,7 +16879,7 @@ index 9128c33a6..b3e5cef4d 100644
      ReleaseSRWLockExclusive(&lk);
      if (open == l->spk_open && (!open || gain == l->spk_told_gain)) return 1;
      uint8_t block[RH_EFFECTS];
-@@ -352,8 +1127,13 @@ static void usb_hd_set(Link *l, int on) {
+@@ -352,8 +1133,13 @@ static void usb_hd_set(Link *l, int on) {
      if (!pad || on == l->hd) return;
      uint8_t block[RH_EFFECTS];
      AcquireSRWLockExclusive(&lk);
@@ -16427,7 +16895,7 @@ index 9128c33a6..b3e5cef4d 100644
      l->seen[0] = fed[0], l->seen[1] = fed[1];
      ReleaseSRWLockExclusive(&lk);
      l->hd = on;
-@@ -372,6 +1152,16 @@ int rh_usb_speaker(int want, int gain) {
+@@ -372,6 +1158,16 @@ int rh_usb_speaker(int want, int gain) {
      ReleaseSRWLockExclusive(&life);
      return sent;
  }
@@ -16444,7 +16912,7 @@ index 9128c33a6..b3e5cef4d 100644
  /* (lk held) Both triggers as the director has them: R2 for what Link holds on ZR, L2 a pulse as he is hit. A bit per side
     (1 L2, 2 R2) for each whose 11 bytes in effect changed. a->holds says whether a trigger is still the director's (the
     reactive trigger's effects are then left out there). Without a game (game->aware 0: the row off), nothing, and each
-@@ -390,25 +1180,101 @@ static int aim_update(Aim *a, const RhGame *game, uint32_t ms, int depth, uint8_
+@@ -390,25 +1186,101 @@ static int aim_update(Aim *a, const RhGame *game, uint32_t ms, int depth, uint8_
          if (!a->d) return 0;
          for (int s = 0; s < 2; s++) memcpy(a->sent[s], off, sizeof off);
          a->hits = game->hits;
@@ -16562,7 +17030,7 @@ index 9128c33a6..b3e5cef4d 100644
      int changed = 0;
      for (int s = 0; s < 2; s++) {
          uint8_t out[11];
-@@ -421,14 +1287,38 @@ static int aim_update(Aim *a, const RhGame *game, uint32_t ms, int depth, uint8_
+@@ -421,14 +1293,38 @@ static int aim_update(Aim *a, const RhGame *game, uint32_t ms, int depth, uint8_
      }
      return changed;
  }
@@ -16604,7 +17072,7 @@ index 9128c33a6..b3e5cef4d 100644
      }
  }
  void rh_ds_triggers(void *pad, int64_t now, int left_depth, int right_depth, int other_held, const RhGame *game) {
-@@ -442,28 +1332,202 @@ void rh_ds_triggers(void *pad, int64_t now, int left_depth, int right_depth, int
+@@ -442,28 +1338,202 @@ void rh_ds_triggers(void *pad, int64_t now, int left_depth, int right_depth, int
                            right_depth < 0 ? 0 : right_depth > 255 ? 255 : right_depth};
      uint8_t send[4][RH_EFFECTS];
      int sends = 0;
@@ -16823,7 +17291,7 @@ index 9128c33a6..b3e5cef4d 100644
  
  /* ---- a DualSense on a cable: its sound card's third and fourth channels are the voice coils ---- */
  /* the first cable's: the game's sounds added to its channels 0 and 1 (host/pad_speaker.c), and what they added kept */
-@@ -493,17 +1557,72 @@ static void speaker_other(Link *l, float *f, int frames) {
+@@ -493,17 +1563,72 @@ static void speaker_other(Link *l, float *f, int frames) {
      }
      ReleaseSRWLockExclusive(&lk);
  }
@@ -16897,7 +17365,7 @@ index 9128c33a6..b3e5cef4d 100644
          if (speaks) speaker_first(l, f, frames);
          else speaker_other(l, f, frames);
          return;
-@@ -517,6 +1636,7 @@ static void usb_pull(void *user, uint8_t *out, int len) {   /* (the sound card's
+@@ -517,6 +1642,7 @@ static void usb_pull(void *user, uint8_t *out, int len) {   /* (the sound card's
              const float v = f[i * 4 + ch] * g;
              f[i * 4 + ch] = v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
          }
@@ -16905,7 +17373,7 @@ index 9128c33a6..b3e5cef4d 100644
      /* (longshot) the game's sounds added to channels 0 and 1, HD Haptics' taps on 1 kept: host/pad_speaker.c, after the
         strength above, which is the vibration's and not theirs */
      if (speaks) speaker_first(l, f, frames);
-@@ -568,14 +1688,23 @@ int rh_usb_open(void *pad, int token) {
+@@ -568,14 +1694,23 @@ int rh_usb_open(void *pad, int token) {
          if (dsp) {
              AcquireSRWLockExclusive(&lk);
              l->dsp = dsp;
@@ -16929,7 +17397,7 @@ index 9128c33a6..b3e5cef4d 100644
                  l->spk_open = 0, l->spk_told_gain = -1, l->going = 0;
                  /* (Windows scales the voice coils by the endpoint's volume: held at full while we play, when asked) */
                  l->pinned = 0;
-@@ -657,8 +1786,11 @@ static void usb_close_locked(Link *l) {   /* (life held) */
+@@ -657,8 +1792,11 @@ static void usb_close_locked(Link *l) {   /* (life held) */
      l->stream = NULL;
      if (stream) hos_sdl_audio_close(stream);   /* (waits for its callback, which takes lk: lk is not held here) */
      AcquireSRWLockExclusive(&lk);
@@ -16942,7 +17410,7 @@ index 9128c33a6..b3e5cef4d 100644
      ReleaseSRWLockExclusive(&lk);
      if (dsp) rh.dualsense_dsp_destroy(dsp);
      if (first)   /* (the others' speakers too: the sounds ask again) */
-@@ -703,6 +1835,11 @@ static int rh_join_writer(HANDLE *thread, volatile LONG *run, DWORD timeout) {
+@@ -703,6 +1841,11 @@ static int rh_join_writer(HANDLE *thread, volatile LONG *run, DWORD timeout) {
      return 1;
  }
  
@@ -16954,7 +17422,7 @@ index 9128c33a6..b3e5cef4d 100644
  static DWORD WINAPI bt_main(LPVOID arg) {
      Link *l = (Link *)arg;
      void hos_host_thread_register_self(const char *name);   /* (mkw_glue.c) */
-@@ -711,31 +1848,86 @@ static DWORD WINAPI bt_main(LPVOID arg) {
+@@ -711,31 +1854,86 @@ static DWORD WINAPI bt_main(LPVOID arg) {
      uint8_t report[RENHDRUM_DS5_BT36_REPORT_SIZE > RENHDRUM_DS5_BT_REPORT_SIZE ? RENHDRUM_DS5_BT36_REPORT_SIZE
                                                                                : RENHDRUM_DS5_BT_REPORT_SIZE];
      int64_t next = hos_now_ns(), loud_at = 0;
@@ -17051,7 +17519,7 @@ index 9128c33a6..b3e5cef4d 100644
          const int64_t now = hos_now_ns();
          if (size == RENHDRUM_DS5_BT36_REPORT_SIZE) {
              send = r == 1;   /* (0x36: 1 to send; RenHDrum stops by itself two seconds after the last of it) */
-@@ -753,10 +1945,23 @@ static DWORD WINAPI bt_main(LPVOID arg) {
+@@ -753,10 +1951,23 @@ static DWORD WINAPI bt_main(LPVOID arg) {
                  }
              } else {
                  fails = 0;
@@ -17076,7 +17544,7 @@ index 9128c33a6..b3e5cef4d 100644
          rh_wait_until(timer, next);
      }
      if (timer) CloseHandle(timer);
-@@ -785,14 +1990,23 @@ static void swap_dsp(RenHdcDualSenseDsp **at, RenHdcDualSenseDsp *fresh) {
+@@ -785,14 +1996,23 @@ static void swap_dsp(RenHdcDualSenseDsp **at, RenHdcDualSenseDsp *fresh) {
      ReleaseSRWLockExclusive(&lk);
      rh.dualsense_dsp_destroy(old);
  }
@@ -17102,7 +17570,7 @@ index 9128c33a6..b3e5cef4d 100644
              usb_speaker_sync(&cable[i]);   /* (the new one's speaker level) */
          }
      }
-@@ -815,17 +2029,27 @@ int rh_bt_open(void *pad) {
+@@ -815,17 +2035,27 @@ int rh_bt_open(void *pad) {
          if (dsp) {
              AcquireSRWLockExclusive(&lk);
              l->dsp = dsp;
@@ -17130,7 +17598,7 @@ index 9128c33a6..b3e5cef4d 100644
              l->dsp = NULL;
              ReleaseSRWLockExclusive(&lk);
              if (dsp) rh.dualsense_dsp_destroy(dsp);
-@@ -857,8 +2081,11 @@ static void bt_close_locked(Link *l, DWORD timeout) {   /* (life held) */
+@@ -857,8 +2087,11 @@ static void bt_close_locked(Link *l, DWORD timeout) {   /* (life held) */
      if (l->hid) hos_sdl_hid_close(l->hid);
      l->hid = NULL;
      AcquireSRWLockExclusive(&lk);
@@ -17143,7 +17611,7 @@ index 9128c33a6..b3e5cef4d 100644
      ReleaseSRWLockExclusive(&lk);
      if (dsp) rh.dualsense_dsp_destroy(dsp);
  }
-@@ -872,9 +2099,10 @@ void *rh_bt_owner(void) {
+@@ -872,9 +2105,10 @@ void *rh_bt_owner(void) {
      return l ? l->pad : NULL;
  }
  /* the controller speaker over Bluetooth: RenHDrum encodes what is pushed into report 0x36's Opus frame, beside HD
@@ -17157,7 +17625,7 @@ index 9128c33a6..b3e5cef4d 100644
  void rh_bt_jack(const void *pad, int plugged) {
      Link *l = link_of(air, pad);
      if (l) InterlockedExchange(&l->jack, plugged != 0);
-@@ -910,28 +2138,49 @@ static DWORD WINAPI sv_main(LPVOID unused) {
+@@ -910,28 +2144,49 @@ static DWORD WINAPI sv_main(LPVOID unused) {
      const int64_t period = (int64_t)(sv_format == RENHDRUM_VALVE_GRIP_FORMAT_MULAW_8K ? RENHDRUM_VALVE_GRIP_PERIOD_NS_8K
                                                                                        : RENHDRUM_VALVE_GRIP_PERIOD_NS_4K);
      uint8_t report[RENHDRUM_VALVE_GRIP_REPORT_SIZE], modes[RENHDRUM_VALVE_GRIP_MODE_REPORTS_SIZE];
@@ -17214,7 +17682,7 @@ index 9128c33a6..b3e5cef4d 100644
              if (hos_sdl_hid_write(sv_hid, report, (int)sizeof report) < 0) {
                  stalled = 1;
                  if (++fails >= 100) {
-@@ -943,11 +2192,36 @@ static DWORD WINAPI sv_main(LPVOID unused) {
+@@ -943,11 +2198,36 @@ static DWORD WINAPI sv_main(LPVOID unused) {
                  fails = 0;
              }
          }
@@ -17251,7 +17719,7 @@ index 9128c33a6..b3e5cef4d 100644
      /* (every way out: its mode off, so it is not left waiting for grip audio) */
      if (rh.valve_grip_mode_off(sv_format, modes) == RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT)
          for (int k = 0; k < RENHDRUM_VALVE_GRIP_MODE_REPORT_COUNT; k++)
-@@ -955,8 +2229,10 @@ static DWORD WINAPI sv_main(LPVOID unused) {
+@@ -955,8 +2235,10 @@ static DWORD WINAPI sv_main(LPVOID unused) {
      return 0;
  }
  static void sv_close_locked(DWORD timeout);
@@ -17263,7 +17731,7 @@ index 9128c33a6..b3e5cef4d 100644
      AcquireSRWLockExclusive(&life);
      int ok = 0;
      if (sv_thread && !sv_run) sv_close_locked(0);
-@@ -965,12 +2241,14 @@ int rh_steam_open(void *pad, int cable) {
+@@ -965,12 +2247,14 @@ int rh_steam_open(void *pad, int cable) {
          const int p = (int)gain_percent;
          /* (crisp notes on, and RenHDrum's 40 ppm drift compensation, as its guide says) */
          RenHdcDualSenseDsp *dsp = hid ? rh.valve_grip_dsp_create_ex(p < 10 ? 10 : p > 100 ? 100 : p, true, true) : NULL;
@@ -17279,7 +17747,7 @@ index 9128c33a6..b3e5cef4d 100644
              InterlockedExchange(&sv_run, 1), InterlockedExchange(&sv_failed, 0);
              sv_thread = CreateThread(NULL, 0, sv_main, NULL, 0, NULL);
              ok = sv_thread != NULL;
-@@ -979,13 +2257,15 @@ int rh_steam_open(void *pad, int cable) {
+@@ -979,13 +2263,15 @@ int rh_steam_open(void *pad, int cable) {
              hos_log("vibration: the Steam Controller's HID device would not open for its grips: its motors instead");
              AcquireSRWLockExclusive(&lk);
              sv_dsp = NULL;
@@ -17296,7 +17764,7 @@ index 9128c33a6..b3e5cef4d 100644
          }
      }
      ReleaseSRWLockExclusive(&life);
-@@ -998,8 +2278,11 @@ static void sv_close_locked(DWORD timeout) {   /* (life held) */
+@@ -998,8 +2284,11 @@ static void sv_close_locked(DWORD timeout) {   /* (life held) */
      sv_hid = NULL, sv_pad = NULL;
      AcquireSRWLockExclusive(&lk);
      RenHdcDualSenseDsp *dsp = sv_dsp;
@@ -17308,7 +17776,7 @@ index 9128c33a6..b3e5cef4d 100644
      if (dsp) rh.dualsense_dsp_destroy(dsp);
  }
  void rh_steam_close(void) {
-@@ -1013,9 +2296,9 @@ void *rh_steam_owner(void) { return sv_run ? sv_pad : NULL; }
+@@ -1013,9 +2302,9 @@ void *rh_steam_owner(void) { return sv_run ? sv_pad : NULL; }
     RenHDrum's recommended settings (its store's) play 5 ms AM/FM frames, which need rumble writes that never queue:
     upstream patches SDL for that (integrations/sdl3/sdl3-patches/0002). Here a thread of ours writes the pad's HID device
     instead, under the same rules: nothing while the last write is under way (RenHDrum merges what the game sends
@@ -17321,7 +17789,7 @@ index 9128c33a6..b3e5cef4d 100644
  #define RH_SW_GAP_NS 10000000LL
  static int switch_settings(RenHdcEngine *e, int detailed) {   /* (lk held: the store) */
      RenHdcConfig config;
-@@ -1026,8 +2309,13 @@ static int switch_settings(RenHdcEngine *e, int detailed) {   /* (lk held: the s
+@@ -1026,8 +2315,13 @@ static int switch_settings(RenHdcEngine *e, int detailed) {   /* (lk held: the s
  }
  static void *sw_pad, *sw_hid;
  static HANDLE sw_thread;
@@ -17336,7 +17804,7 @@ index 9128c33a6..b3e5cef4d 100644
  static const uint8_t sw_neutral[10] = {0x10, 0, 0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40};
  static int sw_write(const uint8_t packet[10]) {   /* (padded to the pad's report size, as SDL writes it) */
      uint8_t report[64] = {0};
-@@ -1093,7 +2381,7 @@ static DWORD WINAPI sw_main(LPVOID unused) {
+@@ -1093,7 +2387,7 @@ static DWORD WINAPI sw_main(LPVOID unused) {
  static void sw_close_locked(DWORD timeout);
  static int sw_open(int i, void *pad, int bluetooth) {
      if (sw_thread && !sw_run) sw_close_locked(0);   /* (one that did not end in time at its close) */
@@ -17345,7 +17813,7 @@ index 9128c33a6..b3e5cef4d 100644
      void *hid = hos_sdl_pad_hid_open(pad);
      if (!hid) return 0;
      sw_hid = hid, sw_pad = pad, sw_bt = bluetooth;
-@@ -1111,7 +2399,7 @@ static int sw_open(int i, void *pad, int bluetooth) {
+@@ -1111,7 +2405,7 @@ static int sw_open(int i, void *pad, int bluetooth) {
          sw_hid = NULL, sw_pad = NULL;
          return 0;
      }
@@ -17354,7 +17822,7 @@ index 9128c33a6..b3e5cef4d 100644
              bluetooth ? "Bluetooth" : "its cable");
      return 1;
  }
-@@ -1124,30 +2412,55 @@ static void sw_close_locked(DWORD timeout) {   /* (life held) */
+@@ -1124,30 +2418,55 @@ static void sw_close_locked(DWORD timeout) {   /* (life held) */
  /* ---- an Xbox pad's four motors, a Switch pad's packets ---- */
  /* (a Switch 2 Pro's Vibration strength is its encoder's ceiling, RenHDrum's default at 100 % and no higher: what a USB
     port can power) */
@@ -17419,7 +17887,7 @@ index 9128c33a6..b3e5cef4d 100644
          RenHdcEngine *e = backend == VIB_RH_SWITCH ? rh.engine_create(bluetooth != 0, pro != 0) : NULL;
          if (e) {
              AcquireSRWLockExclusive(&lk);
-@@ -1167,6 +2480,49 @@ int rh_pad_open(void *pad, int backend, int bluetooth, int pro) {
+@@ -1167,6 +2486,49 @@ int rh_pad_open(void *pad, int backend, int bluetooth, int pro) {
          AcquireSRWLockExclusive(&lk);
          pads[i].pad = pad, pads[i].backend = backend, pads[i].xbox = x, pads[i].engine = e, pads[i].pro2 = p2;
          pads[i].direct = d;
@@ -17469,7 +17937,7 @@ index 9128c33a6..b3e5cef4d 100644
          ReleaseSRWLockExclusive(&lk);
          ok = 1;
          if (e && pro) sw_open(i, pad, bluetooth);
-@@ -1174,6 +2530,43 @@ int rh_pad_open(void *pad, int backend, int bluetooth, int pro) {
+@@ -1174,6 +2536,43 @@ int rh_pad_open(void *pad, int backend, int bluetooth, int pro) {
      ReleaseSRWLockExclusive(&life);
      return ok;
  }
@@ -17513,7 +17981,7 @@ index 9128c33a6..b3e5cef4d 100644
  void rh_pad_close(void *pad) {
      AcquireSRWLockExclusive(&life);
      if (pad && sw_pad == pad) sw_close_locked(100);   /* (its thread first: it ticks the engine) */
-@@ -1183,9 +2576,30 @@ void rh_pad_close(void *pad) {
+@@ -1183,9 +2582,30 @@ void rh_pad_close(void *pad) {
          RenHdcXboxRumble *x = pads[i].xbox;
          RenHdcEngine *e = pads[i].engine;
          RenHdcPro2 *p2 = pads[i].pro2;
@@ -17544,7 +18012,7 @@ index 9128c33a6..b3e5cef4d 100644
          if (x) rh.xbox_rumble_destroy(x);   /* (out of the list first: nothing else reaches it now) */
          if (e) rh.engine_destroy(e);
          if (p2) rh.pro2_destroy(p2);
-@@ -1193,14 +2607,170 @@ void rh_pad_close(void *pad) {
+@@ -1193,14 +2613,170 @@ void rh_pad_close(void *pad) {
      }
      ReleaseSRWLockExclusive(&life);
  }
@@ -17716,7 +18184,7 @@ index 9128c33a6..b3e5cef4d 100644
          if (pads[i].direct) direct_take(i, rh.xbox_direct_tick(pads[i].direct, now / 1000, true, out), out);
          if (direct_on && pads[i].direct) {
              direct = 1;
-@@ -1209,17 +2779,59 @@ int rh_xbox_poll(void *pad, int64_t now, uint16_t motors[4]) {
+@@ -1209,17 +2785,59 @@ int rh_xbox_poll(void *pad, int64_t now, uint16_t motors[4]) {
              memcpy(motors, pads[i].motors, sizeof pads[i].motors);
          } else {
              due = translated;
@@ -17782,7 +18250,7 @@ index 9128c33a6..b3e5cef4d 100644
      return due;
  }
  int rh_switch_poll(void *pad, int64_t now, uint8_t packet[10]) {
-@@ -1240,6 +2852,327 @@ int rh_switch2_poll(void *pad, int64_t now, uint8_t report[64]) {
+@@ -1240,6 +2858,347 @@ int rh_switch2_poll(void *pad, int64_t now, uint8_t report[64]) {
      ReleaseSRWLockExclusive(&lk);
      return due;
  }
@@ -17803,7 +18271,7 @@ index 9128c33a6..b3e5cef4d 100644
 +    return due;
 +}
 +
-+/* ---- synthesized effects (renhdrum_fx_*) ---- */
++/* ---- synthesized effects (renhdrum_fx_*, my notes) ---- */
 +static uint32_t fx_test_trig_gen;
 +void rh_fx_set_enabled(int enabled) {
 +    if (!rh_ok) return;
@@ -17834,6 +18302,26 @@ index 9128c33a6..b3e5cef4d 100644
 +    } else {
 +        for (int f = 0; f < RH_FXF_N; f++)
 +            if (fx_ctx[f]) rh.fx_state(fx_ctx[f], fx_state_flags, ms);
++    }
++    ReleaseSRWLockExclusive(&lk);
++}
++int rh_fx_moments_on(void) {
++    return __atomic_load_n(&fx_moments, __ATOMIC_ACQUIRE) != 0;
++}
++void rh_fx_set_moments(int on) {
++    const int want = on != 0;
++    const int was = (int)__atomic_exchange_n(&fx_moments, want, __ATOMIC_ACQ_REL);
++    if (want == was || !rh_ok) return;
++    AcquireSRWLockExclusive(&lk);
++    if (!want) {
++        for (int s = 0; s < 2; s++) {
++            if (fx_active[RH_FXF_DS][s]) {
++                const RenHdSideSample g = fx_game_sample(s);
++                feed_family(RH_FXF_DS, s, g.amp_low, g.freq_low, g.amp_high, g.freq_high);
++                fx_active[RH_FXF_DS][s] = 0;
++            }
++        }
++        rh_touch_reset_all_locked();
 +    }
 +    ReleaseSRWLockExclusive(&lk);
 +}
@@ -18110,7 +18598,7 @@ index 9128c33a6..b3e5cef4d 100644
  
  void rh_shutdown(void) {
      if (!rh_ok) return;
-@@ -1252,4 +3185,15 @@ void rh_shutdown(void) {
+@@ -1252,4 +3211,15 @@ void rh_shutdown(void) {
      ReleaseSRWLockExclusive(&life);
      for (int i = 0; i < RH_PADS; i++)
          if (pads[i].pad) rh_pad_close(pads[i].pad);
@@ -18127,7 +18615,7 @@ index 9128c33a6..b3e5cef4d 100644
 +        if (drop[f]) rh.fx_destroy(drop[f]);
  }
 diff --git a/host/rumble_renhdrum.h b/host/rumble_renhdrum.h
-index 435b13da8..3477ac485 100644
+index 435b13da8..ed7c17f1f 100644
 --- a/host/rumble_renhdrum.h
 +++ b/host/rumble_renhdrum.h
 @@ -27,6 +27,8 @@ typedef struct {
@@ -18162,7 +18650,7 @@ index 435b13da8..3477ac485 100644
  
  /* A DualSense on a cable: its four-channel sound card (the pad's own where the system says, else found by its name),
     one stream a pad, several pads at once. The controller speaker follows the first (rh_usb_owner) */
-@@ -77,18 +93,66 @@ int rh_usb_token_of(const void *pad);
+@@ -77,18 +93,68 @@ int rh_usb_token_of(const void *pad);
  void rh_bt_jack(const void *pad, int plugged);
  void rh_bt_speaker_write(const float *mono, int frames);
  
@@ -18198,8 +18686,10 @@ index 435b13da8..3477ac485 100644
  int rh_switch2_poll(void *pad, int64_t now, uint8_t report[64]);   /* a Switch 2 Pro's HD Rumble 2 report 0x02 */
 +int rh_joycon2_poll(void *pad, int64_t now, int right, uint8_t report[34]);   /* side byte + Joy-Con 2's 33-byte packet */
 +
-+/* Synthesized effects (renhdrum_fx_*): mixed into every active pad family when Effects is on. */
++/* Synthesized effects (renhdrum_fx_*, my notes): mixed into every active pad family when Effects is on. */
 +void rh_fx_set_enabled(int enabled);
++void rh_fx_set_moments(int on);
++int rh_fx_moments_on(void);
 +void rh_fx_play(uint32_t kind, float strength, float pan, float front);
 +void rh_fx_play_curated(uint32_t kind, float strength, float pan);
 +void rh_fx_loop(uint32_t loop_kind, float level, float pan);
@@ -18629,7 +19119,7 @@ index e5e0c085c..c16f8ede8 100644
         "]\ntype = \"button\"\nlabel = \"Test microphone\"\n"]
  why = "system/audio declares the gain (0-400 by 10, saved) and the test (a button, nothing saved) on the Audio tab"
 +
-+# (controller speaker feel and per-sound leveling)
++# (my notes: controller speaker feel and per-sound leveling)
 +[[rule]]
 +file = "host/pad_speaker.c"
 +has = ['#include "pad_feel.h"', "pad_feel(&feel,", "HOS_PAD_SPEAKER_FEEL", "pad_level_db("]
@@ -18653,10 +19143,10 @@ index 0a1c6379e..5a32475ac 100644
      return buttons;
  }
 diff --git a/host/tests/pads/speaker.c b/host/tests/pads/speaker.c
-index c7d742ca7..ac16cfe1b 100644
+index c7d742ca7..9b2b660f3 100644
 --- a/host/tests/pads/speaker.c
 +++ b/host/tests/pads/speaker.c
-@@ -18,14 +18,44 @@ static int menu_volume = -1, menu_sync = -1000;
+@@ -18,14 +18,46 @@ static int menu_volume = -1, menu_sync = -1000;
  static int menu_headphones = -1, menu_headphone_volume = -1;
  /* the mods' routes (game.h game_pad_route_mode and _rumble): 1 to 12 as the controller-speaker mod's rows' defaults
     make them, the rest standing nowhere */
@@ -18692,6 +19182,8 @@ index c7d742ca7..ac16cfe1b 100644
 +int game_pad_route_touch_needs_rumble(int route) { CHECK(route >= 1 && route <= 64); return route_touch_needs_rumble[route]; }
 +int game_pad_route_touch_length(int route) { CHECK(route >= 1 && route <= 64); return route_touch_length[route]; }
 +int rh_touch_enabled(void) { return 0; }
++static int test_moments_on = 1;
++int rh_fx_moments_on(void) { return test_moments_on; }
 +static int test_rumble_has, test_game_rumble_has;
 +static int64_t test_rumble_from, test_rumble_to, test_game_rumble_from, test_game_rumble_to;
 +int rh_rumble_near(int64_t from_ns, int64_t to_ns) {
@@ -18703,7 +19195,7 @@ index c7d742ca7..ac16cfe1b 100644
  static int pad_headphones = -1;   /* (what the made-up pad's report says: -1 nothing) */
  int hos_sdl_pad_headphones(void *pad) { (void)pad; return pad_headphones; }
  static int card_guessed;   /* (several cards and no way to tell the pad's) */
-@@ -102,6 +132,16 @@ const LsSettings *game_settings(void) {
+@@ -102,6 +134,16 @@ const LsSettings *game_settings(void) {
  #ifndef _WIN32
  void Sleep(DWORD ms) { (void)ms; }   /* (host/posix's in the game) */
  #endif
@@ -18720,7 +19212,7 @@ index c7d742ca7..ac16cfe1b 100644
  
  static float out[4800 * 4], in[4800];
  static void play(int frames) { CHECK(pull); memset(out, 0x55, sizeof out); pull(NULL, (uint8_t *)out, frames * 4 * (int)sizeof(float)); }
-@@ -155,6 +195,49 @@ int main(int argc, char **argv) {
+@@ -155,6 +197,49 @@ int main(int argc, char **argv) {
          CHECK(ring_fill() < 1200 && ring_fill() > 900);
          return 0;
      }
@@ -18770,7 +19262,7 @@ index c7d742ca7..ac16cfe1b 100644
      if (!strcmp(argv[1], "bluetooth")) {   /* (a DualSense not on a cable: RenHDrum's reports carry the sounds) */
          menu_volume = 50;
          hos_pad_speaker_pad(&pad_a, 0);
-@@ -165,14 +248,24 @@ int main(int argc, char **argv) {
+@@ -165,14 +250,24 @@ int main(int argc, char **argv) {
          float mono[600];
          for (int i = 0; i < 600; i++) mono[i] = 0.25f;
          hos_pad_speaker_write(mono, 600);
@@ -18797,7 +19289,7 @@ index c7d742ca7..ac16cfe1b 100644
          menu_volume = 50;
          hos_pad_speaker_pad(&pad_a, 0);
          InterlockedExchange(&test_left, 0);
-@@ -211,6 +304,229 @@ int main(int argc, char **argv) {
+@@ -211,6 +306,279 @@ int main(int argc, char **argv) {
          CHECK(!hos_pad_speaker_active() && !hos_pad_speaker_headphones_all());
          return 0;
      }
@@ -18892,7 +19384,57 @@ index c7d742ca7..ac16cfe1b 100644
 +                CHECK(hos_pad_speaker_gate(2, t, t, &g) == 0.0f);
 +            }
 +        }
-+        puts("pad speaker: moments (needs rumble opens, needs rumble stays shut, burst rests) passed");
++
++        /* Game moments off: even routes without needsRumble wait for real game rumble (synthetic rumble ignored) */
++        {
++            route_mode[3] = HOS_PAD_SPEAKER_BOTH;
++            route_needs_rumble[3] = 0;
++            route_burst[3] = 0;
++            hos_pad_speaker_pad(NULL, 0);
++
++            test_moments_on = 0;
++            const int64_t t4 = 20000000000LL;
++            test_rumble_has = 1;
++            test_rumble_from = t4;
++            test_rumble_to = t4;
++            test_game_rumble_has = 0;
++            HosPadGate g = {0};
++            CHECK(hos_pad_speaker_gate(3, t4, t4, &g) == 0.0f);
++            CHECK(g.state == HOS_PAD_GATE_WAIT);
++            CHECK(hos_pad_speaker_gate(3, t4, t4 + 150000000LL, &g) == 0.0f);
++            CHECK(g.state == HOS_PAD_GATE_SHUT);
++
++            /* Real game rumble opens it with the 5 ms fade-in */
++            const int64_t t5 = 21000000000LL;
++            test_game_rumble_has = 1;
++            test_game_rumble_from = t5 + 50000000LL;
++            test_game_rumble_to = t5 + 50000000LL;
++            HosPadGate g2 = {0};
++            CHECK(hos_pad_speaker_gate(3, t5, t5, &g2) == 0.0f);
++            CHECK(g2.state == HOS_PAD_GATE_WAIT);
++            CHECK(hos_pad_speaker_gate(3, t5, t5 + 50000000LL, &g2) == 0.0f);
++            CHECK(fabsf(hos_pad_speaker_gate(3, t5, t5 + 52500000LL, &g2) - 0.5f) < 1e-5f);
++            CHECK(hos_pad_speaker_gate(3, t5, t5 + 55000000LL, &g2) == 1.0f);
++
++            /* needsRumble route also requires real game rumble when Game moments is off */
++            const int64_t t6 = 22000000000LL;
++            test_rumble_from = t6;
++            test_rumble_to = t6;
++            test_game_rumble_has = 0;
++            HosPadGate g3 = {0};
++            CHECK(hos_pad_speaker_gate(1, t6, t6, &g3) == 0.0f);
++            CHECK(hos_pad_speaker_gate(1, t6, t6 + 150000000LL, &g3) == 0.0f);
++            CHECK(g3.state == HOS_PAD_GATE_SHUT);
++
++            /* Turning Game moments back on restores immediate open for needsRumble=0 */
++            test_moments_on = 1;
++            test_rumble_has = 0;
++            test_game_rumble_has = 0;
++            HosPadGate g4 = {0};
++            CHECK(hos_pad_speaker_gate(3, 23000000000LL, 23000000000LL, &g4) == 1.0f);
++            CHECK(g4.state == HOS_PAD_GATE_OPEN);
++        }
++        puts("pad speaker: moments (needs rumble opens, needs rumble stays shut, burst rests, game moments off) passed");
 +        return 0;
 +    }
 +    if (!strcmp(argv[1], "follow")) {   /* followRumble gate: opens on game rumble, holds 350 ms, fades 150 ms */
@@ -19027,7 +19569,7 @@ index c7d742ca7..ac16cfe1b 100644
      if (!strcmp(argv[1], "off")) {   /* HOS_PAD_SPEAKER=0 */
          hos_pad_speaker_pad(&pad_a, 1);
          CHECK(!opened && !reports && !hos_pad_speaker_active());
-@@ -248,11 +564,14 @@ int main(int argc, char **argv) {
+@@ -248,11 +616,14 @@ int main(int argc, char **argv) {
          menu_volume = 30; second(); hos_pad_speaker_pad(&pad_a, 1);
          CHECK(opened == 1 && reports == 1 && test_left > 0);   /* a tone at the new volume (ours: the pad's own stays at its top) */
          InterlockedExchange(&test_left, 0);
@@ -19046,7 +19588,7 @@ index c7d742ca7..ac16cfe1b 100644
          menu_volume = 900; second(); hos_pad_speaker_pad(&pad_a, 1); InterlockedExchange(&test_left, 0);
          CHECK(volume == 200);
          route_mode[4] = 0; second(); hos_pad_speaker_pad(&pad_a, 1);
-@@ -351,13 +670,24 @@ int main(int argc, char **argv) {
+@@ -351,13 +722,24 @@ int main(int argc, char **argv) {
      CHECK(peak(0, 240) > 0.05f);
      for (int k = 0; k < 40; k++) tone(1000, 0.25f, 240), play(240);
      for (int i = 0; i < 240; i++) CHECK(out[i * 4 + 1] == out[i * 4] && out[i * 4 + 2] == 0 && out[i * 4 + 3] == 0);
@@ -19073,7 +19615,7 @@ index c7d742ca7..ac16cfe1b 100644
  
      /* far too loud: turned down to under full scale as a whole, never cut flat (no run of samples at the top) */
      for (int k = 0; k < 40; k++) tone(1000, 3.0f, 240), play(240);
-@@ -370,7 +700,7 @@ int main(int argc, char **argv) {
+@@ -370,7 +752,7 @@ int main(int argc, char **argv) {
      CHECK(flat == 0);
      /* and the gain comes back once it is quiet again (100 ms) */
      for (int k = 0; k < 120; k++) tone(1000, 0.25f, 240), play(240);
@@ -19082,7 +19624,7 @@ index c7d742ca7..ac16cfe1b 100644
  
      /* the two clocks apart by 0.2% either way: the ring stays near its 20 ms, nothing dropped, nothing runs dry */
      for (int dir = -1; dir <= 1; dir += 2) {
-@@ -462,6 +792,54 @@ int main(int argc, char **argv) {
+@@ -462,6 +844,54 @@ int main(int argc, char **argv) {
      InterlockedExchange((volatile LONG *)&ring_r, ring_w), InterlockedExchange(&primed, 0);
      for (int k = 0; k < 40; k++) tone(60, 0.25f, 240), play(240);
      CHECK(peak(0, 240) > 0.2f);   /* (60 Hz: headphones play it, at the mixer's own level) */
@@ -19298,11 +19840,11 @@ index 000000000..cc9ba20bd
 +}
 diff --git a/host/tests/rumble/pad_touch.c b/host/tests/rumble/pad_touch.c
 new file mode 100644
-index 000000000..ce9387b05
+index 000000000..6b0048b70
 --- /dev/null
 +++ b/host/tests/rumble/pad_touch.c
-@@ -0,0 +1,610 @@
-+/* (longshot) Unit tests for host/pad_touch.h: sound-shaped haptics event ring and per-DualSense reader. */
+@@ -0,0 +1,693 @@
++/* (longshot, my notes) Unit tests for host/pad_touch.h: sound-shaped haptics event ring and per-DualSense reader. */
 +#include <math.h>
 +#include <stdint.h>
 +#include <stdio.h>
@@ -19326,6 +19868,8 @@ index 000000000..ce9387b05
 +    float pushed[8192];
 +    int pushed_cap;
 +    int on_hit_calls;
++    int on_trigger_calls;
++    uint8_t last_trigger_side;
 +    int spk_ok;
 +    int spk_primed;
 +    uint32_t spk_r;
@@ -19379,6 +19923,13 @@ index 000000000..ce9387b05
 +    m->last_lead_ms = lead_ms;
 +}
 +
++static void mock_on_trigger(void *user, uint8_t trigger_side, const PadTrigShape *shape, int64_t now_ns) {
++    MockDsp *m = (MockDsp *)user;
++    (void)shape; (void)now_ns;
++    m->on_trigger_calls++;
++    m->last_trigger_side = trigger_side;
++}
++
 +static void mock_init(MockDsp *m) {
 +    memset(m, 0, sizeof *m);
 +    m->pushed_cap = (int)(sizeof m->pushed / sizeof m->pushed[0]);
@@ -19392,7 +19943,9 @@ index 000000000..ce9387b05
 +        .game_rumble_near = mock_game_rumble_near,
 +        .speaker_pos = mock_spk_pos,
 +        .on_hit = mock_on_hit,
++        .on_trigger = mock_on_trigger,
 +        .user = m,
++        .trig_user = m,
 +    };
 +    return ops;
 +}
@@ -19895,6 +20448,77 @@ index 000000000..ce9387b05
 +    puts("ok touch wading rests");
 +}
 +
++static void test_follow_only(void) {
++    PadTouchRing ring;
++    memset(&ring, 0, sizeof ring);
++    MockDsp dsp;
++    mock_init(&dsp);
++    PadTouchOps ops = mock_ops(&dsp);
++    ops.follow_only = 1;
++    PadTouchReader rd;
++    pad_touch_reader_init(&rd, 0);
++    fill_clip(13, 0xEEEEu, 2000, 1); /* pcm[i] = i */
++
++    /* 1. Game silent: 0 hits, but trigger still runs once; dropped at 150 ms. */
++    g_rumble_has = 0;
++    const int64_t t0 = 5000000000LL;
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t0);
++    PadTouchEvent ev1 = make_start(13, 21, 400, -12, 0, 1.0f, t0);
++    ev1.touch_trigger = PAD_TOUCH_TRIG_L2;
++    pad_touch_ring_push(&ring, &ev1);
++
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t0);
++    CHECK(dsp.hit_calls == 0);
++    CHECK(dsp.on_trigger_calls == 1);
++    CHECK(dsp.last_trigger_side == PAD_TOUCH_TRIG_L2);
++    CHECK(pad_touch_reader_slot_in_use(&rd, 13));
++
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t0 + 149000000LL);
++    CHECK(dsp.hit_calls == 0);
++    CHECK(dsp.on_trigger_calls == 1);
++    CHECK(pad_touch_reader_slot_in_use(&rd, 13));
++
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t0 + 150000000LL);
++    CHECK(dsp.hit_calls == 0);
++    CHECK(dsp.on_trigger_calls == 1);
++    CHECK(!pad_touch_reader_slot_in_use(&rd, 13));
++
++    /* Late rumble after 150 ms drop must not resurrect it. */
++    g_rumble_has = 1;
++    g_rumble_from = t0 + 160000000LL;
++    g_rumble_to = t0 + 160000000LL;
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t0 + 160000000LL);
++    CHECK(dsp.hit_calls == 0);
++
++    /* 2. Rumble arrives late at 80 ms: 1 hit, fixed 0.0f, wait_ms PAD_TOUCH_FOLLOW_HIT_MS, starts from sample 0. */
++    mock_init(&dsp);
++    g_rumble_has = 0;
++    const int64_t t1 = 6000000000LL;
++    PadTouchEvent ev2 = make_start(13, 22, 400, -12, 0, 1.0f, t1);
++    ev2.touch_trigger = PAD_TOUCH_TRIG_R2;
++    pad_touch_ring_push(&ring, &ev2);
++
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t1 + 40000000LL);
++    CHECK(dsp.hit_calls == 0);
++    CHECK(dsp.on_trigger_calls == 1);
++    CHECK(dsp.last_trigger_side == PAD_TOUCH_TRIG_R2);
++
++    g_rumble_has = 1;
++    g_rumble_from = t1 + 80000000LL;
++    g_rumble_to = t1 + 80000000LL;
++    pad_touch_reader_step(&rd, &ring, g_clips, &dsp, &ops, 1, 256, t1 + 80000000LL);
++    CHECK(dsp.hit_calls == 1);
++    CHECK(dsp.last_fixed == 0.0f);
++    CHECK(dsp.last_wait_ms == PAD_TOUCH_FOLLOW_HIT_MS);
++    CHECK(dsp.on_trigger_calls == 1);
++    CHECK(dsp.total_pushed == 256 + PAD_TOUCH_PREFEED);
++    CHECK(fabsf(dsp.pushed[0] - 0.0f) < 1e-6f);
++    CHECK(fabsf(dsp.pushed[10] - (10.0f / 32768.0f)) < 1e-6f);
++
++    g_rumble_has = 0;
++    puts("ok touch follow only");
++}
++
 +int main(void) {
 +    test_hit_once_per_sound();
 +    test_feeds_ahead();
@@ -19910,15 +20534,16 @@ index 000000000..ce9387b05
 +    test_two_pads();
 +    test_length_cut();
 +    test_wading_rests();
++    test_follow_only();
 +    return 0;
 +}
 diff --git a/host/tests/rumble/rh_fx_mix.c b/host/tests/rumble/rh_fx_mix.c
 new file mode 100644
-index 000000000..93c103936
+index 000000000..ff1e4f801
 --- /dev/null
 +++ b/host/tests/rumble/rh_fx_mix.c
-@@ -0,0 +1,1588 @@
-+/* (longshot) Tests host/rh_fx_mix.h and host/rumble_renhdrum.c's renhdrum_fx_* wiring:
+@@ -0,0 +1,1660 @@
++/* (longshot, my notes) Tests host/rh_fx_mix.h and host/rumble_renhdrum.c's renhdrum_fx_* wiring:
 +   1) zero-fx passthrough matches raw game output identically;
 +   2) active fx mixes per-family and restores raw game values on completion;
 +   3) toggling Effects off ("rh_fx_set_enabled(0)") suspends fx and restores raw game values;
@@ -19933,6 +20558,8 @@ index 000000000..93c103936
 +static int64_t g_now_ns = 1000000000LL;
 +static int g_fx_create_count = 0;
 +static int g_fx_destroy_count = 0;
++static int g_fx_mix_calls = 0;
++static float g_touch_hit_fixed = -1.0f;
 +static int g_fx_active_sim = 0;
 +static int g_fx_hold_sim = 0;
 +static int g_fx_pulse_sim = 0;
@@ -20074,7 +20701,7 @@ index 000000000..93c103936
 +const PadTouchRing *hos_pad_touch_ring(void) { return NULL; }
 +const PadTouchClip *hos_pad_touch_clips(void) { return NULL; }
 +int32_t renhdrum_touch_look(const float *x, size_t n, RenHdcTouchInfo *out) { (void)x, (void)n; if (out) memset(out, 0, sizeof *out); return 0; }
-+int32_t renhdrum_dualsense_dsp_touch_hit(RenHdcDualSenseDsp *d, const RenHdcTouchInfo *i, int32_t w, float f) { (void)d, (void)i, (void)w, (void)f; return 0; }
++int32_t renhdrum_dualsense_dsp_touch_hit(RenHdcDualSenseDsp *d, const RenHdcTouchInfo *i, int32_t w, float f) { (void)d, (void)i, (void)w; g_touch_hit_fixed = f; return 0; }
 +int32_t renhdrum_dualsense_dsp_touch_push(RenHdcDualSenseDsp *d, int32_t id, const float *x, size_t n) { (void)d, (void)id, (void)x, (void)n; return 0; }
 +void renhdrum_dualsense_dsp_touch_reset(RenHdcDualSenseDsp *d) { (void)d; }
 +
@@ -20406,6 +21033,7 @@ index 000000000..93c103936
 +int32_t renhdrum_fx_mix(RenHdcFx *fx, uint32_t now_ms, const RenHdSideSample *gl, const RenHdSideSample *gr,
 +                        RenHdSideSample *ol, RenHdSideSample *or_) {
 +    (void)fx, (void)now_ms;
++    g_fx_mix_calls++;
 +    *ol = *gl;
 +    *or_ = *gr;
 +    if (g_fx_active_sim) {
@@ -21500,6 +22128,75 @@ index 000000000..93c103936
 +        rh_options(&def_opts);
 +    }
 +
++    /* 6x. Game moments switch (DualSense only): default on; off restores raw DualSense rumble at once, still calls
++       rh.fx_mix, keeps other pad families and triggers active, and sets follow_only=1 on rh_touch_ops while
++       rh_touch_cb_hit passes fixed through unchanged. */
++    {
++        assert(rh_fx_moments_on() == 1);
++        g_fx_active_sim = 0;
++        rh_fx_set_enabled(1);
++        rh_fx_state(0);
++        const float raw_m[4] = {0.2f, 160.0f, 0.05f, 320.0f};
++        rh_push(0, raw_m);
++        assert(fabsf(g_ds_last[0][0] - 0.2f) < 1e-6f);
++
++        /* Active fx on DualSense drops back to raw immediately when Game moments turns off */
++        rh_fx_play(RENHDRUM_FX_HIT_TAKEN, 1.0f, 0.0f, 0.0f);
++        assert(fabsf(g_ds_last[0][0] - 0.6f) < 1e-5f);
++        rh_fx_set_moments(0);
++        assert(rh_fx_moments_on() == 0);
++        assert(fabsf(g_ds_last[0][0] - 0.2f) < 1e-6f);
++
++        /* New fx still runs rh.fx_mix (for triggers) and other families, while DualSense stays at raw game rumble */
++        int jc_pad_m = 31;
++        g_jc_push_calls = 0;
++        assert(rh_pad_open_joycon2(&jc_pad_m, 0x2068) == 1);
++        g_fx_mix_calls = 0;
++        rh_fx_play(RENHDRUM_FX_HIT_TAKEN, 1.0f, 0.0f, 0.0f);
++        assert(g_fx_mix_calls > 0);
++        assert(fabsf(g_ds_last[0][0] - 0.2f) < 1e-6f);
++        assert(g_jc_push_calls > 0);
++        rh_pad_close(&jc_pad_m);
++
++        /* Triggers are not blocked when Game moments is off (release in one tick, shield knock in the next) */
++        RhGame aim_m = {1, 0, RENHDRUM_ITEM_NONE, -1, 0};
++        rh_fx_grab(1, 0.8f);
++        g_now_ns += 5000000LL;
++        rh_tick(g_now_ns, 0, -1.0f, 100, 100, 1);
++        rh_ds_triggers(&fake_pad, g_now_ns, 0, 0, 0, &aim_m);
++        assert(g_last_intent[0] == RENHDRUM_INTENT_CHARGE);
++        rh_fx_grab(0, 0.0f);
++        g_now_ns += 5000000LL;
++        rh_tick(g_now_ns, 0, -1.0f, 100, 100, 1);
++        rh_ds_triggers(&fake_pad, g_now_ns, 0, 0, 0, &aim_m);
++        assert(g_last_intent[0] == RENHDRUM_INTENT_NONE);
++        rh_fx_knock(0, 0.6f);
++        rh_ds_triggers(&fake_pad, g_now_ns, 0, 0, 0, &aim_m);
++        assert(g_last_intent[0] == RENHDRUM_INTENT_KNOCK);
++
++        /* While off: rh_touch_ops sets follow_only=1; rh_touch_cb_hit passes fixed through unchanged */
++        assert(rh_touch_ops(NULL, NULL).follow_only == 1);
++        RenHdcTouchInfo ti = {0};
++        g_touch_hit_fixed = -1.0f;
++        (void)rh_touch_cb_hit(NULL, &ti, 150, 0.5f);
++        assert(fabsf(g_touch_hit_fixed - 0.5f) < 1e-6f);
++
++        /* Back on: follow_only=0, touch_hit keeps fixed, and DualSense mixes fx again */
++        rh_fx_set_moments(1);
++        assert(rh_fx_moments_on() == 1);
++        assert(rh_touch_ops(NULL, NULL).follow_only == 0);
++        g_touch_hit_fixed = -1.0f;
++        (void)rh_touch_cb_hit(NULL, &ti, 150, 0.5f);
++        assert(fabsf(g_touch_hit_fixed - 0.5f) < 1e-6f);
++        g_now_ns += 5000000LL;
++        rh_tick(g_now_ns, 0, -1.0f, 100, 100, 1);
++        assert(fabsf(g_ds_last[0][0] - 0.6f) < 1e-5f);
++        g_fx_active_sim = 0;
++        g_now_ns += 5000000LL;
++        rh_tick(g_now_ns, 0, -1.0f, 100, 100, 1);
++        assert(fabsf(g_ds_last[0][0] - 0.2f) < 1e-6f);
++    }
++
 +    /* 7. Clean shutdown destroys all 5 RenHdcFx contexts */
 +    rh_shutdown();
 +    assert(g_fx_destroy_count == 5);
@@ -22031,7 +22728,7 @@ index 000000000..5a2eddc91
 --- /dev/null
 +++ b/host/tests/rumble/touch_trigger.c
 @@ -0,0 +1,781 @@
-+/* (longshot C) Tests sound-shaped DualSense adaptive trigger override in host/rumble_renhdrum.c
++/* (longshot, my notes C) Tests sound-shaped DualSense adaptive trigger override in host/rumble_renhdrum.c
 +   (host/touch_trigger.h + host/pad_touch.h):
 +   - shield short 5/8, shield long 8/8 then 40 Hz buzz, hammer replaces quake;
 +   - requires trigger held (>= 12/255), releases on trigger release / menu / quiet / suspend / fx off / dsp swap;
@@ -23561,26 +24258,32 @@ index ddedd84a6..14c320dcf 100644
          if (mode == VIB_MODE_AUTO && kind == VIB_PAD_DUALSENSE) {
              if (!rh) return VIB_SAY_MOTORS;
 diff --git a/tests/repo/tests/renhdrum.rs b/tests/repo/tests/renhdrum.rs
-index 71db30ae5..796ca4eea 100644
+index 71db30ae5..056ea887d 100644
 --- a/tests/repo/tests/renhdrum.rs
 +++ b/tests/repo/tests/renhdrum.rs
-@@ -9,8 +9,8 @@ fn the_source_is_upstream_s_with_no_dependency() {
+@@ -9,13 +9,13 @@ fn the_source_is_upstream_s_with_no_dependency() {
          assert!(root().join("third_party/renhdrum").join(f).is_file(), "{f}");
      }
      let note = read("third_party/renhdrum/PROVENANCE.md");
 -    assert!(note.contains("upstream: https://github.com/trzz1214/RenHDrum/archive/refs/tags/v0.8.0.tar.gz"));
 -    assert!(regex::Regex::new(r"\nupstream-sha256: [0-9a-f]{64}\n").unwrap().is_match(&note));
-+    // (0.9.0 has no release archive yet: its commit is named, and the archive with its SHA-256 at the release)
-+    assert!(note.contains("upstream-commit: d3c237791c9bbc710d6b0f795c95260a7f79ca4a"));
++    // (0.9.2 has no release archive yet: its commit is named, and the archive with its SHA-256 at the release)
++    assert!(note.contains("upstream-commit: 4c3bc2c2330849c61f1bc0d02c3fe2286cebc2ea"));
      for label in ["RENHDRUM_SPK_LABEL", "RENHDRUM_MOTOR_LABEL", "RENHDRUM_TRI_LABEL"] {
          assert!(note.contains(label), "{label}");
      }
+     assert!(
+-        regex::Regex::new(r"(?m)^\[dependencies\]\n\s*(^\[|\z)")
++        regex::Regex::new(r"(?m)^\[dependencies\]\n(?:[ \t]*(?:#[^\n]*)?\n)*[ \t]*(?:\[|\z)")
+             .unwrap()
+             .is_match(&read("third_party/renhdrum/Cargo.toml")),
+         "RenHDrum gained a dependency: add it to game/crates/renhdrum/Cargo.toml and review its licence"
 @@ -52,7 +52,7 @@ fn the_game_builds_it_over_its_own_libopus() {
  #[test]
  fn the_host_calls_what_the_header_declares_and_the_crate_defines() {
      let header = read("third_party/renhdrum/include/renhdrum.h");
 -    assert!(header.contains("#define RENHDRUM_VERSION 0x000800"));
-+    assert!(header.contains("#define RENHDRUM_VERSION 0x000900"));
++    assert!(header.contains("#define RENHDRUM_VERSION 0x000902"));
      let module = read("host/rumble_renhdrum.c");
      assert!(module.contains("#include \"../third_party/renhdrum/include/renhdrum.h\""));
      let bound: Vec<String> = regex::Regex::new(r"(?m)^\s*X\([^,]+, (\w+), \(")

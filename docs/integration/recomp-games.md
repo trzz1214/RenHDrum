@@ -1,6 +1,6 @@
 # Static Recompilation Games HD Rumble Integration Guide
 
-This guide explains how I integrate `renhdrum.dll` (`0.9.1`) into C and C++ static recompilation runtimes on Windows (plus notes on Linux via `renhdrum_posix.h`) using SDL3 (or SDL2) to deliver HD Rumble across every controller family supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
+This guide explains how I integrate `renhdrum.dll` (`0.9.2`) into C and C++ static recompilation runtimes on Windows (plus notes on Linux via `renhdrum_posix.h`) using SDL3 (or SDL2) to deliver HD Rumble across every controller family supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
 
 > [!NOTE]
 > **Supported controllers** ([full table](../../README.md#supported-controllers)):
@@ -26,16 +26,16 @@ Eight checks I run before shipping any recomp integration. They come from real P
 
 ---
 
-## 1. What You Need (`renhdrum.dll` 0.9.1 and Header)
+## 1. What You Need (`renhdrum.dll` 0.9.2 and Header)
 
 To integrate RenHDrum into a C/C++ recomp runtime:
 
-- **`renhdrum.dll` (`0.9.1`)** placed directly beside the compiled game executable (Windows x64; on Linux see [linux-macos.md](linux-macos.md#recomp-c-bridge-on-linux)).
-- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000901`).
+- **`renhdrum.dll` (`0.9.2`)** placed directly beside the compiled game executable (Windows x64; on Linux see [linux-macos.md](linux-macos.md#recomp-c-bridge-on-linux)).
+- **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000902`).
 - Optional drop-in reference implementation:
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.c)
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.h`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.h)
-  - [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch) (Longshot, GPL-3.0-or-later), [`totk-reference.patch`](../../integrations/recomp-c/reference/totk-reference.patch) (`totk-pc-recomp`, MIT), [`dkb-reference.patch`](../../integrations/recomp-c/reference/dkb-reference.patch) (`dkb-pc-recomp`, GPL-3.0-or-later), and legacy [`recomp-c-reference.patch`](../../integrations/recomp-c/reference/recomp-c-reference.patch) (archived Hookshot `v2.2.0-rc.2`, GPL-3.0; Hookshot is no longer supported, use Longshot for Ocarina of Time). The bridge is the same across them; only the hook sites differ.
+  - [`integrations/recomp-c/reference/longshot-reference.patch`](../../integrations/recomp-c/reference/longshot-reference.patch) (Longshot, GPL-3.0-or-later), [`totk-reference.patch`](../../integrations/recomp-c/reference/totk-reference.patch) (`totk-pc-recomp` `v0.6.0`, MIT; earlier [`totk-0.5.1-reference.patch`](../../integrations/recomp-c/reference/totk-0.5.1-reference.patch) and [`totk-0.5.2-reference.patch`](../../integrations/recomp-c/reference/totk-0.5.2-reference.patch) kept as history), [`dkb-reference.patch`](../../integrations/recomp-c/reference/dkb-reference.patch) (`dkb-pc-recomp`, GPL-3.0-or-later), and legacy [`recomp-c-reference.patch`](../../integrations/recomp-c/reference/recomp-c-reference.patch) (archived Hookshot `v2.2.0-rc.2`, GPL-3.0; Hookshot is no longer supported, use Longshot for Ocarina of Time). The bridge is the same across them; only the hook sites differ.
 
 You do **not** need to link against `renhdrum.dll.lib` or `SDL3.lib` at compile time. The reference bridge resolves `renhdrum.dll` with `LoadLibraryExW` and resolves SDL3/SDL2 functions at runtime with `GetModuleHandleA` + `GetProcAddress`.
 
@@ -43,7 +43,7 @@ Your host does have to provide three small functions the bridge declares and cal
 
 With the bridge, call `rh_set_switch_gen(1)` for a Switch 1 title or `rh_set_switch_gen(2)` for a Switch 2 title **before** `rh_load()` (it sets `renhdrum_set_nx2_mode` to `0` or `2`). Switch 2 guest commands use audio-range amplitudes and frequencies; Switch 1 commands do not.
 
-**Coming from 0.5, 0.6, 0.7, 0.8, or 0.9.0?** See [UPGRADING.md](../../UPGRADING.md). When rebuilding, replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.9.1` header refuses an older DLL (`RENHDRUM_CHECK_ABI()` and `RENHDRUM_ABI_COMPATIBLE` check same major `v >> 16`, `DLL >= header`, and struct sizes). For `mkw-recomp`, see the [`0.5` to `0.7.2` bridge upgrade page](mkw-recomp-bridge-0.7-upgrade.md). For `Recompia`, see [adding RenHDrum to `Recompia`](recompia-changes.md).
+**Coming from 0.5, 0.6, 0.7, 0.8, 0.9.0, or 0.9.1?** See [UPGRADING.md](../../UPGRADING.md). When rebuilding, replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.9.2` header refuses an older DLL (`RENHDRUM_CHECK_ABI()` and `RENHDRUM_ABI_COMPATIBLE` check same major `v >> 16`, `DLL >= header`, and struct sizes). For `mkw-recomp`, see the [`0.5` to `0.7.2` bridge upgrade page](mkw-recomp-bridge-0.7-upgrade.md). For `Recompia`, see [adding RenHDrum to `Recompia`](recompia-changes.md).
 
 ---
 
@@ -111,7 +111,7 @@ if (rh_vibration(dev, v[0], v[1], v[2], v[3])) {
 rumble_map(v, amp[dev]);
 ```
 
-`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` when **at least one** connected pad is handled by RenHDrum (`0` only when none is; this behavior started in `0.8.1` and is kept in `0.9.1`). Multi-pad hosts that may have an unclaimed secondary pad should call `rh_vibration_for(pad, ...)` per pad and skip standard rumble only for pads that return `1`, so unclaimed pads keep their fallback rumble.
+`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` when **at least one** connected pad is handled by RenHDrum (`0` only when none is; this behavior started in `0.8.1` and is kept in `0.9.2`). Multi-pad hosts that may have an unclaimed secondary pad should call `rh_vibration_for(pad, ...)` per pad and skip standard rumble only for pads that return `1`, so unclaimed pads keep their fallback rumble.
 
 Also wire:
 - `PermitVibration(bool)` → `rh_permit((int)ARG(0))` (pushes neutral `(0.0f, 160.0f, 0.0f, 320.0f)` to both sides when `0`).
@@ -263,7 +263,7 @@ When building from source:
 Before considering an integration complete, verify every case below (using mock DLL tests for automated CI plus hardware checks where available):
 
 - [ ] **Missing DLL**: Removing `renhdrum.dll` falls back to host rumble with zero crashes.
-- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.9.0` under a `0.9.1` header) or one missing `renhdrum_version` is rejected by `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE` and unloaded (`FreeLibrary`).
+- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.9.1` under a `0.9.2` header) or one missing `renhdrum_version` is rejected by `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE` and unloaded (`FreeLibrary`).
 - [ ] **Missing optional exports**: A mock DLL lacking `renhdrum_valve_grip_*` or `renhdrum_xbox_rumble_*` leaves only that controller unclaimed while Pro/DualSense still work.
 - [ ] **Controls menu & INI**: `"HD Rumble"` appears directly above `"Rumble strength"`, defaults to on, locks `"Rumble strength"` to `"-"`, preserves saved `rumble_strength` in INI, and updates `rh_status_line()`.
 - [ ] **Runtime toggle**: Turning HD Rumble off mid-session detaches engines and restores host rumble; turning it back on re-attaches connected pads.
@@ -373,7 +373,7 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 ---
 
-## 12. What the Shared Bridge Has Now (`0.9.1`)
+## 12. What the Shared Bridge Has Now (`0.9.2`)
 
 [`integrations/recomp-c/bridge`](../../integrations/recomp-c/bridge/) is the generic bridge, so every host that copies it gets the following. Host hook sites do not change; the new parts are inside the bridge and load optionally when the core supports them.
 
@@ -390,7 +390,7 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 The effects are mixed into the same sample stream as the game's rumble, so every controller family gets them without per-pad code in the host. The game-specific part (which effect for which event, for example rain or landing) stays in the host.
 
-Reference build change pages: [Mario Kart World `0.1.29-renhdrum.3` + RenHDrum `0.9.1`](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc4-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.1`](brontide-ns2-1.8.0-changes.md). Earlier history: [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
+Reference build change pages: [Longshot `4.3.1` + RenHDrum `0.9.2`](longshot-4.3.1-renhdrum-0.9.2-changes.md), [`totk-pc-recomp` `0.6.0` + RenHDrum `0.9.2`](totk-0.6.0-renhdrum-0.9.2-changes.md), [Mario Kart World `0.1.29-renhdrum.3` + RenHDrum `0.9.1`](mkw-0.1.29-renhdrum-0.9.1-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.1`](brontide-ns2-1.8.0-changes.md). Earlier history: [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc4-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
 
 ---
 

@@ -2,6 +2,8 @@
 
 Start here if you are adding RenHDrum to an emulator or recompiled PC port for the first time. Everything loads at runtime from `renhdrum.dll` on Windows (`librenhdrum.so` on Linux `x86_64` and `arm64`, `librenhdrum.dylib` on macOS `arm64`, Tier 2) with [`include/renhdrum.h`](../../include/renhdrum.h) and no extra runtime dependencies.
 
+Rust projects can use the [`renhdrum` crate](https://crates.io/crates/renhdrum) directly; see [Using RenHDrum from a Rust Host](rust-host.md).
+
 ## What I provide
 
 | Piece | Where | Purpose |
@@ -10,12 +12,12 @@ Start here if you are adding RenHDrum to an emulator or recompiled PC port for t
 | Drop-in C bridge | [`integrations/recomp-c/bridge/`](../../integrations/recomp-c/bridge/) | Dynamic DLL + SDL loader, worker threads, 5-pad routing, `renhdrum.ini`. |
 | Host samples & patches | [`integrations/qt/`](../../integrations/qt/), [`integrations/sdl3/`](../../integrations/sdl3/sdl3-patches/), [`examples/`](../../examples/) | Qt settings widget, SDL3 Switch Pro / Pro 2 patches, C and C# samples. |
 | Core settings table | `renhdrum_options()`, `RenHdcStore`, [`ui-guidelines.md`](ui-guidelines.md) | One key/label/default table so hosts do not hand-code rumble pages. |
-| Reference game patches | [`integrations/recomp-c/reference/`](../../integrations/recomp-c/reference/) | Working patches for Longshot (OoT), totk-pc-recomp (`0.5.1` and `0.5.2`), and dkb-pc-recomp. |
-| Current reference builds | [Mario Kart World `0.1.29-renhdrum.3` (`0.9.1`)](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Brontide-NS2 `1.8.0` (`0.9.1`)](brontide-ns2-1.8.0-changes.md), [Longshot `4.3.1` (`0.9.0`)](longshot-4.3.1-renhdrum-0.9.0-changes.md), [totk-pc-recomp `0.6.0-rc4` (`0.9.0`)](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md) | What each reference build changes, with files, commits, and per-controller status. |
-| Earlier reference builds (kept as history) | [Brontide-NS2 1.7.0](brontide-ns2-1.7.0-changes.md), [Longshot 4.1.0](longshot-4.1.0-changes.md), [totk-pc-recomp 0.6.0-rc2](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [totk-pc-recomp 0.5.2](totk-recomp-0.5.2-renhdrum.1-changes.md), [SpaceAnimalsRecomp 1.3.1 (Star Fox)](starfox-spaceanimals-1.3.1-renhdrum-changes.md) | What each earlier build changes, feature by feature, with files and commits. |
-| Host template + checker | [`host-template`](../../integrations/recomp-c/host-template/README.md), [`check-host.py`](../../tools/check-host.py), [`check-host-action.yml`](check-host-action.yml) | A ~65-line host layer, a validator that compares your bridge copy with `MANIFEST.json` (check only, never patches), and a sample GitHub Action. |
+| Reference game patches | [`integrations/recomp-c/reference/`](../../integrations/recomp-c/reference/) | Working patches for Longshot (`4.3.1`), totk-pc-recomp (`0.5.1`, `0.5.2`, and `0.6.0`), and dkb-pc-recomp. |
+| Current reference builds | [Longshot `4.3.1` (`0.9.2`)](longshot-4.3.1-renhdrum-0.9.2-changes.md), [totk-pc-recomp `0.6.0` (`0.9.2`)](totk-0.6.0-renhdrum-0.9.2-changes.md), [Mario Kart World `0.1.29-renhdrum.3` (`0.9.1`)](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Brontide-NS2 `1.8.0` (`0.9.1`)](brontide-ns2-1.8.0-changes.md) | What each reference build changes, with files, commits, and per-controller status. |
+| Earlier reference builds (kept as history) | [Longshot `4.3.1` (`0.9.0`)](longshot-4.3.1-renhdrum-0.9.0-changes.md), [totk-pc-recomp `0.6.0-rc4` (`0.9.0`)](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), [Brontide-NS2 1.7.0](brontide-ns2-1.7.0-changes.md), [Longshot 4.1.0](longshot-4.1.0-changes.md), [totk-pc-recomp 0.6.0-rc2](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [totk-pc-recomp 0.5.2](totk-recomp-0.5.2-renhdrum.1-changes.md), [SpaceAnimalsRecomp 1.3.1 (Star Fox)](starfox-spaceanimals-1.3.1-renhdrum-changes.md) | What each earlier build changes, feature by feature, with files and commits. |
+| Host template + checker | [`host-template`](../../integrations/recomp-c/host-template/README.md), [`check-host.py`](../../tools/check-host.py), [`check-host-action.yml`](check-host-action.yml) | A ~65-line host layer, a validator that compares your bridge copy with `MANIFEST.json` and checks release packages (`--package`) and host source (`--source`) — check only, never patches — and a sample GitHub Action. |
 | Player bug report | [`renhdrum-doctor`](../../tools/renhdrum-doctor/README.md) | Writes a privacy-safe report (`renhdrum_report_write` + SDL view) for the issue form. |
-| Host integration checklist | [`checklist.md`](checklist.md) | The nine rules every host must follow: DLL loading, ABI check, opt-in hints, trigger ownership, speaker gating, shutdown. |
+| Host integration checklist | [`checklist.md`](checklist.md) | The eleven rules every host must follow: DLL loading, ABI check, opt-in hints, trigger ownership, speaker gating, shutdown, patched SDL3, DualSense Game moments. |
 | Hosts summary | [`hosts-summary.md`](hosts-summary.md) | One-page table of every known integration: status, RenHDrum version, how to enable, limits, and links to each `*-changes.md` page. |
 
 ## What comes built in (you don't have to write it)
@@ -38,12 +40,13 @@ Start here if you are adding RenHDrum to an emulator or recompiled PC port for t
 
 For exact function signatures and DLL compatibility rules, see the [C ABI Reference](c-abi-reference.md).
 
-## Upgrading an existing host to 0.9.1
+## Upgrading an existing host to 0.9.2
 
-The full step-by-step guide for `0.5.x`, `0.6.x`, `0.7.x`, `0.8.x`, and `0.9.0` hosts is in [UPGRADING.md](../../UPGRADING.md). The compatibility rules are in [Which DLL Works with Which Host](c-abi-reference.md#which-dll-works-with-which-host).
+The full step-by-step guide for `0.5.x`, `0.6.x`, `0.7.x`, `0.8.x`, `0.9.0`, and `0.9.1` hosts is in [UPGRADING.md](../../UPGRADING.md). The compatibility rules are in [Which DLL Works with Which Host](c-abi-reference.md#which-dll-works-with-which-host).
 
-| Host built with | What to do for `0.9.1` |
+| Host built with | What to do for `0.9.2` |
 |---|---|
+| `0.9.1` | DLL swap works (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header). Pull the updated `renhdrum_recomp_bridge.c` and rebuild to fix the DualSense audio loss bug. |
 | `0.9.0` | DLL swap works (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header). Pull the updated shared `recomp-c` bridge if you use `trigger_strength` / `trigger_sensitivity` (previously ignored). |
 | `0.8.x` (`0.8.0` / `0.8.1`) | DLL swap works (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header). Zero-init `RenHdcConfig` (byte 47 is now `xbox_trigger_rumble_off`). Rebuild to pick up `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `RENHDRUM_CHECK_ABI()`, and the new APIs. |
 | `0.7.x` (`dkb-pc-recomp` `v0.5.5+`, `totk-pc-recomp` `rh070`, Longshot `rh3`) | DLL swap works; zero-init `RenHdcConfig`. Note the `0.7.2` halved speaker volume (if coming from `0.7.0`/`0.7.1`) and `0.8.0` Mode 2 curve update. Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer. |

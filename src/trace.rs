@@ -1,3 +1,5 @@
+//! Optional CSV recording of game samples and controller output, for debugging. Off unless a flag file turns it on.
+
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};

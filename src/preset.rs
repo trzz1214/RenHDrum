@@ -1,3 +1,5 @@
+//! Ready-made HD Rumble presets: apply one to a configuration, or find out which one a configuration matches.
+
 use crate::settings::RumbleConfigController;
 
 #[repr(C)]

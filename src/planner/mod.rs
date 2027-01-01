@@ -1,3 +1,5 @@
+//! Plans AM/FM packets, which carry several vibration samples in one packet, and builds the test sequences used to measure them.
+
 pub mod amfm_measure;
 pub mod amfm_planner;
 

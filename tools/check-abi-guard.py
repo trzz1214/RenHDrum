@@ -468,7 +468,7 @@ uint32_t renhdrum_version(void);
         (
             "allowlisted constant + version/count bump + additions + whitespace/comments",
             base_src.replace("0x000801", "0x000900")
-            .replace("25u", "35u")
+            .replace("25u", "40u")
             .replace("0xFF", "64 /* default */")
             .replace("} RenHdcSample;", "    bool extra;\n} RenHdcSample;")
             .replace(

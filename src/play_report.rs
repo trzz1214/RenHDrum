@@ -1,3 +1,5 @@
+//! Text lines for a host's own play log: performance, rumble and controller events. It only formats text; it writes no file and sends nothing.
+
 use crate::status::RumbleTransport;
 
 #[repr(C)]

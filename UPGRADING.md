@@ -1,6 +1,15 @@
-# Upgrading a RenHDrum host to 0.9.1
+# Upgrading a RenHDrum host to 0.9.2
 
 For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.h`) directly or through the `integrations/recomp-c` bridge.
+
+## 0.9.1 to 0.9.2
+
+- **DLL swap:** Works without rebuilding for existing calls (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, `DLL >= header`).
+- **Rebuild against the `0.9.2` header:** A host compiled with the `0.9.2` header requires a `0.9.2` DLL (older DLLs are rejected).
+- **Shared `recomp-c` bridge (audio loss fix):** Pull the updated `renhdrum_recomp_bridge.c` and rebuild. Earlier bridges asked the host to start SDL audio on every retry when a wired DualSense had no Windows speaker; after 256 retries (~21 minutes) SDL restarted audio and closed the game stream. Replacing only `renhdrum.dll` does not fix this. The bridge also now mixes synthesized effects (`rh_fx_*`) in Xbox Direct mode and on Steam Controller 2026 grips.
+- **Moment rumble kinds and flag:** Five new one-shot kinds without repeat decay: `RENHDRUM_FX_MOMENT_CHARGE` (`35`), `RENHDRUM_FX_MOMENT_SPLASH` (`36`), `RENHDRUM_FX_MOMENT_CLOTH` (`37`), `RENHDRUM_FX_MOMENT_BLAST` (`38`), and `RENHDRUM_FX_MOMENT_FIRE` (`39`), raising `RENHDRUM_FX_KIND_COUNT` from `35` to `40`. OR `RENHDRUM_FX_MOMENT` (`0x100u`) into `kind` in `renhdrum_fx_play` or `renhdrum_fx_play_curated` to skip front/back attenuation (always active for kinds `35` and above). Unflagged legacy kinds `0..34` are unchanged.
+- **Xbox and Flydigi high band:** `RENHDRUM_FAMILY_XBOX` and `RENHDRUM_FAMILY_FLYDIGI` now keep the high band only for moment one-shots (`RENHDRUM_FX_MOMENT` or kinds `35` and above). Unflagged legacy kinds `0..34`, continuous layers, and `renhdrum_fx_tone` still drop the high band.
+- **Rust hosts (`bundled-opus`):** Bundled Opus sources are now behind the `bundled-opus` Cargo feature (enabled by default, so existing builds do not change). Disable it with `default-features = false` only when linking your own libopus.
 
 ## 0.9.0 to 0.9.1
 
@@ -12,15 +21,16 @@ For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.
 
 ## At a glance: DLL swap vs. rebuild
 
-| Built against | DLL swap to `0.9.1`? | What you must do | Jump to |
+| Built against | DLL swap to `0.9.2`? | What you must do | Jump to |
 |---|---|---|---|
-| **`0.9.0`** | **Yes** (additive ABI) | Drop-in DLL replacement works. Rebuild with the `0.9.1` header/bridge only if you want the new racing-director exports or the fixed `trigger_strength` scaling in the shared bridge. | [0.9.0 to 0.9.1](#090-to-091) |
-| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.1` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
+| **`0.9.1`** | **Yes** (additive ABI) | Drop-in DLL replacement works. Pull the new `renhdrum_recomp_bridge.c` and rebuild to fix the DualSense audio loss bug. | [0.9.1 to 0.9.2](#091-to-092) |
+| **`0.9.0`** | **Yes** (additive ABI) | Drop-in DLL replacement works. Rebuild with the `0.9.2` header and bridge for the audio loss fix, racing-director exports, and fixed `trigger_strength` scaling. | [0.9.0 to 0.9.1](#090-to-091) |
+| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.2` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
 | **`0.6.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), look up `renhdrum_options` rows by `key` (shifted in `0.7.0`), and check Mode 2 feel (`0.7.1`/`0.8.0`) and speaker volume (`0.7.2`). Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer (`64`). | [From 0.6.x](#upgrading-a-renhdrum-host-from-06x-to-090) |
 | **`0.7.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), and check speaker volume (halved in `0.7.2`) and Mode 2 curve (`0.8.0`). Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer (`64`). | [From 0.7.x](#upgrading-a-renhdrum-host-from-07x-to-090) |
 | **`0.8.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47) and check the four newly classified devices in `renhdrum_device_classify()`. Rebuild for `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `RENHDRUM_CHECK_ABI()`, and the new APIs. | [From 0.8.x](#upgrading-a-renhdrum-host-from-08x-to-090) |
 
-> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.1` DLL loads in `0.6.x`–`0.9.0` hosts; a host rebuilt against the `0.9.1` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.x` DLL.
+> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.2` DLL loads in `0.6.x`–`0.9.1` hosts; a host rebuilt against the `0.9.2` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.x` DLL.
 
 ---
 

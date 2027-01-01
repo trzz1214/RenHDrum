@@ -1,4 +1,5 @@
 //! Synthesized effects core: produces a `RenHdSideSample` every 5 ms and mixes it with the game's HD Rumble.
+//!
 //! Passes A+B: core, grip / trigger routing, state flags, cooldowns, gate/settle, grab. No allocation in `mix`.
 
 pub mod kinds;
@@ -92,6 +93,7 @@ struct SettleSlot {
 struct Voice {
     active: bool,
     curated: bool,
+    moment: bool,
     id: u32,
     kind: usize,
     start: u32,
@@ -184,7 +186,7 @@ impl Default for Fx {
 }
 
 impl Fx {
-    /// `family`: `device::FAMILY_*` (Xbox and Flydigi drop the high band of fx).
+    /// `family`: `device::FAMILY_*` (Xbox and Flydigi drop the high band of fx except for moment one-shots).
     pub fn new(family: i32) -> Self {
         Self {
             voices: [Voice::default(); MAX_VOICES],
@@ -451,10 +453,13 @@ impl Fx {
         now_ms: u32,
         curated: bool,
     ) -> Result<u32, FxErr> {
-        let ki = kind as usize;
+        let flagged_moment = kind & FX_MOMENT != 0;
+        let base_kind = kind & !FX_MOMENT;
+        let ki = base_kind as usize;
         if ki >= FX_KIND_COUNT {
             return Err(FxErr::Invalid);
         }
+        let moment = flagged_moment || base_kind >= FX_MOMENT_CHARGE;
         self.refresh_tuning(now_ms);
         let (gain, ms) = (self.tuning.kind_gain[ki], self.tuning.kind_ms[ki]);
         if gain <= 0.0 {
@@ -462,7 +467,7 @@ impl Fx {
         }
         if self.hard_muted()
             || (!curated && self.suspended())
-            || (!curated && kind == FX_SWEEP && self.flags & STATE_HANDS_BUSY != 0)
+            || (!curated && base_kind == FX_SWEEP && self.flags & STATE_HANDS_BUSY != 0)
             || matches!(self.last_play[ki], Some(l) if now_ms.wrapping_sub(l) < kind_cooldown(ki))
         {
             return Err(FxErr::Dropped);
@@ -481,12 +486,14 @@ impl Fx {
             s *= f;
         }
         s *= gain;
-        if !curated && front > 0.2 && is_impact(kind) {
+        if !curated && front > 0.2 && is_impact(base_kind) {
             let g = side_gains(pan);
             self.enqueue_pulse(0, (s * front * g.0).min(1.0), now_ms);
             self.enqueue_pulse(1, (s * front * g.1).min(1.0), now_ms);
         }
-        s *= 0.5 + 0.5 * (-front).max(0.0);
+        if !moment {
+            s *= 0.5 + 0.5 * (-front).max(0.0);
+        }
         let slot = self
             .voices
             .iter()
@@ -500,6 +507,7 @@ impl Fx {
         self.voices[slot] = Voice {
             active: true,
             curated,
+            moment,
             id,
             kind: ki,
             start: now_ms,
@@ -712,6 +720,7 @@ impl Fx {
             }
         };
 
+        let drop_hi = self.family == FAMILY_XBOX;
         for v in self.voices.iter().filter(|v| v.active) {
             let vfade = if v.curated {
                 hard_fade
@@ -737,9 +746,12 @@ impl Fx {
             };
             let g = side_gains(pan);
             let (la, lf, ha, hf) = eval(v.kind, t as f32 / v.ms);
+            let keep_hi = !drop_hi || v.moment;
             for (i, gain) in [g.0, g.1].into_iter().enumerate() {
                 lo[i].add(la * v.strength * gain * vfade * ts, lf);
-                hi[i].add(ha * v.strength * gain * vfade * ts, hf);
+                if keep_hi {
+                    hi[i].add(ha * v.strength * gain * vfade * ts, hf);
+                }
             }
         }
         let duck_to = if any { 0.5 } else { 1.0 };
@@ -767,7 +779,9 @@ impl Fx {
             let lg = self.tuning.loop_gain[kind];
             for (i, gain) in [g.0, g.1].into_iter().enumerate() {
                 lo[i].add(la * gain * lg * self.duck * lfade * ts, lf);
-                hi[i].add(ha * gain * lg * self.duck * lfade * ts, hf);
+                if !drop_hi {
+                    hi[i].add(ha * gain * lg * self.duck * lfade * ts, hf);
+                }
             }
         }
 
@@ -804,9 +818,6 @@ impl Fx {
         }
 
         for i in 0..2 {
-            if self.family == FAMILY_XBOX {
-                hi[i] = Band::default();
-            }
             if self.flags & STATE_UNDERWATER != 0 {
                 lo[i].sum *= 1.2;
                 hi[i].sum *= 0.3;
@@ -1389,7 +1400,7 @@ mod tests {
 
     #[test]
     fn surface_kinds_energy_dominant_freq_and_duration() {
-        assert_eq!(FX_KIND_COUNT, 35);
+        assert_eq!(FX_KIND_COUNT, 40);
         assert_eq!(LOOP_COUNT, 9);
         // (kind, expected_dominant_is_hi, freq_min_hz, freq_max_hz) expected bands per surface kind.
         let cases: [(u32, bool, f32, f32); 9] = [
@@ -1599,5 +1610,153 @@ mod tests {
             }
         }
         assert!(active_ms > 100 && active_ms < 5000, "active_ms={active_ms}");
+    }
+
+    #[test]
+    fn moment_kinds_true_strength_flag_errors_and_no_repeat_decay() {
+        assert_eq!(FX_MOMENT, 0x100);
+        // Expected (kind, tier, t=0 low amp, t=0 high amp).
+        let cases: [(u32, Tier, f32, f32); 5] = [
+            (FX_MOMENT_CHARGE, Tier::T2, 0.005, 0.005),
+            (FX_MOMENT_SPLASH, Tier::T2, 0.22, 0.24),
+            (FX_MOMENT_CLOTH, Tier::T2, 0.32, 0.20),
+            (FX_MOMENT_BLAST, Tier::T3, 0.72, 0.32),
+            (FX_MOMENT_FIRE, Tier::T3, 0.78, 0.28),
+        ];
+        for (kind, tier, lo0, hi0) in cases {
+            assert_eq!(KINDS[kind as usize].tier, tier, "kind {kind} tier");
+            assert!(KINDS[kind as usize].no_repeat_decay, "kind {kind} repeat");
+            let mut fx = Fx::new(0);
+            fx.play(kind, 1.0, 0.0, 0.0, 0).unwrap();
+            assert!(fx.voices.iter().any(|v| v.active && v.moment));
+            let (l, r) = fx.mix(0, None, None);
+            assert!(
+                (l.amp_low - lo0).abs() < 1e-6 && (l.amp_high - hi0).abs() < 1e-6,
+                "kind {kind}: got ({}, {}), want ({lo0}, {hi0})",
+                l.amp_low,
+                l.amp_high
+            );
+            assert_eq!((l.amp_low, l.amp_high), (r.amp_low, r.amp_high));
+        }
+
+        // Front = 1.0 still keeps full strength for moment kinds.
+        let mut blast = Fx::new(0);
+        blast.play(FX_MOMENT_BLAST, 1.0, 0.0, 1.0, 0).unwrap();
+        assert!((blast.mix(0, None, None).0.amp_low - 0.72).abs() < 1e-6);
+
+        // Linear and DecayAm envelopes use segment-local time.
+        let (la, lf, _, _) = eval(FX_MOMENT_BLAST as usize, 70.0);
+        assert!((la - 0.72 * 0.5).abs() < 1e-6 && (lf - 115.0).abs() < 1e-4);
+        let expected_da = 0.17
+            * (1.0 - 17.5 / 300.0)
+            * (0.65 + 0.35 * (std::f32::consts::TAU * 17.5 / 70.0).sin());
+        let (cla, _, _, _) = eval(FX_MOMENT_CLOTH as usize, 107.5);
+        assert!(
+            (cla - expected_da).abs() < 1e-6,
+            "got {cla}, want {expected_da}"
+        );
+        // Hold stays level across the segment.
+        let (hlo, hflo, hla, hlf) = eval(FX_MOMENT_CHARGE as usize, 370.0);
+        assert!(
+            (hlo - 0.7).abs() < 1e-6
+                && (hflo - 160.0).abs() < 1e-4
+                && (hla - 0.7).abs() < 1e-6
+                && (hlf - 346.0).abs() < 1e-4,
+            "got ({hlo}, {hflo}, {hla}, {hlf})"
+        );
+
+        // TAP with FX_MOMENT at 0.175 matches unflagged TAP at 0.35 when front = 0.
+        let mut flagged = Fx::new(0);
+        let mut plain = Fx::new(0);
+        flagged
+            .play(FX_TAP | FX_MOMENT, 0.175, 0.0, 0.0, 0)
+            .unwrap();
+        plain.play(FX_TAP, 0.35, 0.0, 0.0, 0).unwrap();
+        for t in (0..=60).step_by(5) {
+            assert_eq!(flagged.mix(t, None, None), plain.mix(t, None, None));
+        }
+        let mut curated = Fx::new(0);
+        curated
+            .play_curated(FX_TAP | FX_MOMENT, 0.175, 0.0, 0)
+            .unwrap();
+        let mut plain_c = Fx::new(0);
+        plain_c.play_curated(FX_TAP, 0.35, 0.0, 0).unwrap();
+        assert_eq!(curated.mix(0, None, None), plain_c.mix(0, None, None));
+
+        // Unknown flag bits and out-of-range kinds are rejected.
+        let mut err_fx = Fx::new(0);
+        for bad in [
+            0x200 | FX_TAP,
+            0x80 | FX_MOMENT | FX_TAP,
+            FX_MOMENT | FX_KIND_COUNT as u32,
+            0xFFFF_FF00,
+        ] {
+            assert_eq!(err_fx.play(bad, 1.0, 0.0, 0.0, 0), Err(FxErr::Invalid));
+            assert_eq!(err_fx.play_curated(bad, 1.0, 0.0, 0), Err(FxErr::Invalid));
+        }
+
+        // Repeating MOMENT_CHARGE within 2 s does not decay.
+        let mut charge = Fx::new(0);
+        for i in 0..8 {
+            charge
+                .play(FX_MOMENT_CHARGE, 1.0, 0.0, 0.0, i * 100)
+                .unwrap();
+        }
+        assert!(charge
+            .voices
+            .iter()
+            .filter(|v| v.active)
+            .all(|v| (v.strength - 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn xbox_keeps_high_band_only_for_moment_voices() {
+        for fam in [FAMILY_XBOX, FAMILY_FLYDIGI] {
+            // All five moment kinds keep their exact high band on Xbox/Flydigi.
+            for kind in FX_MOMENT_CHARGE..=FX_MOMENT_FIRE {
+                let mut xb = Fx::new(fam);
+                let mut sw = Fx::new(0);
+                xb.play(kind, 1.0, 0.0, 0.0, 0).unwrap();
+                sw.play(kind, 1.0, 0.0, 0.0, 0).unwrap();
+                let (xl, xr) = xb.mix(0, None, None);
+                let (sl, sr) = sw.mix(0, None, None);
+                assert!(xl.amp_high > 0.0, "fam {fam} kind {kind} dropped high band");
+                assert_eq!((xl.amp_high, xr.amp_high), (sl.amp_high, sr.amp_high));
+            }
+
+            // Flagged TAP keeps its high band on Xbox/Flydigi.
+            let mut tap_m = Fx::new(fam);
+            let mut tap_sw = Fx::new(0);
+            tap_m.play(FX_TAP | FX_MOMENT, 0.175, 0.0, 0.0, 0).unwrap();
+            tap_sw.play(FX_TAP, 0.35, 0.0, 0.0, 0).unwrap();
+            let (ml, mr) = tap_m.mix(0, None, None);
+            let (sl, sr) = tap_sw.mix(0, None, None);
+            assert!(ml.amp_high > 0.0, "fam {fam} flagged TAP dropped high band");
+            assert_eq!((ml.amp_high, mr.amp_high), (sl.amp_high, sr.amp_high));
+
+            // All 35 legacy kinds without FX_MOMENT still drop the high band.
+            for kind in 0..FX_MOMENT_CHARGE {
+                let mut xb = Fx::new(fam);
+                xb.play(kind, 1.0, 0.0, 0.0, 0).unwrap();
+                let dur = kind_duration_ms(kind as usize);
+                for t in (0..dur).step_by(5) {
+                    let (l, r) = xb.mix(t, None, None);
+                    assert_eq!(
+                        (l.amp_high, r.amp_high),
+                        (0.0, 0.0),
+                        "fam {fam} legacy kind {kind} leaked high band at t={t}"
+                    );
+                }
+            }
+
+            // Loops and tone still drop the high band on Xbox/Flydigi.
+            let mut lp = Fx::new(fam);
+            lp.loop_set(LOOP_HAIL, 1.0, 0.0, 0).unwrap();
+            lp.tone(0.2, 220.0, 0.4, 440.0, 0.0, 0);
+            for t in (0..=500).step_by(5) {
+                let (l, r) = lp.mix(t, None, None);
+                assert_eq!((l.amp_high, r.amp_high), (0.0, 0.0));
+            }
+        }
     }
 }

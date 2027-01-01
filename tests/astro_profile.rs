@@ -137,8 +137,8 @@ fn light_tap_is_short_and_centred_on_98_hz() {
         }
         assert!(peak > 0.1 && at <= 30, "peak {peak} at {at} ms");
         assert!(
-            renhdrum_fx_play(fx, 35, 1.0, 0.0, 0.0, 500) < 0,
-            "35 is unknown"
+            renhdrum_fx_play(fx, 40, 1.0, 0.0, 0.0, 500) < 0,
+            "40 is unknown"
         );
         renhdrum_fx_destroy(fx);
     }

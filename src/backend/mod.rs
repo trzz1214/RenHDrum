@@ -1,3 +1,5 @@
+//! HD Rumble engine for Switch controllers: takes the game's samples, decides when to send, and builds the 10-byte packets.
+
 pub mod nintendo_hd;
 
 pub use nintendo_hd::{

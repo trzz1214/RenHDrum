@@ -212,7 +212,7 @@ every 5 ms:  renhdrum_fx_mix(fx, now, game_l, game_r, &out_l, &out_r)
                         `--> renhdrum_trigger_director_intent(d, side, RENHDRUM_INTENT_CHARGE, lvl, now)
 ```
 
-Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(family)`, `renhdrum_fx_destroy`, `renhdrum_fx_play(fx, kind, strength, pan, front, now_ms)`, `renhdrum_fx_loop(fx, loop_kind, level, pan, now_ms)`, `renhdrum_fx_state(fx, flags, now_ms)`, `renhdrum_fx_mix`, `renhdrum_fx_take_trigger_pulse`, `renhdrum_fx_grab(fx, on, level, now_ms)`, `renhdrum_fx_take_trigger_hold`, `renhdrum_fx_gate(fx, key, cooldown_ms, now_ms)`, `renhdrum_fx_settle(fx, key, value, hold_ms, now_ms)`, plus (`0.8.0+`) `renhdrum_fx_tone`, `renhdrum_fx_play_curated` and `renhdrum_fx_loop_curated` (see below). Signatures and return codes: [C ABI Reference, section 5g](c-abi-reference.md#5g-synthesized-effects-renhdcfx-v080). `strength` is `0..1`, `pan` is `-1` (left) to `+1` (right), `front` is `-1` (behind) to `+1` (ahead). `play`/`loop` return `RENHDRUM_FX_DROPPED` (not an error) when swallowed by a cooldown, `SUSPEND` or `HANDS_BUSY`. `RENHDRUM_FAMILY_XBOX` keeps only the low band. Preset `RENHDRUM_DEMO_FX_TOUR` (`3`) of `renhdrum_demo_sample` plays every kind once, for a host "Test" button.
+Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(family)`, `renhdrum_fx_destroy`, `renhdrum_fx_play(fx, kind, strength, pan, front, now_ms)`, `renhdrum_fx_loop(fx, loop_kind, level, pan, now_ms)`, `renhdrum_fx_state(fx, flags, now_ms)`, `renhdrum_fx_mix`, `renhdrum_fx_take_trigger_pulse`, `renhdrum_fx_grab(fx, on, level, now_ms)`, `renhdrum_fx_take_trigger_hold`, `renhdrum_fx_gate(fx, key, cooldown_ms, now_ms)`, `renhdrum_fx_settle(fx, key, value, hold_ms, now_ms)`, plus (`0.8.0+`) `renhdrum_fx_tone`, `renhdrum_fx_play_curated` and `renhdrum_fx_loop_curated` (see below). Signatures and return codes: [C ABI Reference, section 5g](c-abi-reference.md#5g-synthesized-effects-renhdcfx-v080). `strength` is `0..1`, `pan` is `-1` (left) to `+1` (right), `front` is `-1` (behind) to `+1` (ahead). `play`/`loop` return `RENHDRUM_FX_DROPPED` (not an error) when swallowed by a cooldown, `SUSPEND` or `HANDS_BUSY`. `RENHDRUM_FAMILY_XBOX` drops the high band for legacy effects, loops, and `tone`, and keeps it for moment one-shots (`RENHDRUM_FX_MOMENT` or kinds `35` and above). Preset `RENHDRUM_DEMO_FX_TOUR` (`3`) of `renhdrum_demo_sample` plays every kind once, for a host "Test" button.
 
 ### One-shot kinds (`RENHDRUM_FX_*`, ids fixed, new ones only appended)
 
@@ -253,8 +253,13 @@ Calls (see `include/renhdrum.h` for the exact signatures): `renhdrum_fx_create(f
 | 32 | `STEP_MUD` | footstep in thick mud |
 | 33 | `STEP_STONE` | footstep on stone |
 | 34 | `IMP_LIGHT_TAP` | short light impact / tap (97.7 Hz) |
+| 35 | `MOMENT_CHARGE` | charged attack ready; swells to a peak at about 0.36 s (T2, no repeat decay) |
+| 36 | `MOMENT_SPLASH` | entering water splash (T2, no repeat decay; strength 1.0 for a jump from a height, 0.5 for stepping into water) |
+| 37 | `MOMENT_CLOTH` | cloth pop and billow (T2, no repeat decay) |
+| 38 | `MOMENT_BLAST` | explosion with rumble tail (T3, no repeat decay) |
+| 39 | `MOMENT_FIRE` | fire blast with rolling tail (T3, no repeat decay) |
 
-`RENHDRUM_FX_KIND_COUNT` is `35`.
+`RENHDRUM_FX_KIND_COUNT` is `40`. OR `RENHDRUM_FX_MOMENT` (`0x100u`) into `kind` when calling `renhdrum_fx_play` or `renhdrum_fx_play_curated` to play at true strength (skips `0.5 + 0.5 * (-front)` scaling). Kinds `35` and above always behave as moments; unknown high bits return `RENHDRUM_ERR_INVALID_ARG`.
 
 Built-in cooldowns: `HEAL` 600 ms, `PICKUP` 60 ms, `DRY` 200 ms. Repeating the same kind within 2 s softens it (floor 65 %), except `HIT_TAKEN`, `HIT_DEALT`, `SWEEP`, `PICKUP`. At most 12 voices; the oldest is dropped first.
 
@@ -277,6 +282,16 @@ Triggers only ever get short kicks. With `front > 0.2`, the kinds `THUD, HIT_TAK
 - `RENHDRUM_FX_STATE_HANDS_BUSY` (climbing, swimming, carrying) swallows `SWEEP`. `RENHDRUM_FX_STATE_UNDERWATER` mutes the high band and boosts the low band. `RENHDRUM_FX_STATE_HARD_MUTE` (menu, focus lost, Effects off) silences curated effects and the tone channel too.
 - Gate everything behind one host switch (the reference hosts call it Effects or HD Haptics+). Off must mean the game's own rumble only, unchanged.
 - Use `renhdrum_fx_gate` for host-side cooldowns and `renhdrum_fx_settle` for flickering game flags (up to 64 keys each).
+
+### Separate DualSense Game moments toggle
+
+Hosts that add extra rumble on DualSense expose a separate **Game moments** toggle under **HD Haptics+** (default **On**; omit the row when the game adds no extra rumble on DualSense). When a host implements it:
+
+- **Own saved key**: keep the DualSense toggle separate from the non-DualSense **Game moments** key so existing choices on other controllers never change.
+- **No added body rumble when off**: still call `renhdrum_fx_mix` so trigger pulses and holds keep updating, but send only the game's own rumble sample to the DualSense body. When switching the toggle off while extra rumble is active, clear pending sound-shaped haptics and drop back to the game's own rumble immediately. Other controller families are unchanged.
+- **Hold sound events until the game's own rumble**: the core does **not** wait when `renhdrum_dualsense_dsp_touch_hit` is called with `fixed` set to `0.0f` — it rumbles immediately at its default level for `wait_ms`. When **Game moments** is off, the host must hold the sound event back until the game's own rumble is seen in its window, and only then call `touch_hit` with `fixed` set to `0.0f` and a short `wait_ms` (for example `30`). If the game stays silent past the host wait window (for example `150 ms`), drop the event without calling `touch_hit`.
+- **Speaker waits for native rumble**: when off, keep the DualSense speaker silent for cues that do not wait on rumble; open the speaker only when the game itself rumbles.
+- **Triggers stay as usual**: do not block item-based adaptive triggers, grab holds, or impact/knock pulses when **Game moments** is off.
 
 ### Effects on other pads (`0.8.0+`)
 

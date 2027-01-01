@@ -23,7 +23,7 @@ Target **60–80% quiet time** on the controller body during normal play (a desi
 
 ### Short one-shot effects (`RENHDRUM_FX_*`)
 
-`include/renhdrum.h` defines **`35`** one-shot effects (`RENHDRUM_FX_KIND_COUNT = 35u`), mixed every 5 ms by `renhdrum_fx_mix`. Feed the mixed output into whatever sink your controller uses (DualSense DSP, Switch Pro engine, Xbox mapper, Switch 2 Pro builder).
+`include/renhdrum.h` defines **`40`** one-shot effects (`RENHDRUM_FX_KIND_COUNT = 40u`), mixed every 5 ms by `renhdrum_fx_mix`. Feed the mixed output into whatever sink your controller uses (DualSense DSP, Switch Pro engine, Xbox mapper, Switch 2 Pro builder).
 
 | Group | Constants | Use when |
 |---|---|---|
@@ -96,7 +96,7 @@ Tier 2 presets (`include/renhdrum.h`) give mechanical feel to L2 and R2. Drive t
 | `RENHDRUM_TRIG_ENGINE_ROUGH` | `13` | Caps after 10 s | Engine, spell stream, or rough surface (`RENHDRUM_INTENT_ENGINE`). |
 | `RENHDRUM_TRIG_KNOCK` | `14` | One-shot 50 ms push-back | Shield block or parry (`RENHDRUM_INTENT_KNOCK`). |
 
-For high-level wiring, map equipped tools with `renhdrum_trigger_director_set_item_rules` using `RENHDRUM_ITEM_BOW`, `AIM_TOOL`, `SPELL`, `HEAVY`, `GUN`, `VEHICLE`, or `KART`. On DualSense, when **HD Haptics+** is on, game moments run automatically alongside the speaker; turning HD Haptics+ off hides **Trigger strength** (`0–125%`, default `100%`, `0` = Off) and the speaker. On Flydigi Apex 5 (Experimental — feedback welcome via the controller-test issue form), the core translates the same presets through `renhdrum_flydigi_trigger_report`. On four-motor Xbox pads, use `renhdrum_xbox_trigger_effect` (`RENHDRUM_XTRG_*`) or `renhdrum_trigger_director_tick_xbox` for `RENHDRUM_ITEM_KART`.
+For high-level wiring, map equipped tools with `renhdrum_trigger_director_set_item_rules` using `RENHDRUM_ITEM_BOW`, `AIM_TOOL`, `SPELL`, `HEAVY`, `GUN`, `VEHICLE`, or `KART`. On DualSense, **HD Haptics+** gates **Game moments** (a separate toggle, default **On**, hidden when the game adds no extra rumble on DualSense), **Trigger strength** (`0–125%`, default `100%`, `0` = Off), and the speaker. On Flydigi Apex 5 (Experimental — feedback welcome via the controller-test issue form), the core translates the same presets through `renhdrum_flydigi_trigger_report`. On four-motor Xbox pads, use `renhdrum_xbox_trigger_effect` (`RENHDRUM_XTRG_*`) or `renhdrum_trigger_director_tick_xbox` for `RENHDRUM_ITEM_KART`.
 
 If a game drives its own adaptive trigger on one side, call `renhdrum_trigger_owner_set(dir, side, RENHDRUM_TRIGGER_OWNER_EXTERNAL)` so RenHDrum releases only its own effect on that side while keeping haptics and the speaker running.
 
@@ -203,7 +203,26 @@ Longshot runs on Windows 11 and was played through on DualSense; Xbox / DualShoc
 | Low health (`<= 1` heart) | Health state | Optional heartbeat | DualSense light bar breathes orange |
 | Menus, dialog, loading | UI state | `RENHDRUM_FX_STATE_SUSPEND` | `RENHDRUM_INTENT_MENU` releases both triggers |
 
-*Note on speaker vs moments coupling:* in earlier builds (`totk-pc-recomp` before the latest update and Longshot `4.1.0`), turning off **Game moments** could leave speaker cues playing without rumble. From the latest TotK build and recommended host pattern, DualSense **HD Haptics+** keeps both on one switch.
+*Note on speaker vs moments coupling:* in earlier builds (`totk-pc-recomp` and Longshot before the separate DualSense toggle), turning off **Game moments** could leave speaker cues playing without rumble. In the current host pattern, DualSense has its own **Game moments** toggle under **HD Haptics+** (default **On**); turning it **Off** keeps the speaker silent unless the game itself rumbles, while adaptive triggers stay active.
+
+---
+
+## Moments on controllers other than DualSense
+
+1. **Do DualSense first.** Take its list of moments with the measured strength and length, and keep the strong/weak ratio between them.
+2. **Author on a Switch Pro Controller.** Use a moment of the same type that the game itself rumbles as the yardstick. Make sure the low band carries enough weight, not only the high band. Try two or three variants by hand, then keep one.
+3. **Translate, do not re-author.** Map the same moment set to other controllers using each family's output path:
+
+| Controller | How moments translate | Status |
+|---|---|---|
+| Xbox One / Series | Rotating motors: low band passes; high band passes only for kinds `35` and above or when OR'd with `RENHDRUM_FX_MOMENT`. | Code-checked; not hand-tested |
+| Steam Controller 2026 | Same patterns through `RH_FX_STEAM`. | Not hand-tested |
+| Joy-Con, Switch 2 Pro | Same patterns. | Not measured for moments |
+| Joy-Con 2 | No effects path yet. | Unsupported for moments |
+
+4. **Five built-in patterns.** `MOMENT_CHARGE`, `MOMENT_SPLASH`, `MOMENT_CLOTH`, `MOMENT_BLAST`, and `MOMENT_FIRE` are ready to use; strength `1.0` is the tuned level. See the full kind table in [hd-haptics-plus.md](hd-haptics-plus.md#one-shot-kinds-renhdrum_fx_-ids-fixed-new-ones-only-appended).
+5. **Water.** Play one splash when the player enters, then stay quiet; do not rumble on each wading step.
+6. **Be explicit about hardware testing.** If nobody has held that controller, write "not hand-tested".
 
 ---
 

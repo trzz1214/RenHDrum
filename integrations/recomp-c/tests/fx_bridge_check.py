@@ -1901,6 +1901,350 @@ static void check_touch_missing_in_core(void) {
     InterlockedExchange(&rh_touch_used_ever, 0);
 }
 
+static int xb_dir_joy_calls;
+static uint16_t xb_dir_last_lo, xb_dir_last_hi;
+static uint16_t xb_dir_peak_lo, xb_dir_peak_hi;
+static int xb_dir_push_calls;
+static float xb_dir_push_max_lo, xb_dir_push_max_hi;
+static int32_t (*xb_dir_real_push)(RenHdcXboxDirect *, const RenHdcStore *, int64_t, bool, float, float, bool, uint16_t *);
+
+static int xb_dir_rumble_joy(void *joy, uint16_t lo, uint16_t hi, uint32_t ms) {
+    (void)joy; (void)ms;
+    xb_dir_joy_calls++;
+    xb_dir_last_lo = lo;
+    xb_dir_last_hi = hi;
+    if (lo > xb_dir_peak_lo) xb_dir_peak_lo = lo;
+    if (hi > xb_dir_peak_hi) xb_dir_peak_hi = hi;
+    return 1;
+}
+
+static int32_t xb_dir_hook_push(RenHdcXboxDirect *d, const RenHdcStore *s, int64_t now_us, bool is_right,
+                                float low_amp, float high_amp, bool triggers, uint16_t *out) {
+    xb_dir_push_calls++;
+    if (low_amp > xb_dir_push_max_lo) xb_dir_push_max_lo = low_amp;
+    if (high_amp > xb_dir_push_max_hi) xb_dir_push_max_hi = high_amp;
+    return xb_dir_real_push(d, s, now_us, is_right, low_amp, high_amp, triggers, out);
+}
+
+static void check_xbox_direct_fx(void) {
+    assert(rh_load() && rh.fx_ok && rh.xb_direct_create && rh.xb_direct_push && rh.xb_create);
+    if (!rh_store) rh_store = rh.store_create();
+    assert(rh_store);
+    int32_t saved_gain = 100;
+    rh.store_get(rh_store, "gain", &saved_gain);
+    int32_t saved_xbox_mode = 0;
+    rh.store_get(rh_store, "xbox_mode", &saved_xbox_mode);
+    int (*saved_rumble_joy)(void *, uint16_t, uint16_t, uint32_t) = sdl.rumble_joy;
+    xb_dir_real_push = rh.xb_direct_push;
+
+    assert(rh.store_set(rh_store, "xbox_mode", 1) == RENHDRUM_OK);
+    assert(rh.store_set(rh_store, "gain", 50) == RENHDRUM_OK);
+    sdl.rumble_joy = xb_dir_rumble_joy;
+    rh.xb_direct_push = xb_dir_hook_push;
+
+    void *pad = (void *)0xB001;
+    rh_xb = rh.xb_create(false);
+    rh_xb_direct = rh.xb_direct_create();
+    assert(rh_xb && rh_xb_direct);
+    rh_xb_pad = pad;
+    rh_xb_joy = pad;
+    rh_xb_kind = 0;
+    rh_xb_triggers = 0;
+    rh_xb_direct_mode = 1;
+    rh_fx_enable(0);
+    rh_fx_state(0);
+
+    /* Direct + FX off: rh_vibration_for pushes directly with the raw sample, no RenHdcFx created. */
+    int64_t t_us = stub_ns / 1000 + 3000000;
+    stub_ns = t_us * 1000;
+    xb_dir_joy_calls = xb_dir_push_calls = 0;
+    xb_dir_last_lo = xb_dir_last_hi = xb_dir_peak_lo = xb_dir_peak_hi = 0;
+    xb_dir_push_max_lo = xb_dir_push_max_hi = 0.0f;
+    assert(rh_vibration_for(pad, 0, 0.8f, 160.0f, 0.4f, 320.0f) == 1);
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_XBOX] == NULL);
+    assert(xb_dir_push_calls == 1 && xb_dir_joy_calls >= 1);
+    assert(fabsf(xb_dir_push_max_lo - 0.8f) < 1e-5f && fabsf(xb_dir_push_max_hi - 0.4f) < 1e-5f);
+    assert(xb_dir_peak_lo > 0);
+    assert(rh_vibration_for(pad, 0, 0.0f, 160.0f, 0.0f, 320.0f) == 1);
+
+    /* Direct + FX on: rh_fx_step creates RH_FX_XBOX and drives non-zero motors from MOMENT_BLAST alone. */
+    rh_fx_enable(1);
+    rh_fx_state(0);
+    t_us += 1500000;                                  /* past 1 s game staleness */
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_XBOX] != NULL);
+    assert(rh_fx_xb_direct == 1);
+
+    xb_dir_joy_calls = xb_dir_push_calls = 0;
+    xb_dir_last_lo = xb_dir_last_hi = xb_dir_peak_lo = xb_dir_peak_hi = 0;
+    assert(rh_fx_play(RENHDRUM_FX_MOMENT_BLAST, 1.0f, 0.0f) == 1);
+    for (int k = 0; k < 10; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        rh_fx_step(t_us);
+    }
+    assert(xb_dir_push_calls > 0 && xb_dir_joy_calls > 0);
+    assert(xb_dir_peak_lo > 0 || xb_dir_peak_hi > 0);
+
+    /* Wait for MOMENT_BLAST (900 ms) to end: motors return to 0. */
+    for (int k = 0; k < 200; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        rh_fx_step(t_us);
+    }
+    assert(xb_dir_last_lo == 0 && xb_dir_last_hi == 0);
+
+    /* While live, rh_vibration_for does not push directly, and rh_fx_step passes raw (unshaped) game amps. */
+    xb_dir_push_calls = xb_dir_joy_calls = 0;
+    xb_dir_push_max_lo = xb_dir_push_max_hi = 0.0f;
+    assert(rh_vibration_for(pad, 0, 0.6f, 160.0f, 0.5f, 320.0f) == 1);
+    assert(xb_dir_push_calls == 0 && xb_dir_joy_calls == 0);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(xb_dir_push_calls == 2);
+    assert(fabsf(xb_dir_push_max_lo - 0.6f) < 1e-5f && fabsf(xb_dir_push_max_hi - 0.5f) < 1e-5f);
+
+    /* Switching Direct -> RenHDrum drops the old RenHdcFx and clears its cached game sample. */
+    assert(rh_fx_gate(99, 5000) == 1);
+    assert(rh_fx_gate(99, 5000) == 0);
+    rh_xb_direct_mode = 0;
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_XBOX] != NULL);
+    assert(rh_fx_xb_direct == 0);
+    assert(rh_fx_gate(99, 5000) == 1);                /* fresh RenHdcFx has an empty gate table */
+    assert(rh_fx_game_us[RH_FX_XBOX][0] == 0 && rh_fx_game_us[RH_FX_XBOX][1] == 0);
+
+    /* Back to Direct, trigger an effect, then turn FX off: RH_FX_XBOX drops and zero game sample silences motors. */
+    rh_xb_direct_mode = 1;
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_XBOX] != NULL && rh_fx_xb_direct == 1);
+    xb_dir_peak_lo = xb_dir_peak_hi = 0;
+    assert(rh_fx_play(RENHDRUM_FX_MOMENT_BLAST, 1.0f, 0.0f) == 1);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(xb_dir_peak_lo > 0 || xb_dir_peak_hi > 0);
+    rh_fx_enable(0);
+    assert(rh_fx[RH_FX_XBOX] == NULL);
+    assert(rh_vibration_for(pad, 0, 0.0f, 160.0f, 0.0f, 320.0f) == 1);
+    assert(rh_vibration_for(pad, 1, 0.0f, 160.0f, 0.0f, 320.0f) == 1);
+    assert(xb_dir_last_lo == 0 && xb_dir_last_hi == 0);
+
+    rh_xb_detach(NULL);
+    rh_xb_direct_mode = 0;
+    rh.xb_direct_push = xb_dir_real_push;
+    sdl.rumble_joy = saved_rumble_joy;
+    rh.store_set(rh_store, "gain", saved_gain);
+    rh.store_set(rh_store, "xbox_mode", saved_xbox_mode);
+}
+
+static int32_t (*sv_fx_real_ds_set)(RenHdcDualSenseDsp *, bool, float, float, float, float);
+static int32_t (*sv_fx_real_tone_push)(RenHdcValveTone *, int64_t, bool, float, float, float, float);
+static RenHdcDualSenseDsp *sv_fx_dsp;
+static RenHdcValveTone *sv_fx_tone;
+static int sv_fx_calls;
+static int sv_fx_tone_calls;
+static float sv_fx_last_lo[2], sv_fx_last_hi[2];
+static float sv_fx_peak;
+static uint16_t sv_fx_fake_vid, sv_fx_fake_pid;
+static uint64_t sv_fx_fake_steam_handle;
+
+static int32_t sv_fx_hook_ds_set(RenHdcDualSenseDsp *d, bool r, float al, float fl, float ah, float fh) {
+    if (d == sv_fx_dsp) {
+        sv_fx_calls++;
+        sv_fx_last_lo[r ? 1 : 0] = al;
+        sv_fx_last_hi[r ? 1 : 0] = ah;
+        float m = al > ah ? al : ah;
+        if (m > sv_fx_peak) sv_fx_peak = m;
+    }
+    return sv_fx_real_ds_set(d, r, al, fl, ah, fh);
+}
+
+static int32_t sv_fx_hook_tone_push(RenHdcValveTone *t, int64_t us, bool r, float al, float fl, float ah, float fh) {
+    if (t == sv_fx_tone) sv_fx_tone_calls++;
+    return sv_fx_real_tone_push(t, us, r, al, fl, ah, fh);
+}
+
+static uint16_t sv_fx_get_vid(void *pad) { (void)pad; return sv_fx_fake_vid; }
+static uint16_t sv_fx_get_pid(void *pad) { (void)pad; return sv_fx_fake_pid; }
+static uint64_t sv_fx_get_steam_handle(void *pad) { (void)pad; return sv_fx_fake_steam_handle; }
+
+static void check_steam_fx(void) {
+    assert(rh_load() && rh.fx_ok && rh.sv_create && rh.ds_set_half_target && rh.ds_destroy);
+    if (!rh_store) rh_store = rh.store_create();
+    assert(rh_store);
+
+    sv_fx_real_ds_set = rh.ds_set_half_target;
+    sv_fx_real_tone_push = rh.tone_push;
+    rh.ds_set_half_target = sv_fx_hook_ds_set;
+    if (rh.tone_push) rh.tone_push = sv_fx_hook_tone_push;
+
+    int32_t saved_gain = 100;
+    rh.store_get(rh_store, "gain", &saved_gain);
+    int32_t saved_tones = 0;
+    rh.store_get(rh_store, "steam_pad_tones", &saved_tones);
+    assert(rh.store_set(rh_store, "gain", 50) == RENHDRUM_OK);
+    assert(rh.store_set(rh_store, "steam_pad_tones", 1) == RENHDRUM_OK);
+
+    void *sv_pad = (void *)0x5701;
+    void *stand_in = (void *)0x5702;
+    sv_fx_dsp = rh.sv_create(100, true);
+    assert(sv_fx_dsp);
+    sv_fx_tone = rh.tone_create ? rh.tone_create(RENHDRUM_VALVE_TONE_TRACKPAD) : NULL;
+
+    /* Not running yet (rh_sv_run == 0): rh_fx_step must not create RH_FX_STEAM or push. */
+    rh_sv_dsp = sv_fx_dsp;
+    rh_sv_tone = sv_fx_tone;
+    rh_sv_pad = sv_pad;
+    rh_sv_hid = NULL;
+    rh_sv_thread = NULL;
+    rh_sv_at[0] = rh_sv_at[1] = 0;
+    rh_sv_muted[0] = rh_sv_muted[1] = 0;
+    InterlockedExchange(&rh_sv_run, 0);
+    rh_fx_enable(1);
+    rh_fx_state(0);
+    int64_t t_us = stub_ns / 1000 + 3000000;
+    stub_ns = t_us * 1000;
+    sv_fx_calls = sv_fx_tone_calls = 0;
+    sv_fx_peak = 0.0f;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_STEAM] == NULL && sv_fx_calls == 0);
+
+    /* Mark running: rh_fx_step creates RH_FX_STEAM and MOMENT_BLAST reaches ds_set_half_target (and tone_push). */
+    InterlockedExchange(&rh_sv_run, 1);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_STEAM] != NULL && rh_fx_active_for_current() == 1);
+    assert(rh_fx_targets_for_pad(sv_pad) == (1u << RH_FX_STEAM));
+
+    assert(rh_fx_play(RENHDRUM_FX_MOMENT_BLAST, 1.0f, 0.0f) == 1);
+    sv_fx_calls = sv_fx_tone_calls = 0;
+    sv_fx_peak = 0.0f;
+    for (int k = 0; k < 10; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        rh_fx_step(t_us);
+    }
+    assert(sv_fx_calls > 0 && sv_fx_peak > 0.05f);
+    if (sv_fx_tone && sv_fx_real_tone_push) assert(sv_fx_tone_calls > 0);
+    assert(rh_sv_at[0] == t_us && rh_sv_at[1] == t_us && !rh_sv_muted[0] && !rh_sv_muted[1]);
+
+    /* Wait past 900 ms MOMENT_BLAST: output returns to 0. */
+    for (int k = 0; k < 200; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        rh_fx_step(t_us);
+    }
+    assert(sv_fx_last_lo[0] == 0.0f && sv_fx_last_hi[0] == 0.0f);
+    assert(sv_fx_last_lo[1] == 0.0f && sv_fx_last_hi[1] == 0.0f);
+
+    /* While live, rh_vibration_for does not push directly; rh_fx_step passes the shaped game sample. */
+    sv_fx_calls = sv_fx_tone_calls = 0;
+    assert(rh_vibration_for(sv_pad, 0, 0.6f, 160.0f, 0.5f, 320.0f) == 1);
+    assert(sv_fx_calls == 0 && sv_fx_tone_calls == 0);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(sv_fx_calls == 2);
+    float expected_lo = rh_shape_amp(0.6f);
+    assert(expected_lo < 0.5f && fabsf(sv_fx_last_lo[0] - expected_lo) < 1e-5f);
+
+    /* Wait past 1 s game staleness: output returns to 0. */
+    for (int k = 0; k < 220; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        rh_fx_step(t_us);
+    }
+    assert(sv_fx_last_lo[0] == 0.0f && sv_fx_last_hi[0] == 0.0f);
+    assert(sv_fx_last_lo[1] == 0.0f && sv_fx_last_hi[1] == 0.0f);
+
+    /* Turning FX off drops RH_FX_STEAM and a zero game sample brings the pad back to 0. */
+    sv_fx_peak = 0.0f;
+    assert(rh_fx_play(RENHDRUM_FX_MOMENT_BLAST, 1.0f, 0.0f) == 1);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(sv_fx_peak > 0.0f);
+    rh_fx_enable(0);
+    assert(rh_fx[RH_FX_STEAM] == NULL && rh_fx_active_for_current() == 0);
+    assert(rh_vibration_for(sv_pad, 0, 0.0f, 160.0f, 0.0f, 320.0f) == 1);
+    assert(rh_vibration_for(sv_pad, 1, 0.0f, 160.0f, 0.0f, 320.0f) == 1);
+    assert(sv_fx_last_lo[0] == 0.0f && sv_fx_last_hi[0] == 0.0f);
+    assert(sv_fx_last_lo[1] == 0.0f && sv_fx_last_hi[1] == 0.0f);
+
+    /* Detach mid-effect: rh_sv_stop destroys rh_sv_dsp; subsequent rh_fx_step must not call ds_set_half_target. */
+    rh_fx_enable(1);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_STEAM] != NULL);
+    assert(rh_fx_play(RENHDRUM_FX_MOMENT_BLAST, 1.0f, 0.0f) == 1);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    sv_fx_calls = sv_fx_tone_calls = 0;
+    assert(rh_sv_stop(sv_pad) == sv_pad);
+    assert(rh_sv_dsp == NULL && rh_sv_tone == NULL);
+    for (int k = 0; k < 5; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        rh_fx_step(t_us);
+    }
+    assert(sv_fx_calls == 0 && sv_fx_tone_calls == 0);
+    assert(rh_fx[RH_FX_STEAM] == NULL);
+    assert(rh_fx_game_us[RH_FX_STEAM][0] == 0 && rh_fx_game_us[RH_FX_STEAM][1] == 0);
+
+    /* Steam Input stand-in pad: stops grips and never gets effects. */
+    uint16_t (*saved_vid)(void *) = sdl.get_vid;
+    uint16_t (*saved_pid)(void *) = sdl.get_pid;
+    uint64_t (*saved_steam)(void *) = sdl.get_steam_handle;
+    sdl.get_vid = sv_fx_get_vid;
+    sdl.get_pid = sv_fx_get_pid;
+    sdl.get_steam_handle = sv_fx_get_steam_handle;
+    sv_fx_fake_vid = 0x28DE;
+    sv_fx_fake_pid = 0x1302;
+    sv_fx_fake_steam_handle = 1;
+    sv_fx_dsp = rh.sv_create(100, true);
+    assert(sv_fx_dsp);
+    rh_sv_dsp = sv_fx_dsp;
+    rh_sv_tone = NULL;
+    rh_sv_pad = sv_pad;
+    InterlockedExchange(&rh_sv_run, 1);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_STEAM] != NULL);
+    assert(rh_fx_play(RENHDRUM_FX_MOMENT_BLAST, 1.0f, 0.0f) == 1);
+    sv_fx_calls = sv_fx_tone_calls = 0;
+    rh_attach(stand_in);
+    assert(rh_sv_dsp == NULL);
+    t_us += 5000;
+    stub_ns = t_us * 1000;
+    rh_fx_step(t_us);
+    assert(rh_fx[RH_FX_STEAM] == NULL && sv_fx_calls == 0);
+    assert(rh_vibration_for(stand_in, 0, 0.5f, 160.0f, 0.5f, 320.0f) == 0);
+    rh_pads_untrack(stand_in);
+    sdl.get_vid = saved_vid;
+    sdl.get_pid = saved_pid;
+    sdl.get_steam_handle = saved_steam;
+
+    rh_fx_enable(0);
+    sv_fx_dsp = NULL;
+    sv_fx_tone = NULL;
+    rh.ds_set_half_target = sv_fx_real_ds_set;
+    if (sv_fx_real_tone_push) rh.tone_push = sv_fx_real_tone_push;
+    rh.store_set(rh_store, "gain", saved_gain);
+    rh.store_set(rh_store, "steam_pad_tones", saved_tones);
+}
+
 int main(void) {
     check_pure();
     check_off();
@@ -1909,6 +2253,8 @@ int main(void) {
     check_ds_reset_power_reduction();
 #ifdef WITH_DLL
     check_dll();
+    check_xbox_direct_fx();
+    check_steam_fx();
     check_two_motor();
     check_flydigi_triggers();
     check_flydigi_option_cases();

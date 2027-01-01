@@ -1,12 +1,17 @@
-//! Effect kind table: 35 one-shot kinds + 9 continuous layers.
+//! Effect kind table: 40 one-shot kinds + 9 continuous layers.
 
 #[derive(Clone, Copy)]
 pub enum Env {
     Decay,
+    Linear,
     Rise,
     Bell,
     /// Bell times a sine amplitude modulation with period `ms`.
     Am(f32),
+    /// Linear decay times a sine amplitude modulation with period `ms`.
+    DecayAm(f32),
+    /// Holds level.
+    Hold,
 }
 
 #[derive(Clone, Copy)]
@@ -114,7 +119,14 @@ pub const FX_STEP_SNOW: u32 = 31;
 pub const FX_STEP_MUD: u32 = 32;
 pub const FX_STEP_STONE: u32 = 33;
 pub const FX_IMP_LIGHT_TAP: u32 = 34;
-pub const FX_KIND_COUNT: usize = 35;
+pub const FX_MOMENT_CHARGE: u32 = 35;
+pub const FX_MOMENT_SPLASH: u32 = 36;
+pub const FX_MOMENT_CLOTH: u32 = 37;
+pub const FX_MOMENT_BLAST: u32 = 38;
+pub const FX_MOMENT_FIRE: u32 = 39;
+pub const FX_KIND_COUNT: usize = 40;
+/// Bit flag ORed into `kind` to play a one-shot at true strength (skips front attenuation).
+pub const FX_MOMENT: u32 = 0x100;
 
 pub static KINDS: [Kind; FX_KIND_COUNT] = [
     // THUD
@@ -354,6 +366,116 @@ pub static KINDS: [Kind; FX_KIND_COUNT] = [
     ),
     // IMP_LIGHT_TAP (34)
     k(&[lo(0, 100, 0.45, 97.7, 97.7, Decay)], Tier::T2),
+    // MOMENT_CHARGE (35): light start, swells to a peak around 350 ms, ends before the sound fades.
+    kx(
+        &[
+            hi(0, 20, 0.005, 260.0, 260.0, Hold),
+            lo(0, 20, 0.005, 160.0, 160.0, Hold),
+            hi(20, 20, 0.018, 260.0, 260.0, Hold),
+            lo(20, 20, 0.018, 160.0, 160.0, Hold),
+            hi(40, 20, 0.027, 260.0, 260.0, Hold),
+            lo(40, 20, 0.027, 160.0, 160.0, Hold),
+            hi(60, 20, 0.043, 260.0, 260.0, Hold),
+            lo(60, 20, 0.043, 160.0, 160.0, Hold),
+            hi(80, 20, 0.088, 260.0, 260.0, Hold),
+            lo(80, 20, 0.088, 160.0, 160.0, Hold),
+            hi(100, 20, 0.13, 260.0, 260.0, Hold),
+            lo(100, 20, 0.13, 160.0, 160.0, Hold),
+            hi(120, 20, 0.126, 260.0, 260.0, Hold),
+            lo(120, 20, 0.126, 160.0, 160.0, Hold),
+            hi(140, 20, 0.188, 260.0, 260.0, Hold),
+            lo(140, 20, 0.188, 160.0, 160.0, Hold),
+            hi(160, 20, 0.166, 260.0, 260.0, Hold),
+            lo(160, 20, 0.166, 160.0, 160.0, Hold),
+            hi(180, 20, 0.173, 260.0, 260.0, Hold),
+            lo(180, 20, 0.173, 160.0, 160.0, Hold),
+            hi(200, 20, 0.136, 260.0, 260.0, Hold),
+            lo(200, 20, 0.136, 160.0, 160.0, Hold),
+            hi(220, 20, 0.191, 260.0, 260.0, Hold),
+            lo(220, 20, 0.191, 160.0, 160.0, Hold),
+            hi(240, 20, 0.314, 260.0, 260.0, Hold),
+            lo(240, 20, 0.314, 160.0, 160.0, Hold),
+            hi(260, 20, 0.309, 260.0, 260.0, Hold),
+            lo(260, 20, 0.309, 160.0, 160.0, Hold),
+            hi(280, 20, 0.244, 260.0, 260.0, Hold),
+            lo(280, 20, 0.244, 160.0, 160.0, Hold),
+            hi(300, 20, 0.265, 260.0, 260.0, Hold),
+            lo(300, 20, 0.265, 160.0, 160.0, Hold),
+            hi(320, 20, 0.396, 346.0, 346.0, Hold),
+            lo(320, 20, 0.396, 160.0, 160.0, Hold),
+            hi(340, 20, 0.631, 346.0, 346.0, Hold),
+            lo(340, 20, 0.631, 160.0, 160.0, Hold),
+            hi(360, 20, 0.7, 346.0, 346.0, Hold),
+            lo(360, 20, 0.7, 160.0, 160.0, Hold),
+            hi(380, 20, 0.638, 346.0, 346.0, Hold),
+            lo(380, 20, 0.638, 160.0, 160.0, Hold),
+            hi(400, 20, 0.675, 260.0, 260.0, Hold),
+            lo(400, 20, 0.675, 160.0, 160.0, Hold),
+            hi(420, 20, 0.43, 260.0, 260.0, Hold),
+            lo(420, 20, 0.43, 160.0, 160.0, Hold),
+            hi(440, 20, 0.197, 260.0, 260.0, Hold),
+            lo(440, 20, 0.197, 160.0, 160.0, Hold),
+            hi(460, 20, 0.191, 260.0, 260.0, Hold),
+            lo(460, 20, 0.191, 160.0, 160.0, Hold),
+            hi(480, 20, 0.271, 260.0, 260.0, Hold),
+            lo(480, 20, 0.271, 160.0, 160.0, Hold),
+            hi(500, 20, 0.259, 260.0, 260.0, Hold),
+            lo(500, 20, 0.259, 160.0, 160.0, Hold),
+            hi(520, 20, 0.197, 260.0, 260.0, Hold),
+            lo(520, 20, 0.197, 160.0, 160.0, Hold),
+            hi(540, 20, 0.087, 260.0, 260.0, Hold),
+            lo(540, 20, 0.087, 160.0, 160.0, Hold),
+            hi(560, 20, 0.108, 260.0, 260.0, Hold),
+            lo(560, 20, 0.108, 160.0, 160.0, Hold),
+            hi(580, 20, 0.093, 260.0, 260.0, Hold),
+            lo(580, 20, 0.093, 160.0, 160.0, Hold),
+            hi(600, 20, 0.078, 260.0, 260.0, Hold),
+            lo(600, 20, 0.078, 160.0, 160.0, Hold),
+            hi(620, 20, 0.045, 346.0, 346.0, Hold),
+            lo(620, 20, 0.045, 160.0, 160.0, Hold),
+            hi(640, 20, 0.014, 260.0, 260.0, Hold),
+            lo(640, 20, 0.014, 160.0, 160.0, Hold),
+        ],
+        Tier::T2,
+    ),
+    // MOMENT_SPLASH (36)
+    kx(
+        &[
+            lo(0, 60, 0.22, 155.0, 120.0, Linear),
+            hi(0, 60, 0.24, 250.0, 262.0, Linear),
+            lo(80, 80, 0.17, 190.0, 140.0, Bell),
+            hi(80, 80, 0.20, 260.0, 275.0, Bell),
+            hi(160, 300, 0.08, 290.0, 300.0, Linear),
+        ],
+        Tier::T2,
+    ),
+    // MOMENT_CLOTH (37)
+    kx(
+        &[
+            lo(0, 70, 0.32, 165.0, 120.0, Linear),
+            hi(0, 50, 0.20, 300.0, 250.0, Decay),
+            lo(90, 300, 0.17, 115.0, 95.0, DecayAm(70.0)),
+        ],
+        Tier::T2,
+    ),
+    // MOMENT_BLAST (38)
+    kx(
+        &[
+            lo(0, 140, 0.72, 150.0, 80.0, Linear),
+            lo(140, 760, 0.36, 88.0, 62.0, Linear),
+            hi(0, 90, 0.32, 250.0, 200.0, Linear),
+        ],
+        Tier::T3,
+    ),
+    // MOMENT_FIRE (39)
+    kx(
+        &[
+            lo(0, 130, 0.78, 140.0, 88.0, Linear),
+            lo(130, 1070, 0.40, 86.0, 60.0, DecayAm(70.0)),
+            hi(0, 70, 0.28, 240.0, 200.0, Linear),
+        ],
+        Tier::T3,
+    ),
 ];
 
 pub fn kind_duration_ms(kind: usize) -> u32 {
@@ -369,16 +491,20 @@ pub fn kind_duration_ms(kind: usize) -> u32 {
 pub fn eval(kind: usize, t: f32) -> (f32, f32, f32, f32) {
     let mut r = (0.0, 0.0, 0.0, 0.0);
     for s in KINDS[kind].segs {
-        let x = (t - s.t as f32) / s.d as f32;
+        let local_t = t - s.t as f32;
+        let x = local_t / s.d as f32;
         if !(0.0..1.0).contains(&x) {
             continue;
         }
         let bell = (std::f32::consts::PI * x).sin();
         let e = match s.env {
             Decay => (1.0 - x) * (1.0 - x),
+            Linear => 1.0 - x,
             Rise => x,
             Bell => bell,
-            Am(p) => bell * (0.65 + 0.35 * (std::f32::consts::TAU * (t - s.t as f32) / p).sin()),
+            Am(p) => bell * (0.65 + 0.35 * (std::f32::consts::TAU * local_t / p).sin()),
+            DecayAm(p) => (1.0 - x) * (0.65 + 0.35 * (std::f32::consts::TAU * local_t / p).sin()),
+            Hold => 1.0,
         };
         let a = s.a * e;
         let f = s.f0 + (s.f1 - s.f0) * x;
@@ -541,6 +667,11 @@ pub const KIND_NAMES: [&str; FX_KIND_COUNT] = [
     "STEP_MUD",
     "STEP_STONE",
     "IMP_LIGHT_TAP",
+    "MOMENT_CHARGE",
+    "MOMENT_SPLASH",
+    "MOMENT_CLOTH",
+    "MOMENT_BLAST",
+    "MOMENT_FIRE",
 ];
 pub const LOOP_NAMES: [&str; LOOP_COUNT] = [
     "WIND",

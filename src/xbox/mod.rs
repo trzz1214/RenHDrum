@@ -1,4 +1,5 @@
 //! Switch rumble to the four ERM motors of an Xbox One S pad.
+//!
 //! The grip motors differ in size, so they take the low and high bands.
 //! The trigger motors are a matching light pair, so they take left and right onsets.
 

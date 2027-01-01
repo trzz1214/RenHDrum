@@ -64,8 +64,14 @@ int main() {
         if (stride != (int32_t)sizeof(RenHdcSupportedDevice)) return 11;
         if ((renhdrum_device_capabilities(0x054C, 0x0CE6) & RENHDRUM_CAP_AUDIO_HAPTICS) == 0) return 12;
         (void)RENHDRUM_FX_IMP_LIGHT_TAP;
+        (void)RENHDRUM_FX_MOMENT_CHARGE;
+        (void)RENHDRUM_FX_MOMENT_SPLASH;
+        (void)RENHDRUM_FX_MOMENT_CLOTH;
+        (void)RENHDRUM_FX_MOMENT_BLAST;
+        (void)RENHDRUM_FX_MOMENT_FIRE;
+        (void)RENHDRUM_FX_MOMENT;
         (void)RENHDRUM_FX_LOOP_HAIL;
-        if (RENHDRUM_FX_KIND_COUNT != 35u) return 13;
+        if (RENHDRUM_FX_KIND_COUNT != 40u) return 13;
         if (RENHDRUM_FX_LOOP_COUNT != 9u) return 14;
         {
             uint16_t xlv = 0;

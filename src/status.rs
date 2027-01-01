@@ -1,3 +1,5 @@
+//! Live rumble status of each connected controller, for a host's settings page or diagnostics.
+
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 

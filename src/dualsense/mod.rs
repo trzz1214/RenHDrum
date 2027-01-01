@@ -1,3 +1,5 @@
+//! DualSense haptics: voice-coil audio for the grips, adaptive triggers, and sounds for the built-in speaker, over USB and Bluetooth.
+
 pub mod bt_haptics;
 pub mod game_audio;
 pub mod haptics;

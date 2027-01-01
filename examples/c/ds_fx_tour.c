@@ -19,11 +19,13 @@ static const char *const k_names[KINDS] = {
     "THUD", "TAP", "DOUBLE_TAP", "HIT_TAKEN", "HIT_DEALT", "SWEEP", "SLAM", "LAND", "STEP_LIGHT", "STEP_HEAVY",
     "GRIT", "CHAIN_PULL", "SNAP", "DRY", "PICKUP", "FANFARE", "HEAL", "HEARTBEAT", "SPLASH", "RUMBLE_DEEP",
     "SHIMMER", "CRACK", "COLLAPSE", "BUZZ", "LAND_SOFT", "STEP_GRASS", "STEP_SAND", "STEP_WATER", "STEP_METAL",
-    "STEP_WOOD", "STEP_ICE", "STEP_SNOW", "STEP_MUD", "STEP_STONE", "IMP_LIGHT_TAP"};
+    "STEP_WOOD", "STEP_ICE", "STEP_SNOW", "STEP_MUD", "STEP_STONE", "IMP_LIGHT_TAP",
+    "MOMENT_CHARGE", "MOMENT_SPLASH", "MOMENT_CLOTH", "MOMENT_BLAST", "MOMENT_FIRE"};
 /* Slot length = max(800, kind duration) + 200 ms, as in src/demo.rs fx_tour. Copy: re-check if kinds.rs changes. */
 static const uint32_t k_slot_ms[KINDS] = {1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
                                           1000, 1000, 1000, 1350, 1000, 1000, 1000, 1800, 1000, 1000, 2000, 1400,
-                                          1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000};
+                                          1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000,
+                                          1000, 1000, 1100, 1400};
 static const char *const k_pan[3] = {"left", "centre", "right"};
 
 static SDL_hid_device *g_hid[MAX_HID];

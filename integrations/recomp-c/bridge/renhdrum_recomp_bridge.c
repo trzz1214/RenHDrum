@@ -4186,14 +4186,14 @@ static int rh_xb_detach(void *pad) {
    below runs, takes a lock or allocates. On: rh_vibration only records the latest game sample per side
    (rh_fx_note_game) and rh_worker (rh_fx_step, every 5 ms) mixes it with the synthesized effects through
    renhdrum_fx_mix and pushes the result to the target with that target's usual push call. One RenHdcFx per
-   target (Pro, Pro 2, Xbox, each DualSense slot); a target without a live RenHdcFx keeps the direct path.
-   Steam grips and Xbox Direct mode stay on the direct path (ponytail: no fx there, add when a profile needs it).
+   target (Pro, Pro 2, Xbox including Direct mode, Steam Controller 2026 grips, each DualSense slot); a target
+   without a live RenHdcFx keeps the direct path.
    Lock rank: rh_fx_lock is a leaf. Every renhdrum_fx_* call runs under it and nothing else is acquired while
    it is held; rh_vibration, rh_worker and the rh_fx_* exports each take it with no other bridge lock held, and
    the pushes / trigger-director calls that follow run after it is released. So no order can invert. */
 #define RH_FX_PERIOD_MS 5
 #define RH_FX_GAME_STALE_US 1000000LL /* a game sample older than this counts as silence (stuck-rumble guard) */
-enum { RH_FX_PRO, RH_FX_PRO2, RH_FX_XBOX, RH_FX_DS0, RH_FX_N = RH_FX_DS0 + RH_MAX_PADS };
+enum { RH_FX_PRO, RH_FX_PRO2, RH_FX_XBOX, RH_FX_STEAM, RH_FX_DS0, RH_FX_N = RH_FX_DS0 + RH_MAX_PADS };
 
 static volatile LONG rh_fx_want;
 static SRWLOCK rh_fx_lock = SRWLOCK_INIT;
@@ -4201,9 +4201,10 @@ static RenHdcFx *rh_fx[RH_FX_N];
 static uint32_t rh_fx_failed;          /* bit per target: create or mix failed, not retried until the next enable */
 static uint32_t rh_fx_flags;           /* last RENHDRUM_FX_STATE_* from the host, applied to fx created later */
 static uint32_t rh_fx_next_ms;         /* worker thread only */
-static RenHdSideSample rh_fx_game[RH_FX_N][2];     /* shaped by rh_shape_amp: fed to Xbox and DualSense */
-static RenHdSideSample rh_fx_game_raw[RH_FX_N][2]; /* same sample before rh_shape_amp: fed to Pro / Pro 2 */
+static RenHdSideSample rh_fx_game[RH_FX_N][2];     /* shaped by rh_shape_amp: fed to Xbox (RenHDrum mode), Steam grips and DualSense */
+static RenHdSideSample rh_fx_game_raw[RH_FX_N][2]; /* same sample before rh_shape_amp: fed to Pro, Pro 2 and Xbox Direct */
 static int64_t rh_fx_game_us[RH_FX_N][2];
+static int rh_fx_xb_direct;                        /* last Xbox mode mixed into rh_fx[RH_FX_XBOX], under rh_fx_lock */
 
 /* True once per 5 ms on the caller's own schedule (not on Sleep granularity); a late caller resyncs, no burst. */
 static int rh_fx_due(uint32_t *next_ms, uint32_t now_ms) {
@@ -4228,6 +4229,7 @@ static void rh_fx_drop_all(void) {
         rh_fx_game_us[i][1] = 0;
     }
     rh_fx_failed = 0;
+    rh_fx_xb_direct = 0;
     ReleaseSRWLockExclusive(&rh_fx_lock);
 }
 
@@ -4244,6 +4246,11 @@ static uint32_t rh_fx_targets_for_pad(void *pad) {
     AcquireSRWLockShared(&rh_xb_lock);
     if (rh_xb && rh_xb_pad == pad) mask |= 1u << RH_FX_XBOX;
     ReleaseSRWLockShared(&rh_xb_lock);
+    AcquireSRWLockShared(&rh_sv_lock);
+    if (rh_sv_dsp && rh_sv_pad == pad && InterlockedCompareExchange(&rh_sv_run, 1, 1) == 1) {
+        mask |= 1u << RH_FX_STEAM;
+    }
+    ReleaseSRWLockShared(&rh_sv_lock);
     for (int i = 0; i < RH_MAX_PADS; i++) {
         RhDsSlot *slot = &rh_ds_slots[i];
         AcquireSRWLockShared(&slot->lock);
@@ -4279,10 +4286,12 @@ static uint32_t rh_fx_note_game(void *pad, int side, int64_t now_us, float al, f
     return live;
 }
 
-/* Which targets exist now (RENHDRUM_FAMILY_* or 0) and whether each DualSense slot has reactive triggers. */
-static void rh_fx_scan(int family[RH_FX_N], int has_tri[RH_MAX_PADS]) {
+/* Which targets exist now (RENHDRUM_FAMILY_* or 0), whether each DualSense slot has reactive triggers,
+   and whether Xbox is currently in Direct mode. */
+static void rh_fx_scan(int family[RH_FX_N], int has_tri[RH_MAX_PADS], int *out_xb_direct) {
     memset(family, 0, sizeof(int) * RH_FX_N);
     memset(has_tri, 0, sizeof(int) * RH_MAX_PADS);
+    *out_xb_direct = 0;
     AcquireSRWLockShared(&rh_lock);
     if (rh_engine) family[RH_FX_PRO] = RENHDRUM_FAMILY_SWITCH1;
     ReleaseSRWLockShared(&rh_lock);
@@ -4290,8 +4299,16 @@ static void rh_fx_scan(int family[RH_FX_N], int has_tri[RH_MAX_PADS]) {
     if (rh_pro2 && rh.pro2_push) family[RH_FX_PRO2] = RENHDRUM_FAMILY_SWITCH2;
     ReleaseSRWLockShared(&rh_pro2_lock);
     AcquireSRWLockShared(&rh_xb_lock);
-    if (rh_xb && !(rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push)) family[RH_FX_XBOX] = RENHDRUM_FAMILY_XBOX;
+    if (rh_xb) {
+        family[RH_FX_XBOX] = RENHDRUM_FAMILY_XBOX;
+        *out_xb_direct = (rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push) ? 1 : 0;
+    }
     ReleaseSRWLockShared(&rh_xb_lock);
+    AcquireSRWLockShared(&rh_sv_lock);
+    if (rh_sv_dsp && rh.ds_set_half_target && InterlockedCompareExchange(&rh_sv_run, 1, 1) == 1) {
+        family[RH_FX_STEAM] = RENHDRUM_FAMILY_STEAM;
+    }
+    ReleaseSRWLockShared(&rh_sv_lock);
     for (int i = 0; i < RH_MAX_PADS; i++) {
         RhDsSlot *slot = &rh_ds_slots[i];
         AcquireSRWLockShared(&slot->lock);
@@ -4316,7 +4333,8 @@ static void rh_fx_step(int64_t now_us) {
 
     int family[RH_FX_N];
     int has_tri[RH_MAX_PADS];
-    rh_fx_scan(family, has_tri);
+    int xb_direct = 0;
+    rh_fx_scan(family, has_tri, &xb_direct);
 
     RenHdSideSample out[RH_FX_N][2];
     int mixed[RH_FX_N] = {0};
@@ -4337,7 +4355,18 @@ static void rh_fx_step(int64_t now_us) {
             rh_fx_failed &= ~(1u << i);
             rh_fx_game_us[i][0] = 0;
             rh_fx_game_us[i][1] = 0;
+            if (i == RH_FX_XBOX) rh_fx_xb_direct = 0;
             continue;
+        }
+        if (i == RH_FX_XBOX && xb_direct != rh_fx_xb_direct) {
+            if (rh_fx[i]) {
+                rh.fx_destroy(rh_fx[i]);
+                rh_fx[i] = NULL;
+                rh_fx_game_us[i][0] = 0;
+                rh_fx_game_us[i][1] = 0;
+            }
+            rh_fx_failed &= ~(1u << i);
+            rh_fx_xb_direct = xb_direct;
         }
         if (!rh_fx[i] && !(rh_fx_failed & (1u << i))) {
             rh_fx[i] = rh.fx_create(family[i]);
@@ -4349,7 +4378,7 @@ static void rh_fx_step(int64_t now_us) {
             }
         }
         if (!rh_fx[i]) continue;
-        const int raw = i == RH_FX_PRO || i == RH_FX_PRO2;
+        const int raw = i == RH_FX_PRO || i == RH_FX_PRO2 || (i == RH_FX_XBOX && xb_direct);
         const RenHdSideSample *sl = rh_fx_game_ptr(raw ? rh_fx_game_raw : rh_fx_game, i, 0, now_us);
         const RenHdSideSample *sr = rh_fx_game_ptr(raw ? rh_fx_game_raw : rh_fx_game, i, 1, now_us);
         if (rh.fx_mix(rh_fx[i], now_ms, sl, sr, &out[i][0], &out[i][1]) < 0) {
@@ -4406,16 +4435,74 @@ static void rh_fx_step(int64_t now_us) {
         ReleaseSRWLockExclusive(&rh_pro2_lock);
     }
     if (mixed[RH_FX_XBOX]) {
+        uint16_t xb_motors[4] = {0, 0, 0, 0};
+        int xb_direct_mask = 0;
+        void *xb_target = NULL;
+        int xb_trig = 0;
         AcquireSRWLockExclusive(&rh_xb_lock);
         if (rh_xb) {
-            for (int s = 0; s < 2; s++) {
-                const RenHdSideSample *o = &out[RH_FX_XBOX][s];
-                rh.xb_push(rh_xb, now_us, s == 1, o->amp_low, o->freq_low, o->amp_high, o->freq_high);
-                rh_xb_at[s] = now_us;
-                rh_xb_muted[s] = 0;
+            const int now_direct = (rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push) ? 1 : 0;
+            if (now_direct == xb_direct) {
+                if (now_direct) {
+                    AcquireSRWLockShared(&rh_store_lock);
+                    if (rh_store) {
+                        for (int s = 0; s < 2; s++) {
+                            const RenHdSideSample *o = &out[RH_FX_XBOX][s];
+                            uint16_t sm[4] = {0, 0, 0, 0};
+                            int smask = rh.xb_direct_push(rh_xb_direct, rh_store, now_us, s == 1,
+                                                          o->amp_low, o->amp_high,
+                                                          rh_xb_triggers != 0, sm);
+                            if (smask > 0) {
+                                xb_direct_mask |= smask;
+                                if (smask & 1) { xb_motors[0] = sm[0]; xb_motors[1] = sm[1]; }
+                                if (smask & 2) { xb_motors[2] = sm[2]; xb_motors[3] = sm[3]; }
+                            }
+                        }
+                    }
+                    ReleaseSRWLockShared(&rh_store_lock);
+                    xb_target = rh_xb_joy;
+                    xb_trig = rh_xb_triggers;
+                } else {
+                    for (int s = 0; s < 2; s++) {
+                        const RenHdSideSample *o = &out[RH_FX_XBOX][s];
+                        rh.xb_push(rh_xb, now_us, s == 1, o->amp_low, o->freq_low, o->amp_high, o->freq_high);
+                    }
+                }
+                rh_xb_at[0] = now_us;
+                rh_xb_at[1] = now_us;
+                rh_xb_muted[0] = 0;
+                rh_xb_muted[1] = 0;
             }
         }
         ReleaseSRWLockExclusive(&rh_xb_lock);
+#ifdef RENHDRUM_LAB_BENCH
+        if (rh_lab_xbox_held()) xb_direct_mask = 0;
+#endif
+        if (xb_direct_mask > 0 && xb_target) {
+            if ((xb_direct_mask & 1) && sdl.rumble_joy) {
+                sdl.rumble_joy(xb_target, xb_motors[0], xb_motors[1], 2000);
+            }
+            if ((xb_direct_mask & 2) && xb_trig && sdl.rumble_joy_trig) {
+                sdl.rumble_joy_trig(xb_target, xb_motors[2], xb_motors[3], 2000);
+            }
+        }
+    }
+    if (mixed[RH_FX_STEAM] && rh.ds_set_half_target) {
+        const int tones = rh_tones_on();
+        AcquireSRWLockExclusive(&rh_sv_lock);
+        if (rh_sv_dsp && InterlockedCompareExchange(&rh_sv_run, 1, 1) == 1) {
+            for (int s = 0; s < 2; s++) {
+                const RenHdSideSample *o = &out[RH_FX_STEAM][s];
+                rh.ds_set_half_target(rh_sv_dsp, s == 1, o->amp_low, o->freq_low, o->amp_high, o->freq_high);
+                if (rh_sv_tone && rh.tone_push) {
+                    rh.tone_push(rh_sv_tone, now_us, s == 1, o->amp_low, o->freq_low,
+                                 tones ? o->amp_high : 0.0f, o->freq_high);
+                }
+                rh_sv_at[s] = now_us;
+                rh_sv_muted[s] = 0;
+            }
+        }
+        ReleaseSRWLockExclusive(&rh_sv_lock);
     }
     for (int i = 0; i < RH_MAX_PADS; i++) {
         if (!mixed[RH_FX_DS0 + i] || !rh.ds_set_half_target) continue;
@@ -6511,14 +6598,16 @@ int rh_vibration_for(void *pad, int side, float al, float fl, float ah, float fh
     AcquireSRWLockExclusive(&rh_xb_lock);
     if (rh_xb && (!pad || rh_xb_pad == pad)) {
         if (rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push) {
-            AcquireSRWLockShared(&rh_store_lock);
-            if (rh_store) {
-                xb_direct_mask = rh.xb_direct_push(rh_xb_direct, rh_store, now_us, side == 1,
-                                                   al, ah, rh_xb_triggers != 0, xb_motors);
+            if (!(fxm & (1u << RH_FX_XBOX))) {
+                AcquireSRWLockShared(&rh_store_lock);
+                if (rh_store) {
+                    xb_direct_mask = rh.xb_direct_push(rh_xb_direct, rh_store, now_us, side == 1,
+                                                       al, ah, rh_xb_triggers != 0, xb_motors);
+                }
+                ReleaseSRWLockShared(&rh_store_lock);
+                xb_target = rh_xb_joy;
+                xb_trig = rh_xb_triggers;
             }
-            ReleaseSRWLockShared(&rh_store_lock);
-            xb_target = rh_xb_joy;
-            xb_trig = rh_xb_triggers;
             rh_xb_at[side] = now_us;
             rh_xb_muted[side] = 0;
             handled = 1;
@@ -6579,8 +6668,10 @@ int rh_vibration_for(void *pad, int side, float al, float fl, float ah, float fh
     AcquireSRWLockExclusive(&rh_sv_lock);
     if (rh_sv_dsp && (!pad || rh_sv_pad == pad) &&
         InterlockedCompareExchange(&rh_sv_run, 1, 1) == 1 && rh.ds_set_half_target) {
-        rh.ds_set_half_target(rh_sv_dsp, side == 1, s_al, fl, s_ah, fh);
-        if (rh_sv_tone) rh.tone_push(rh_sv_tone, now_us, side == 1, s_al, fl, tones ? s_ah : 0.0f, fh);
+        if (!(fxm & (1u << RH_FX_STEAM))) {
+            rh.ds_set_half_target(rh_sv_dsp, side == 1, s_al, fl, s_ah, fh);
+            if (rh_sv_tone) rh.tone_push(rh_sv_tone, now_us, side == 1, s_al, fl, tones ? s_ah : 0.0f, fh);
+        }
         rh_sv_at[side] = now_us;
         rh_sv_muted[side] = 0;
         handled = 1;
@@ -7211,7 +7302,7 @@ void rh_trigger_racing_impact(int level) {
     ReleaseSRWLockShared(&rh_store_lock);
 }
 
-#define RH_BRIDGE_VERSION_STRING "0.9.1"
+#define RH_BRIDGE_VERSION_STRING "0.9.2"
 const char *rh_bridge_version(void) { return RH_BRIDGE_VERSION_STRING; }
 uint32_t rh_bridge_abi_major(void) { return (uint32_t)RENHDRUM_VERSION >> 16; }
 

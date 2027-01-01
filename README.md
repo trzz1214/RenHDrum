@@ -135,7 +135,7 @@ Passing the game's own rumble through is step one, and many games need nothing m
 
 ## For developers
 
-RenHDrum is written in Rust and loads through a plain C interface, so C, C++ and C# projects can all use it. It adds no other libraries for you to ship, and it never opens a network connection.
+RenHDrum is written in Rust and loads through a plain C interface, so C, C++ and C# projects can all use it. It adds no other libraries for you to ship, and it never opens a network connection. Rust projects can depend on the [`renhdrum` crate](https://crates.io/crates/renhdrum) directly; see the [Rust host guide](docs/integration/rust-host.md).
 
 | Step | What you get | Guide |
 |---|---|---|
@@ -186,7 +186,7 @@ cargo build --release      # build the library
 
 | Topic | Pages |
 |---|---|
-| Start | [Integration overview](docs/integration/README.md) · [Architecture](docs/integration/architecture.md) · [C interface reference](docs/integration/c-abi-reference.md) |
+| Start | [Integration overview](docs/integration/README.md) · [Rust host](docs/integration/rust-host.md) · [Architecture](docs/integration/architecture.md) · [C interface reference](docs/integration/c-abi-reference.md) |
 | Controllers | [DualSense](docs/integration/dualsense.md) · [Xbox and two-motor pads](docs/integration/xbox.md) · [Flydigi](docs/integration/flydigi.md) · [Steam Deck](docs/integration/steam-deck.md) |
 | Games | [PC ports](docs/integration/recomp-games.md) · [Switch 2 games](docs/integration/switch2-games.md) · [C bridge](integrations/recomp-c/README.md) |
 | Upgrading | [Upgrade guide](UPGRADING.md) · [Changelog](CHANGELOG.md) |

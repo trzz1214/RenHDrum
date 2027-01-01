@@ -21,4 +21,4 @@ Used first in Brontide-NS2 (`src/lichii/configuration/renhdrum_settings_dialog.*
 - `rumble_pill.*`: the **HD Rumble** button for the Controls page, a pill with a glowing outline; it sits below the controller picture so it does not cover the stick test circles.
 - `brand/`: the RenHDrum logo (light and dark), icons and fonts. The panel ends with the RenHDrum logo and **Powered by RenHDrum**; see `docs/integration/ui-guidelines.md`, section 6.
 - The HD Haptics+ row (`dualsense_hd_haptics`) and every other row come from the core table, so the page needs no change when a row is added.
-- Compatible with RenHDrum `0.9.1`: when loading a `0.9.1` library, check the ABI with `RENHDRUM_CHECK_ABI()` and zero-init `RenHdcConfig` (see [`UPGRADING.md`](../../UPGRADING.md)).
+- Compatible with RenHDrum `0.9.2`: when loading a `0.9.2` library, check the ABI with `RENHDRUM_CHECK_ABI()` and zero-init `RenHdcConfig` (see [`UPGRADING.md`](../../UPGRADING.md)).

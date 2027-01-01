@@ -1,3 +1,5 @@
+//! Steam Controller (2026) and Steam Deck haptics: grip audio reports and trackpad tones (experimental).
+
 pub mod grip;
 
 pub use grip::{

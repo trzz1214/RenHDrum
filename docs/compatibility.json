@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-30",
-  "core_version": "0.9.1",
+  "updated": "2027-01-01",
+  "core_version": "0.9.2",
   "controllers": [
     {
       "id": "switch_pro",

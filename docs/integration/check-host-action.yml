@@ -11,10 +11,12 @@ jobs:
         with:
           repository: trzz1214/RenHDrum
           # Pin to a release tag; update this ref when upgrading to a newer RenHDrum release.
-          ref: v0.9.1
+          ref: v0.9.2
           path: renhdrum-tools
           sparse-checkout: tools/check-host.py
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: python renhdrum-tools/tools/check-host.py --manifest MANIFEST.json --host .
+      # Optional: check host source rules (pad-hints, audio-once, dll-path).
+      # - run: python renhdrum-tools/tools/check-host.py --host . --source

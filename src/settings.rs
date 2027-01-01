@@ -1,3 +1,5 @@
+//! HD Rumble settings of one controller, resolved from its configuration and optional override files.
+
 use std::fs;
 use std::path::{Path, PathBuf};
 

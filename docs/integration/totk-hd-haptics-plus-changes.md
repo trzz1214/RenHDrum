@@ -48,6 +48,6 @@ This page lists the changes in my `totk-pc-recomp + RenHDrum` `0.5.1-rh070` buil
 
 ## Getting the code and references
 
-- **Reference patch (applies cleanly on upstream tag `v0.5.1`, commit `889da4e7`; MIT):** [`integrations/recomp-c/reference/totk-reference.patch`](../../integrations/recomp-c/reference/totk-reference.patch)
+- **Reference patch (applies cleanly on upstream tag `v0.5.1`, commit `889da4e7`; MIT):** [`integrations/recomp-c/reference/totk-0.5.1-reference.patch`](../../integrations/recomp-c/reference/totk-0.5.1-reference.patch)
 - **Full source archive:** the 0.5.1-rh070 source download on the [website download section](https://ryuhdr.threedola.workers.dev/#download)
 - **Integration guides:** [`hd-haptics-plus.md`](hd-haptics-plus.md) · [`ui-guidelines.md`](ui-guidelines.md) · [`integrations/recomp-c/README.md`](../../integrations/recomp-c/README.md)

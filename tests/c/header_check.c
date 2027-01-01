@@ -125,8 +125,14 @@ int main(void) {
             s_zero.bt_crisp_notes != s_ff.bt_crisp_notes ||
             s_zero.bt_fast != s_ff.bt_fast) return 30;
         (void)RENHDRUM_FX_IMP_LIGHT_TAP;
+        (void)RENHDRUM_FX_MOMENT_CHARGE;
+        (void)RENHDRUM_FX_MOMENT_SPLASH;
+        (void)RENHDRUM_FX_MOMENT_CLOTH;
+        (void)RENHDRUM_FX_MOMENT_BLAST;
+        (void)RENHDRUM_FX_MOMENT_FIRE;
+        (void)RENHDRUM_FX_MOMENT;
         (void)RENHDRUM_FX_LOOP_HAIL;
-        if (RENHDRUM_FX_KIND_COUNT != 35u) return 48;
+        if (RENHDRUM_FX_KIND_COUNT != 40u) return 48;
         if (RENHDRUM_FX_LOOP_COUNT != 9u) return 49;
         {
             uint16_t xlv = 0;

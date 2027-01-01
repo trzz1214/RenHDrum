@@ -1,3 +1,7 @@
+//! Amplitude curves for Switch 2 games played on Switch Pro, DualSense and Xbox controllers.
+//!
+//! The mode is set for the whole process with [`set_nx2_mode`]; Switch 1 games are unchanged.
+
 use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 

@@ -1,6 +1,6 @@
 # Generic Recomp C Bridge for RenHDrum
 
-A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.9.1`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across the supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
+A drop-in C/C++ bridge connecting Nintendo Switch static recompilation projects directly to **RenHDrum** (`renhdrum.dll` `0.9.2`), enabling authentic, low-latency **HD Rumble** and **DualSense HD Haptics+** across the supported controllers, complete with a core-driven **HD Rumble** settings store (`renhdrum.ini`) and per-pad compatibility with native recomp rumble.
 
 For deeper architecture notes, lock-ordering rules, standalone Pro Controller fixes, and [real-world lessons from the Longshot, totk-pc-recomp, dkb-pc-recomp and mkw-recomp ports](../../docs/integration/recomp-games.md#11-lessons-from-the-longshot-totk-pc-recomp-dkb-pc-recomp-and-mkw-recomp-ports), see [`docs/integration/recomp-games.md`](../../docs/integration/recomp-games.md).
 
@@ -19,8 +19,9 @@ integrations/recomp-c/
 │   └── renhdrum_recomp_bridge.h   # Public C/C++ interface
 ├── reference/
 │   ├── recomp-c-reference.patch   # Legacy reference patch against Hookshot v2.2.0-rc.2 (GPL-3.0; Hookshot is no longer supported, use longshot-reference.patch for Ocarina of Time)
-│   ├── longshot-reference.patch   # Reference patch against Longshot v4.3.1 (d5018a967..911169a51, GPL-3.0-or-later, RenHDrum 0.9.0)
-│   ├── totk-reference.patch       # Reference patch against totk-pc-recomp v0.5.1 (MIT, RenHDrum 0.7.0, HD Haptics+)
+│   ├── longshot-reference.patch   # Reference patch against Longshot v4.3.1 (d5018a967..eeaac20b6, GPL-3.0-or-later, RenHDrum 0.9.2)
+│   ├── totk-reference.patch       # Reference patch against totk-pc-recomp v0.6.0 (4d502eaa..13336ee2, MIT, RenHDrum 0.9.2)
+│   ├── totk-0.5.1-reference.patch # Reference patch against totk-pc-recomp v0.5.1 (MIT, RenHDrum 0.7.0, HD Haptics+)
 │   ├── totk-0.5.2-reference.patch # Reference patch against totk-pc-recomp v0.5.2 (MIT, RenHDrum 0.8.0, effects)
 │   └── dkb-reference.patch        # Reference patch against dkb-pc-recomp v0.5.1 (GPL-3.0-or-later)
 └── README.md
@@ -29,8 +30,8 @@ integrations/recomp-c/
 Note: [mkw-recomp](https://github.com/adriadam10/mkw-recomp) (currently `v0.1.29`) and older [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp) builds (`<= v0.5.4`) use the `0.5` bridge (`renhdrum.dll` `0.5.0` only); `dkb-pc-recomp v0.5.5+` uses `0.7.x` (downloaded automatically by its setup).
 
 For feature-by-feature change notes for upstream maintainers:
-- **Longshot 4.3.1 + RenHDrum 0.9.0 (current):** [`docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md) (history: [`4.1.0`](../../docs/integration/longshot-4.1.0-changes.md), [`rh3-on-nightly-895`](../../docs/integration/longshot-hd-haptics-plus-changes.md), [`v3.2.0-rh2`](../../docs/integration/longshot-0.6.0-changes.md))
-- **totk-pc-recomp 0.6.0-rc4-renhdrum.1 + RenHDrum 0.9.0 (current):** [`docs/integration/totk-0.6.0-rc4-renhdrum-0.9.0-changes.md`](../../docs/integration/totk-0.6.0-rc4-renhdrum-0.9.0-changes.md) (history: [`0.6.0-rc2-renhdrum.1`](../../docs/integration/totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [`0.5.2+renhdrum.1`](../../docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md), [`0.5.1-rh070`](../../docs/integration/totk-hd-haptics-plus-changes.md))
+- **Longshot 4.3.1 + RenHDrum 0.9.2 (current):** [`docs/integration/longshot-4.3.1-renhdrum-0.9.2-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.2-changes.md) (history: [`0.9.0`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md), [`4.1.0`](../../docs/integration/longshot-4.1.0-changes.md), [`rh3-on-nightly-895`](../../docs/integration/longshot-hd-haptics-plus-changes.md), [`v3.2.0-rh2`](../../docs/integration/longshot-0.6.0-changes.md))
+- **totk-pc-recomp 0.6.0 + RenHDrum 0.9.2 (current):** [`docs/integration/totk-0.6.0-renhdrum-0.9.2-changes.md`](../../docs/integration/totk-0.6.0-renhdrum-0.9.2-changes.md) (history: [`0.6.0-rc4-renhdrum.1`](../../docs/integration/totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), [`0.6.0-rc2-renhdrum.1`](../../docs/integration/totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [`0.5.2+renhdrum.1`](../../docs/integration/totk-recomp-0.5.2-renhdrum.1-changes.md), [`0.5.1-rh070`](../../docs/integration/totk-hd-haptics-plus-changes.md))
 - **Brontide-NS2 1.8.0 + RenHDrum 0.9.0 (current):** [`docs/integration/brontide-ns2-1.8.0-changes.md`](../../docs/integration/brontide-ns2-1.8.0-changes.md) (history: [`1.7.0`](../../docs/integration/brontide-ns2-1.7.0-changes.md))
 - **SpaceAnimalsRecomp (Star Fox, `1.3.1-renhdrum.1`, RenHDrum 0.8.0 + Wwise DualSense speaker):** [`docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md`](../../docs/integration/starfox-spaceanimals-1.3.1-renhdrum-changes.md)
 
@@ -38,8 +39,8 @@ For feature-by-feature change notes for upstream maintainers:
 
 ## 1. What You Need
 
-- **`renhdrum.dll` (`0.9.1`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
-- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000901` for `0.9.1`) on your compiler include path (and alongside the bridge header).
+- **`renhdrum.dll` (`0.9.2`)** placed beside the compiled game executable (Windows x64, built with `+crt-static`).
+- **`include/renhdrum.h`** (`RENHDRUM_VERSION` `0x000902` for `0.9.2`) on your compiler include path (and alongside the bridge header).
 - **`bridge/renhdrum_recomp_bridge.c`** and **`bridge/renhdrum_recomp_bridge.h`** copied into your host runtime (e.g., `host/rh_bridge.c/.h` or `runtime/renhdrum_recomp_bridge.c/.h`).
 
 The bridge resolves both `renhdrum.dll` and SDL3/SDL2 exports dynamically (`LoadLibraryExW` + `GetModuleHandleA` + `GetProcAddress`), so no `.lib` import library is required at link time.
@@ -107,7 +108,7 @@ Never load `"renhdrum.dll"` by bare filename (Windows searches CWD and `PATH` fi
 - Reference implementation: see the **Longshot fork** (`nightly-895`, branch `renhdrum-162`: `host/renhdrum_recomp_bridge.c`, `game/oot_trigger.c`, and `gpu/vk/menu/hd_rumble.cpp`).
 
 ### HD Haptics+ (adaptive triggers + game sounds)
-When compiled against the `0.9.1` header, `rh_load()` enforces `RENHDRUM_ABI_COMPATIBLE` (same major version `v >> 16` and `DLL >= 0x000901`), so a `0.9.1` host requires `renhdrum.dll` `0.9.1` or newer. When the bridge is compiled against an older header (such as `0.6.x`), optional symbol loading lets `rh_trigger_director_ok()` return `0` and `rh_game_audio_route()` return `RENHDRUM_ROUTE_MAIN` gracefully when paired with an older DLL.
+When compiled against the `0.9.2` header, `rh_load()` enforces `RENHDRUM_ABI_COMPATIBLE` (same major version `v >> 16` and `DLL >= 0x000902`), so a `0.9.2` host requires `renhdrum.dll` `0.9.2` or newer. When the bridge is compiled against an older header (such as `0.6.x`), optional symbol loading lets `rh_trigger_director_ok()` return `0` and `rh_game_audio_route()` return `RENHDRUM_ROUTE_MAIN` gracefully when paired with an older DLL.
 
 **Adaptive Trigger Director (replaces per-game preset timers):**
 - `int rh_trigger_director_ok(void)` — Returns `1` when the loaded `renhdrum.dll` exports the trigger director, `0` otherwise.
@@ -126,7 +127,7 @@ When compiled against the `0.9.1` header, `rh_load()` enforces `RENHDRUM_ABI_COM
 - Per voice / sound: call `cls = rh_sound_classify(wave_head, len)` (`>= 16` bytes starting at `"BWAV"`), query `mask = rh_game_audio_route(cls)`, push to every active DualSense via `rh_game_audio_push(voice_id, cls, pcm, frames, channels, rate)` when `(mask & RENHDRUM_ROUTE_PAD)`, and mix into the host's main output only when `(mask & RENHDRUM_ROUTE_MAIN)`. Call `rh_game_audio_headphones(plugged)` if the host tracks controller headphone state. The bridge automatically calls `renhdrum_game_audio_sync_store` on load, attach, `rh_option_set`, and `rh_option_reset`. From `0.7.2`, controller speaker game-sounds `100 %` equals half the earlier full level (range `0–200 %` unchanged).
 - **Settings UI visibility:** Hide option rows whose `flags` bitmask includes `RENHDRUM_OPT_NEEDS_GAME_LAYER` (`1u`) if your host has no game-state trigger layer, hide rows with `RENHDRUM_OPT_NEEDS_GAME_AUDIO` (`2u`) if your game does not push per-sound audio through `rh_game_audio_push` (or already provides its own controller-speaker routing menu), and hide rows with `RENHDRUM_OPT_LEGACY` (`4u`) in new hosts (`dualsense_trigger_strength`, `flydigi_triggers`).
 
-**TotK as the second example** (`reference/totk-reference.patch`, base `v0.5.1`):
+**TotK as the second example** (`reference/totk-0.5.1-reference.patch`, base `v0.5.1`):
 - *Game layer on the host, trigger rules in the core.* `runtime/totk_trigger.c` only turns Link's action verbs into the core's generic items and intents: bow = `RENHDRUM_ITEM_BOW` plus the pull depth; a shield block = `RENHDRUM_INTENT_KNOCK` sent next to the verb that marks a hit taken; a shield with a Zonai device attached = the device's sound plus the raise-shield verb, mapped to a light `RENHDRUM_INTENT_ENGINE` for the flamethrower and `RENHDRUM_INTENT_KNOCK` for the cannon shot. Menus, the map and dialogue send `RENHDRUM_INTENT_MENU`. No game-specific knobs are added.
 - *Sound classification without a BWAV head.* TotK voices do not point back at the start of their BWAV when played (the game copies the ADPCM coefficients elsewhere), so the host cannot call `rh_sound_classify` per voice. Instead, when the game unpacks a `BARS` archive, the host classifies every entry once with `rh_sound_classify` and records the class by ADPCM coefficient table and address range (next to the existing audio category byte in `runtime/audio_cat.c`). The mixer then looks the class up once per wave buffer and pushes only voices whose class is not `NONE`.
 - *Filtering the player's own sounds.* Names shared with NPCs are filtered by pose (bow) and by proximity (`in.volume` x the mix factor), so only Link's own sound reaches the controller speaker.
@@ -142,7 +143,8 @@ The bridge in this folder carries all three. The core must be `0.8.0` for them; 
 - Sound-shaped haptics (DualSense, core `0.9.0+`): `rh_touch_hit(info, wait_ms, fixed)`, `rh_touch_push(id, x, n)`, and `rh_touch_reset()` run across every connected DualSense (returning `0` when HD Rumble or effects are off, the core lacks the functions, or no DualSense is attached). `rh_touch_hit` returns one host ID mapped across all DualSense slots in a 16-entry table (oldest evicted when full); `rh_touch_push` returns the smallest sample count accepted across live slots. Detach, DSP replacement, and `rh_shutdown()` reset active voices. Call `rh_touch_use(1)` (default `0`, unchanged) to set the speaker tap level to `0` while keeping `renhdrum_dualsense_dsp_set_game_speaker(dsp, 1)` when `dualsense_game_sounds` is on (USB and Bluetooth); older cores without `set_game_speaker` keep the previous behavior.
 - `void rh_fx_state(uint32_t flags)` reports `RENHDRUM_FX_STATE_*` (menu, loading, underwater, ...); call it every frame.
 - `int rh_fx_gate(uint32_t key, uint32_t cooldown_ms)` is a host-side cooldown (`1` = allowed).
-- `int rh_fx_active_for_current(void)` is `1` when effects are on and a connected pad receives them (not the Steam Controller grips, not Xbox Direct mode, not DualSense Standard rumble); use it to label a menu row.
+- `int rh_fx_active_for_current(void)` is `1` when effects are on and a connected pad receives them (including Xbox Direct mode and Steam Controller 2026 grips, not DualSense Standard rumble); use it to label a menu row.
+- **Steam Controller 2026 note:** synthesized effects now route to the grips through `RENHDRUM_FAMILY_STEAM` (excluding Steam Input stand-in pads), but this controller has **not yet been hand-tested** with synthesized effects.
 - All of them may be called from any thread.
 
 **Two-motor pads.** Xbox 360, Xbox pads without trigger motors and DualShock 4 are created with `renhdrum_xbox_rumble_create_motors(.., 2)`: only the grips are sent, and trigger pulses are folded into the grip on the same side. Direct mode does not apply to them.
@@ -249,8 +251,8 @@ if (rh_pad_claimed(i)) {
 
 - Bridge implementation (`renhdrum_recomp_bridge.c`, `renhdrum_recomp_bridge.h`): **MIT OR Apache-2.0**.
 - Hookshot reference patch (`reference/recomp-c-reference.patch`): **GPL-3.0**. Credit to **NotRexed** and the Hookshot contributors (legacy reference; Hookshot is no longer supported, use Longshot for Ocarina of Time).
-- Longshot reference patch (`reference/longshot-reference.patch`, generated from upstream `v4.3.1` (`d5018a967`) to packaged build `911169a51` for RenHDrum `0.9.0`, excluding `third_party/renhdrum/`): **GPL-3.0-or-later**. Credit to **MagicBeanDev** and the Longshot contributors. See [`docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md).
-- totk-pc-recomp reference patch (`reference/totk-reference.patch`, applies cleanly on tag `v0.5.1`, `889da4e7`, refreshed 30 Nov 2026 from fork branch `renhdrum-167` for RenHDrum `0.7.0`; a Switch 1 game calling `rh_set_switch_gen(1)` with HD Haptics+ bow/shield triggers, BARS sound classification, and controller speaker audio): **MIT**, as totk-pc-recomp. Credit to the totk-pc-recomp contributors.
+- Longshot reference patch (`reference/longshot-reference.patch`, generated from upstream `v4.3.1` (`d5018a967`) to packaged build `eeaac20b6` for RenHDrum `0.9.2`, excluding `third_party/renhdrum/`, `controller-speaker.test.ts`, menu translations, and pictures): **GPL-3.0-or-later**. Credit to **MagicBeanDev** and the Longshot contributors. See [`docs/integration/longshot-4.3.1-renhdrum-0.9.2-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.2-changes.md).
+- totk-pc-recomp reference patches (**MIT**, as totk-pc-recomp; credit to the totk-pc-recomp contributors): `reference/totk-reference.patch` (base `v0.6.0`, `4d502eaa..13336ee2`, RenHDrum `0.9.2`, see [`docs/integration/totk-0.6.0-renhdrum-0.9.2-changes.md`](../../docs/integration/totk-0.6.0-renhdrum-0.9.2-changes.md)), `reference/totk-0.5.2-reference.patch` (base `v0.5.2`, RenHDrum `0.8.0`, effects), and `reference/totk-0.5.1-reference.patch` (base `v0.5.1`, `889da4e7`, RenHDrum `0.7.0`, HD Haptics+ bow/shield triggers, BARS sound classification, and controller speaker audio).
 - dkb-pc-recomp reference patch (`reference/dkb-reference.patch`, applies cleanly on tag `v0.5.1`, `44ba6b1`; a Switch 2 game, so it calls `rh_set_switch_gen(2)`; only player 1's pad goes through the bridge, player 2 keeps the game's two-motor rumble; it also fixes two `.nx` reading bugs of the installer): **GPL-3.0-or-later**, as dkb-pc-recomp. Credit to Lucas-blip-png and the dkb-pc-recomp contributors.
 
 ## Footsteps and shield slide (`surface/`)

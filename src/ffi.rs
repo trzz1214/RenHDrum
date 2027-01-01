@@ -1,3 +1,7 @@
+//! The C interface (`renhdrum_*`), for C, C++, C# and other languages.
+//!
+//! The matching header is `include/renhdrum.h`. From Rust, prefer the safe types in the other modules.
+
 #![allow(clippy::missing_safety_doc)]
 
 use crate::nintendo2::joycon2::{JoyCon2Rumble, JOYCON2_REPORT_SIZE};
@@ -26,7 +30,7 @@ use crate::valve::{
 };
 use crate::xbox::{XboxRumbleMapper, XboxRumbleTuning};
 
-pub const RENHDRUM_VERSION: u32 = 0x000901; // 0.9.1
+pub const RENHDRUM_VERSION: u32 = 0x000902; // 0.9.2
 
 pub const RENHDRUM_OK: i32 = 0;
 pub const RENHDRUM_ERR_NULL_PTR: i32 = -1;
