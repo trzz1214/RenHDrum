@@ -510,6 +510,9 @@ mod tests {
 
     #[test]
     fn test_drift_compensation_skips_once_per_25000_without_advancing_phase() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut dsp_drift = DualSenseHapticsDsp::new_grip(100, false);
         let mut dsp_plain = DualSenseHapticsDsp::new_grip(100, false);
         dsp_drift.set_half_target(false, 0.5, 160.0, 0.0, 320.0);

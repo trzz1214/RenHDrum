@@ -964,6 +964,9 @@ mod tests {
 
     #[test]
     fn tap_sound_is_bit_identical_when_no_game_audio() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut dsp_a = DualSenseHapticsDsp::new(100, true);
         let mut dsp_b = DualSenseHapticsDsp::new(100, true);
         dsp_a.set_speaker(60);

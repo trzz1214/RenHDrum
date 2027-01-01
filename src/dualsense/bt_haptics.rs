@@ -281,6 +281,9 @@ mod tests {
 
     #[test]
     fn test_pcm_is_block_mean_of_dsp() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut dsp_a = DualSenseHapticsDsp::new(100, true);
         let mut dsp_b = DualSenseHapticsDsp::new(100, true);
         dsp_a.set_target(1.0, 160.0, 0.0, 320.0, 0.0, 160.0, 0.5, 320.0);
@@ -335,6 +338,9 @@ mod tests {
 
     #[test]
     fn test_bt36_layout_crc_and_same_pcm_as_0x32() {
+        let _g = crate::nx2::NX2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut dsp_a = DualSenseHapticsDsp::new(100, true);
         let mut dsp_b = DualSenseHapticsDsp::new(100, true);
         dsp_a.set_target(1.0, 160.0, 0.0, 320.0, 0.0, 160.0, 0.5, 320.0);
