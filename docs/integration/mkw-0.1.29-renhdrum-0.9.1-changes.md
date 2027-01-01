@@ -1,22 +1,35 @@
-# `mkw-recomp` `0.1.29-renhdrum.1` Changes for RenHDrum `0.9.1`
+# `mkw-recomp` `0.1.29-renhdrum.3` Changes for RenHDrum `0.9.1`
 
-This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.1`** on top of upstream `mkw-recomp` `v0.1.29` (starting from the `0.9.0` bridge and feel log commit `67792fd5`, through final commit `cd58d71d` on branch `renhdrum-271`). The [Windows package](https://ryuhdr.threedola.workers.dev/download.html#dl-mkw) contains no game files; players supply their own dump of Mario Kart World (`1.0.0`, `1.8.0`, or `1.9.0`). The package includes `renhdrum.dll` `0.9.1`.
+This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.3`** on top of upstream `mkw-recomp` `v0.1.29` (starting from the `0.9.0` bridge and feel log commit `67792fd5`, through final commit `5109159e` on branch `renhdrum-275`). The [Windows package](https://ryuhdr.threedola.workers.dev/download.html#dl-mkw) contains no game files; players supply their own dump of Mario Kart World (`1.0.0`, `1.8.0`, or `1.9.0`). The package includes `renhdrum.dll` `0.9.1`.
 
 | | |
 |---|---|
 | Upstream base | `mkw-recomp` `v0.1.29` (base commit `67792fd5` with the `0.9.0` bridge and feel log) |
-| Final build commit | `cd58d71d` (branch `renhdrum-271`) |
-| Build label | `0.1.29-renhdrum.1` |
+| Final build commit | `5109159e` (branch `renhdrum-275`) |
+| Build label | `0.1.29-renhdrum.3` (previous public build: `0.1.29-renhdrum.1`, commit `cd58d71d`) |
 | Core | RenHDrum `0.9.1` (`RENHDRUM_VERSION` `0x000901`), bundled in the package |
 | Package | Windows x64, `0` game files (players supply their own dump) |
-| Date | 30 December 2026 |
+| Date | 1 January 2027 |
 | Credits | `mkw-recomp` (upstream authors); RenHDrum core (MIT OR Apache-2.0) |
 
 > **Shared HDrumble menu without game profiles:** This build opens a dedicated **HDrumble** page from **Controls** using the shared layout, layered controller art, and the MKW palette. Because this build has no custom game-moment profiles or item-driven racing triggers, it omits `Game moments` and `Triggers follow` while keeping `Trigger strength`, `Trigger sensitivity`, `Controller speaker`, and `Speaker volume`.
 
 ---
 
-## 1. What this build includes (`67792fd5..cd58d71d`)
+## What changed since `0.1.29-renhdrum.1` (`cd58d71d..5109159e`)
+
+- **HDrumble page in the new interface:** the page was only in the classic menu. It is now also in `mkw-recomp`'s new interface (`MKW_UI=native`), on the start screen and in the game (`runtime/ui/pages/hdrumble/`). Both interfaces draw the same recorded rows, so the options cannot drift apart. The classic page looks the same as before.
+- **Live switch on the start screen:** turning **Vibration** on there loads `renhdrum.dll` and shows every option right away. If the game started with it off, turning it on in the game still needs a restart.
+- **Xbox triggers:** every place that starts SDL's gamepads now goes through `input_gamepads_init()`, which sets RenHDrum's hints before SDL looks for controllers. Before this, the start screen could open the pad first, and then only the two main motors worked.
+- **Patched `SDL3.dll`:** the package again includes SDL `3.4.18` with my two HD Rumble patches, so the Switch Pro Controller updates every `5 ms`. The build checks the patches by SHA-256.
+- **Bridge:** updated to the current `0.9.1` bridge, which starts SDL audio only once.
+- Vibration, triggers and speaker on DualSense are not changed. `0.1.29-renhdrum.2` was a private test build.
+
+I have not checked the page on an HDR display.
+
+---
+
+## 1. What this build includes (`67792fd5..5109159e`)
 
 ### Rumble (DualSense sound-shaped haptics)
 
@@ -47,10 +60,10 @@ This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.1`** on top
 
 ### HDrumble menu (`runtime/ui/menu/`)
 
-- Dedicated **HDrumble** page opened from the **Controls** tab (`hdrumble_rows.{h,c}`, `hdrumble_page.{h,cpp}`, `option_rows.{h,cpp}` with `OptRowLook` colored from the existing MKW theme).
+- Dedicated **HDrumble** page opened from the **Controls** tab, in the classic menu and in the new interface. Classic menu files: (`hdrumble_rows.{h,c}`, `hdrumble_page.{h,cpp}`, `option_rows.{h,cpp}` with `OptRowLook` colored from the existing MKW theme).
 - Layered zstd-compressed controller artwork (`hd_pad_art.inc`), decompressed once per texture via `ZSTD_decompress` and recreated on Vulkan device reset.
 - Entry row in **Controls** shows the small controller icon, `<controller> · <USB|Bluetooth>` (or `No controller connected`), `On`/`Off`, and an `Open ›` button.
-- Main page rows: `Vibration` (`MKW_RENHDRUM`, switches live when the DLL is loaded, otherwise notes `after restart`), `Vibration strength`, `HD Haptics+`, `Trigger strength`, `Controller speaker`, `Speaker volume`, `Test vibration`, and `Advanced` (`Trigger sensitivity`, `Lift weak rumble`, `Reset to recommended`).
+- Main page rows: `Vibration` (`MKW_RENHDRUM`, switches live when the DLL is loaded or on the new interface's start screen, otherwise notes `after restart`), `Vibration strength`, `HD Haptics+`, `Trigger strength`, `Controller speaker`, `Speaker volume`, `Test vibration`, and `Advanced` (`Trigger sensitivity`, `Lift weak rumble`, `Reset to recommended`).
 - While `MKW_RENHDRUM` is enabled on Windows, **Controls** hides `MKW_RUMBLE_CURVE`, `MKW_RUMBLE_TRIGGERS`, `MKW_TRIGGER_FORCE`, and `MKW_RUMBLE_STRENGTH` (kept visible if set to `0`), and hides the `renhdrum` download note when the DLL is already loaded.
 - Added `MKW_MENU_TEST_HD` (used only alongside `MKW_MENU_TEST`) to capture individual controller/row views while ignoring real mouse, keyboard, and gamepad input and without writing `mkw.ini`.
 
@@ -62,7 +75,7 @@ This page documents my Windows build **`mkw-recomp` `0.1.29-renhdrum.1`** on top
 |---|---|---|
 | DualSense, wired (USB) | RenHDrum `0.9.1` (4-ch USB audio + reactive triggers + speaker + sound-shaped haptics) | Yes |
 | DualSense, Bluetooth | RenHDrum `0.9.1` (`0x36` + reactive triggers + speaker + sound-shaped haptics) | Yes |
-| Switch Pro Controller | RenHDrum `0.9.1` standard HD Rumble | No |
+| Switch Pro Controller | RenHDrum `0.9.1` standard HD Rumble, `5 ms` through the patched `SDL3.dll` | No |
 | Xbox One / Series / 360 | RenHDrum `0.9.1` ERM + trigger strength (where supported) | No |
 | DualShock 4 / Joy-Con / Switch 2 Pro / Steam / Flydigi Apex 5 | RenHDrum `0.9.1` bridge paths (where supported) | No |
 

@@ -562,10 +562,10 @@
         "xbox",
         "steam"
       ],
-      "checked": "2026-12-02",
+      "checked": "2027-01-01",
       "bridge_version": "0.5",
       "link": "docs/integration/mkw-recomp-bridge-0.7-upgrade.md",
-      "notes": "Windows support (v0.1.21; off by default): turning it on in launcher Settings downloads renhdrum.dll 0.5.0 automatically. Linux RenHDrum support in PR #788 is still open."
+      "notes": "Windows support (v0.1.29; off by default): turning it on in launcher Settings downloads renhdrum.dll 0.5.0 automatically. Linux RenHDrum support in PR #788 was closed."
     },
     {
       "id": "superwonders",

@@ -359,7 +359,7 @@ I ported the `0.5.0` bridge to Longshot, to totk-pc-recomp (a Switch 1 game), to
 
 ### Which controller is wired in where
 
-This table is about my own builds. Upstream `mkw-recomp` (currently `v0.1.21`) and `dkb-pc-recomp <= v0.5.4` ship their own integration on the older `0.5` bridge (`0.5.0` only); `dkb-pc-recomp v0.5.5+` uses `0.7.x`.
+This table is about my own builds. Upstream `mkw-recomp` (currently `v0.1.29`) and `dkb-pc-recomp <= v0.5.4` ship their own integration on the older `0.5` bridge (`0.5.0` only); `dkb-pc-recomp v0.5.5+` uses `0.7.x`.
 
 | Controller | Brontide-NS2 / Brontide | Longshot | totk-pc-recomp | dkb-pc-recomp | mkw-recomp |
 |---|:---:|:---:|:---:|:---:|:---:|
@@ -390,7 +390,7 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 The effects are mixed into the same sample stream as the game's rumble, so every controller family gets them without per-pad code in the host. The game-specific part (which effect for which event, for example rain or landing) stays in the host.
 
-Reference build change pages: [Mario Kart World `0.1.29-renhdrum.1` + RenHDrum `0.9.1`](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc4-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.1`](brontide-ns2-1.8.0-changes.md). Earlier history: [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
+Reference build change pages: [Mario Kart World `0.1.29-renhdrum.3` + RenHDrum `0.9.1`](mkw-0.1.29-renhdrum-0.9.1-changes.md), [Longshot `4.3.1` + RenHDrum `0.9.0`](longshot-4.3.1-renhdrum-0.9.0-changes.md), [`totk-pc-recomp` `0.6.0-rc4-renhdrum.1` + RenHDrum `0.9.0`](totk-0.6.0-rc4-renhdrum-0.9.0-changes.md), and [Brontide-NS2 `1.8.0` + RenHDrum `0.9.1`](brontide-ns2-1.8.0-changes.md). Earlier history: [`totk-pc-recomp` `0.6.0-rc2-renhdrum.1`](totk-0.6.0-rc2-renhdrum-0.9.0-changes.md), [Longshot `4.1.0` changes](longshot-4.1.0-changes.md).
 
 ---
 

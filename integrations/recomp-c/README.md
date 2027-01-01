@@ -26,7 +26,7 @@ integrations/recomp-c/
 └── README.md
 ```
 
-Note: [mkw-recomp](https://github.com/adriadam10/mkw-recomp) (currently `v0.1.21`) and older [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp) builds (`<= v0.5.4`) use the `0.5` bridge (`renhdrum.dll` `0.5.0` only); `dkb-pc-recomp v0.5.5+` uses `0.7.x` (downloaded automatically by its setup).
+Note: [mkw-recomp](https://github.com/adriadam10/mkw-recomp) (currently `v0.1.29`) and older [dkb-pc-recomp](https://github.com/Lucas-blip-png/dkb-pc-recomp) builds (`<= v0.5.4`) use the `0.5` bridge (`renhdrum.dll` `0.5.0` only); `dkb-pc-recomp v0.5.5+` uses `0.7.x` (downloaded automatically by its setup).
 
 For feature-by-feature change notes for upstream maintainers:
 - **Longshot 4.3.1 + RenHDrum 0.9.0 (current):** [`docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md`](../../docs/integration/longshot-4.3.1-renhdrum-0.9.0-changes.md) (history: [`4.1.0`](../../docs/integration/longshot-4.1.0-changes.md), [`rh3-on-nightly-895`](../../docs/integration/longshot-hd-haptics-plus-changes.md), [`v3.2.0-rh2`](../../docs/integration/longshot-0.6.0-changes.md))
