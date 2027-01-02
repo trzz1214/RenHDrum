@@ -40,12 +40,15 @@ Rust projects can use the [`renhdrum` crate](https://crates.io/crates/renhdrum) 
 
 For exact function signatures and DLL compatibility rules, see the [C ABI Reference](c-abi-reference.md).
 
-## Upgrading an existing host to 0.9.2
+## Upgrading an existing host to 0.9.3
 
-The full step-by-step guide for `0.5.x`, `0.6.x`, `0.7.x`, `0.8.x`, `0.9.0`, and `0.9.1` hosts is in [UPGRADING.md](../../UPGRADING.md). The compatibility rules are in [Which DLL Works with Which Host](c-abi-reference.md#which-dll-works-with-which-host).
+The full step-by-step guide for `0.5.x`, `0.6.x`, `0.7.x`, `0.8.x`, `0.9.0`, `0.9.1`, and `0.9.2` hosts is in [UPGRADING.md](../../UPGRADING.md). The compatibility rules are in [Which DLL Works with Which Host](c-abi-reference.md#which-dll-works-with-which-host).
 
-| Host built with | What to do for `0.9.2` |
+> **Using the shared `recomp-c` bridge?** Replace `renhdrum.dll` and both bridge files together. A bridge from `0.9.0` to `0.9.2` with a `0.9.3` DLL has silent Xbox reactive triggers on new installs: see [0.9.2 to 0.9.3](../../UPGRADING.md#092-to-093).
+
+| Host built with | What to do for `0.9.3` |
 |---|---|
+| `0.9.2` | DLL swap works, except for the shared bridge note above. Hosts that read the settings store themselves: `xbox_trigger_rumble` is now off by default. |
 | `0.9.1` | DLL swap works (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header). Pull the updated `renhdrum_recomp_bridge.c` and rebuild to fix the DualSense audio loss bug. |
 | `0.9.0` | DLL swap works (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header). Pull the updated shared `recomp-c` bridge if you use `trigger_strength` / `trigger_sensitivity` (previously ignored). |
 | `0.8.x` (`0.8.0` / `0.8.1`) | DLL swap works (`RENHDRUM_ABI_COMPATIBLE`: same major `0`, DLL `>=` header). Zero-init `RenHdcConfig` (byte 47 is now `xbox_trigger_rumble_off`). Rebuild to pick up `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `RENHDRUM_CHECK_ABI()`, and the new APIs. |

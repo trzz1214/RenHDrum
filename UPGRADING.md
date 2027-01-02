@@ -1,6 +1,14 @@
-# Upgrading a RenHDrum host to 0.9.2
+# Upgrading a RenHDrum host to 0.9.3
 
 For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.h`) directly or through the `integrations/recomp-c` bridge.
+
+## 0.9.2 to 0.9.3
+
+- **Shared `recomp-c` bridge: replace the DLL and the bridge together.** `xbox_trigger_rumble` is now off by default. Bridges up to `0.9.2` also turn the Xbox reactive triggers off when it is off, so an old bridge with a `0.9.3` DLL has silent triggers on an Xbox One / Series pad. Copy the new `renhdrum_recomp_bridge.c` and `.h` and rebuild.
+- **Who is affected:** players on an Xbox pad with no saved `xbox_trigger_rumble` value, or after a settings reset. A saved `xbox_trigger_rumble=1` keeps the old behavior. Until the game is rebuilt, turning **Trigger rumble** on brings the triggers back. DualSense, Switch, DualShock 4 and Xbox 360 pads are not affected.
+- **Hosts that read the settings store without the bridge:** the new default reaches you too, both as `xbox_trigger_rumble` = `0` and as `xbox_trigger_rumble_off = true` from `renhdrum_store_to_config`. `renhdrum_xbox_rumble_set_trigger_rumble(x, false)` on a four-motor converter drops the trigger pulses instead of moving them to the grips. When the option is off, create the converter with `renhdrum_xbox_rumble_create_motors(bt, 2)`, and recreate it when the player changes the option.
+- **Keep the two options apart:** `xbox_reactive_triggers` now requires `xbox_enabled`, not `xbox_trigger_rumble`. Do not hide or disable it when Trigger rumble is off.
+- **ABI:** no function or struct changed. A host compiled with the `0.9.3` header requires a `0.9.3` DLL.
 
 ## 0.9.1 to 0.9.2
 
@@ -21,16 +29,17 @@ For emulator and port developers who call the RenHDrum C ABI (`include/renhdrum.
 
 ## At a glance: DLL swap vs. rebuild
 
-| Built against | DLL swap to `0.9.2`? | What you must do | Jump to |
+| Built against | DLL swap to `0.9.3`? | What you must do | Jump to |
 |---|---|---|---|
-| **`0.9.1`** | **Yes** (additive ABI) | Drop-in DLL replacement works. Pull the new `renhdrum_recomp_bridge.c` and rebuild to fix the DualSense audio loss bug. | [0.9.1 to 0.9.2](#091-to-092) |
-| **`0.9.0`** | **Yes** (additive ABI) | Drop-in DLL replacement works. Rebuild with the `0.9.2` header and bridge for the audio loss fix, racing-director exports, and fixed `trigger_strength` scaling. | [0.9.0 to 0.9.1](#090-to-091) |
-| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.2` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
+| **`0.9.2`** | **Yes, except with the shared bridge** | Loads and runs. With the shared `recomp-c` bridge, replace the bridge files too, or Xbox reactive triggers go silent on new installs. | [0.9.2 to 0.9.3](#092-to-093) |
+| **`0.9.1`** | **Yes** (additive ABI), same bridge exception | Drop-in DLL replacement works. Pull the new `renhdrum_recomp_bridge.c` and rebuild to fix the DualSense audio loss bug. | [0.9.1 to 0.9.2](#091-to-092) |
+| **`0.9.0`** | **Yes** (additive ABI), same bridge exception | Drop-in DLL replacement works. Rebuild with the `0.9.3` header and bridge for the audio loss fix, racing-director exports, and fixed `trigger_strength` scaling. | [0.9.0 to 0.9.1](#090-to-091) |
+| **`0.5.x`** | **No** (if checking `major.minor`) | Rebuild with the `0.9.3` header, library, and (if used) both `recomp-c` bridge files together. Switch to `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE`. | [From 0.5.x](#upgrading-a-renhdrum-host-from-050-to-090-via-080) |
 | **`0.6.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), look up `renhdrum_options` rows by `key` (shifted in `0.7.0`), and check Mode 2 feel (`0.7.1`/`0.8.0`) and speaker volume (`0.7.2`). Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer (`64`). | [From 0.6.x](#upgrading-a-renhdrum-host-from-06x-to-090) |
 | **`0.7.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47), and check speaker volume (halved in `0.7.2`) and Mode 2 curve (`0.8.0`). Rebuild for `0.9.x` APIs and the lower BT `0x32` buffer (`64`). | [From 0.7.x](#upgrading-a-renhdrum-host-from-07x-to-090) |
 | **`0.8.x`** | **Yes** (additive ABI) | Swap works for existing calls, but zero-init `RenHdcConfig` (byte 47) and check the four newly classified devices in `renhdrum_device_classify()`. Rebuild for `RENHDRUM_DS5_BT_BUFFER_LENGTH_DEFAULT = 64`, `RENHDRUM_CHECK_ABI()`, and the new APIs. | [From 0.8.x](#upgrading-a-renhdrum-host-from-08x-to-090) |
 
-> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.2` DLL loads in `0.6.x`–`0.9.1` hosts; a host rebuilt against the `0.9.2` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.x` DLL.
+> `RENHDRUM_ABI_COMPATIBLE` accepts the same major version (`0`) with `DLL >= header`. A `0.9.3` DLL loads in `0.6.x`–`0.9.2` hosts; a host rebuilt against the `0.9.3` header rejects any older DLL. Always zero-init `RenHdcConfig` (`= {0}`) before loading a `0.9.x` DLL.
 
 ---
 

@@ -59,7 +59,7 @@ If your host adds extra rumble on DualSense and exposes the separate **Game mome
 
 ---
 
-- Rules and signatures: [C ABI Reference](c-abi-reference.md) · [Upgrading to 0.9.2](../../UPGRADING.md)
+- Rules and signatures: [C ABI Reference](c-abi-reference.md) · [Upgrading to 0.9.3](../../UPGRADING.md)
 - Which host runs which version: [hosts-summary.md](hosts-summary.md) and [`docs/compatibility.json`](../compatibility.json)
 - General how-to: [README](README.md) · [recomp games](recomp-games.md) · [SDL3 hosts](sdl3-host.md) · [C# hosts](csharp-host.md)
 

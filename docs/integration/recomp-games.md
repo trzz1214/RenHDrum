@@ -1,6 +1,6 @@
 # Static Recompilation Games HD Rumble Integration Guide
 
-This guide explains how I integrate `renhdrum.dll` (`0.9.2`) into C and C++ static recompilation runtimes on Windows (plus notes on Linux via `renhdrum_posix.h`) using SDL3 (or SDL2) to deliver HD Rumble across every controller family supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
+This guide explains how I integrate `renhdrum.dll` (`0.9.3`) into C and C++ static recompilation runtimes on Windows (plus notes on Linux via `renhdrum_posix.h`) using SDL3 (or SDL2) to deliver HD Rumble across every controller family supported by the core. The bridge's API, loader, settings store and HD Haptics+ calls are documented in the [recomp-c bridge README](../../integrations/recomp-c/README.md); this page covers where to hook a game, what to watch out for per controller, and the lessons from real ports.
 
 > [!NOTE]
 > **Supported controllers** ([full table](../../README.md#supported-controllers)):
@@ -26,11 +26,11 @@ Eight checks I run before shipping any recomp integration. They come from real P
 
 ---
 
-## 1. What You Need (`renhdrum.dll` 0.9.2 and Header)
+## 1. What You Need (`renhdrum.dll` 0.9.3 and Header)
 
 To integrate RenHDrum into a C/C++ recomp runtime:
 
-- **`renhdrum.dll` (`0.9.2`)** placed directly beside the compiled game executable (Windows x64; on Linux see [linux-macos.md](linux-macos.md#recomp-c-bridge-on-linux)).
+- **`renhdrum.dll` (`0.9.3`)** placed directly beside the compiled game executable (Windows x64; on Linux see [linux-macos.md](linux-macos.md#recomp-c-bridge-on-linux)).
 - **[`include/renhdrum.h`](../../include/renhdrum.h)** (`RENHDRUM_VERSION` `0x000902`).
 - Optional drop-in reference implementation:
   - [`integrations/recomp-c/bridge/renhdrum_recomp_bridge.c`](../../integrations/recomp-c/bridge/renhdrum_recomp_bridge.c)
@@ -43,7 +43,7 @@ Your host does have to provide three small functions the bridge declares and cal
 
 With the bridge, call `rh_set_switch_gen(1)` for a Switch 1 title or `rh_set_switch_gen(2)` for a Switch 2 title **before** `rh_load()` (it sets `renhdrum_set_nx2_mode` to `0` or `2`). Switch 2 guest commands use audio-range amplitudes and frequencies; Switch 1 commands do not.
 
-**Coming from 0.5, 0.6, 0.7, 0.8, 0.9.0, or 0.9.1?** See [UPGRADING.md](../../UPGRADING.md). When rebuilding, replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.9.2` header refuses an older DLL (`RENHDRUM_CHECK_ABI()` and `RENHDRUM_ABI_COMPATIBLE` check same major `v >> 16`, `DLL >= header`, and struct sizes). For `mkw-recomp`, see the [`0.5` to `0.7.2` bridge upgrade page](mkw-recomp-bridge-0.7-upgrade.md). For `Recompia`, see [adding RenHDrum to `Recompia`](recompia-changes.md).
+**Coming from 0.5, 0.6, 0.7, 0.8, 0.9.0, 0.9.1, or 0.9.2?** See [UPGRADING.md](../../UPGRADING.md). When rebuilding, replace `renhdrum.h`, `renhdrum.dll` and the two bridge files together. A bridge built with the `0.9.2` header refuses an older DLL (`RENHDRUM_CHECK_ABI()` and `RENHDRUM_ABI_COMPATIBLE` check same major `v >> 16`, `DLL >= header`, and struct sizes). For `mkw-recomp`, see the [`0.5` to `0.7.2` bridge upgrade page](mkw-recomp-bridge-0.7-upgrade.md). For `Recompia`, see [adding RenHDrum to `Recompia`](recompia-changes.md).
 
 ---
 
@@ -111,7 +111,7 @@ if (rh_vibration(dev, v[0], v[1], v[2], v[3])) {
 rumble_map(v, amp[dev]);
 ```
 
-`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` when **at least one** connected pad is handled by RenHDrum (`0` only when none is; this behavior started in `0.8.1` and is kept in `0.9.2`). Multi-pad hosts that may have an unclaimed secondary pad should call `rh_vibration_for(pad, ...)` per pad and skip standard rumble only for pads that return `1`, so unclaimed pads keep their fallback rumble.
+`rh_vibration` feeds all active RenHDrum engines (`Pro`, `Switch 2 Pro`, `DualSense`, `Xbox`, `Steam`) and returns `1` when **at least one** connected pad is handled by RenHDrum (`0` only when none is; this behavior started in `0.8.1` and is kept in `0.9.3`). Multi-pad hosts that may have an unclaimed secondary pad should call `rh_vibration_for(pad, ...)` per pad and skip standard rumble only for pads that return `1`, so unclaimed pads keep their fallback rumble.
 
 Also wire:
 - `PermitVibration(bool)` → `rh_permit((int)ARG(0))` (pushes neutral `(0.0f, 160.0f, 0.0f, 320.0f)` to both sides when `0`).
@@ -169,8 +169,9 @@ Follow strict lock discipline:
 - **Engine**: `renhdrum_xbox_rumble_create(xb_bt != 0)`. If SDL cannot determine the connection type, treat it as Bluetooth (`20 ms` cadence instead of `10 ms` USB).
 - **Rule**: Do **not** invent custom motor ratios or curves in the bridge. The core owns the `XBOX_DEFAULT` / `PRO_DEFAULT` mapping and returns exact 16-bit motor amplitudes.
 - **Output**: `renhdrum_xbox_rumble_tick` fills `uint16_t motors[4]` (`left grip, right grip, left trigger, right trigger`). Outside the lock, call `SDL_RumbleJoystick(joy, motors[0], motors[1], 2000)` and `SDL_RumbleJoystickTriggers(joy, motors[2], motors[3], 200)`. Keep trigger duration short (`200 ms`) so a dropped packet never leaves triggers stuck on. Note that SDL3's `SDL_RumbleJoystick` returns `bool` (`(r & 0xFF) != 0`), whereas SDL2 returns `0` on success. If the send fails (common on `rawinput` before the first button press), call `renhdrum_xbox_rumble_resend(rh_xb)` so the next tick retries. Zero all four motors on detach.
+- **Trigger rumble off (the default)**: the bridge makes the two-motor converter (`renhdrum_xbox_rumble_create_motors(bt, 2)`), so the grips play all of the game's rumble, as on a DualShock 4. Turning `xbox_trigger_rumble` on brings the four-motor one back.
 - **Note on triggers**: Trigger motors require an input path that exposes them: `RAWINPUT` on SDL 3.4.x (lost when unfocused; call `rh_sdl_hints()` before `SDL_Init()` to set `SDL_JOYSTICK_RAWINPUT=1` only on SDL 3.4.x when unset) or default GameInput v4 on SDL 3.5.2+ (no hint needed, keeps rumbling when unfocused); XInput exposes grips only. See [xbox.md](xbox.md).
-- **Trigger kicks (`0.8.0`)**: when the pad has trigger motors, the bridge also makes one `renhdrum_tri_trigger_*` handle per trigger and calls `renhdrum_tri_trigger_update_xbox` every 5 ms; a level above `0` replaces the trigger-motor value. It follows the Effects switch (`rh_fx_enable`, off by default). Without the functions in the core, nothing changes.
+- **Trigger kicks (`0.8.0`)**: when the pad has trigger motors, the bridge also makes one `renhdrum_tri_trigger_*` handle per trigger and calls `renhdrum_tri_trigger_update_xbox` every 5 ms; a level above `0` replaces the trigger-motor value. It follows `xbox_reactive_triggers` alone (on by default), not `xbox_trigger_rumble` and not the Effects switch. Without the functions in the core, nothing changes.
 
 ### 4.3b Xbox 360, XInput pads without trigger motors, DualShock 4 (two motors, `0.8.0`)
 - **Detection**: Xbox 360: SDL gamepad type `XBOX360`; XInput pads from Microsoft pass the Xbox test in 4.3 (VID `0x045E`) and take this path when they report no trigger motors. DualShock 4: `renhdrum_supported_devices` lists v1/v2 (`054C:05C4`, `054C:09CC`), while `renhdrum_device_classify` still returns family `NONE`, so the host recognises it from the SDL gamepad type (`SDL_GAMEPAD_TYPE_PS4`). An Xbox One pad whose trigger motors are not reachable takes the same path.
@@ -263,7 +264,7 @@ When building from source:
 Before considering an integration complete, verify every case below (using mock DLL tests for automated CI plus hardware checks where available):
 
 - [ ] **Missing DLL**: Removing `renhdrum.dll` falls back to host rumble with zero crashes.
-- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.9.1` under a `0.9.2` header) or one missing `renhdrum_version` is rejected by `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE` and unloaded (`FreeLibrary`).
+- [ ] **Incompatible DLL version**: A DLL older than your header (for example `0.9.2` under a `0.9.3` header) or one missing `renhdrum_version` is rejected by `RENHDRUM_CHECK_ABI()` / `RENHDRUM_ABI_COMPATIBLE` and unloaded (`FreeLibrary`).
 - [ ] **Missing optional exports**: A mock DLL lacking `renhdrum_valve_grip_*` or `renhdrum_xbox_rumble_*` leaves only that controller unclaimed while Pro/DualSense still work.
 - [ ] **Controls menu & INI**: `"HD Rumble"` appears directly above `"Rumble strength"`, defaults to on, locks `"Rumble strength"` to `"-"`, preserves saved `rumble_strength` in INI, and updates `rh_status_line()`.
 - [ ] **Runtime toggle**: Turning HD Rumble off mid-session detaches engines and restores host rumble; turning it back on re-attaches connected pads.
@@ -373,7 +374,7 @@ Every host here calls the same core functions. A newer `renhdrum.dll` with the s
 
 ---
 
-## 12. What the Shared Bridge Has Now (`0.9.2`)
+## 12. What the Shared Bridge Has Now (`0.9.3`)
 
 [`integrations/recomp-c/bridge`](../../integrations/recomp-c/bridge/) is the generic bridge, so every host that copies it gets the following. Host hook sites do not change; the new parts are inside the bridge and load optionally when the core supports them.
 

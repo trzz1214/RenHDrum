@@ -512,7 +512,7 @@ static RhUserOpts rh_read_opts(void) {
     if (u.xbox_strength < 0) u.xbox_strength = 0;
     if (u.xbox_strength > 1000) u.xbox_strength = 1000;
     u.xbox_direct = rh_store_get_locked("xbox_mode", 0) == 1;
-    u.xbox_trigger_rumble = rh_store_get_locked("xbox_trigger_rumble", 1) != 0;
+    u.xbox_trigger_rumble = rh_store_get_locked("xbox_trigger_rumble", 0) != 0;
     u.xbox_reactive_triggers = rh_store_get_locked("xbox_reactive_triggers", 1) != 0;
     u.ds4_enabled = rh_store_get_locked("ds4_enabled", 1) != 0;
     u.ds4_strength = rh_store_get_locked("ds4_strength", 100);
@@ -1572,7 +1572,9 @@ static int rh_xb_triggers;
 static int rh_xb_kind;
 static int rh_xb_strength = 100;
 static int rh_xb_direct_mode;
-static int rh_xb_trigger_rumble = 1;
+static int rh_xb_trigger_rumble;
+static int rh_xb_folded; /* rh_xb is the two-motor converter: a four-motor pad with trigger rumble off */
+static int rh_xb_bt;
 static int rh_xb_reactive_triggers = 1;
 static int64_t rh_xb_at[2];
 static int rh_xb_muted[2];
@@ -4141,6 +4143,17 @@ static void *rh_sv_stop(void *pad) {
     return had;
 }
 
+/* The rumble converter of an Xbox-style pad. With trigger rumble off a four-motor pad gets the two-motor one, as a
+   DualShock 4 or an Xbox 360 pad does: trigger pulses play in the grips, and the trigger motors are left to the reactive
+   triggers. */
+static RenHdcXboxRumble *rh_xb_make(int kind, int bt, int trigger_rumble, int *folded) {
+    *folded = !kind && !trigger_rumble && rh.xb_create_motors;
+    if (kind || *folded) return rh.xb_create_motors(bt != 0, 2);
+    RenHdcXboxRumble *x = rh.xb_create(bt != 0);
+    if (x && rh.xb_set_trigger_rumble) rh.xb_set_trigger_rumble(x, trigger_rumble != 0);
+    return x;
+}
+
 /* ---- Xbox detach helper ---- */
 static int rh_xb_detach(void *pad) {
     AcquireSRWLockExclusive(&rh_xb_lock);
@@ -4164,7 +4177,8 @@ static int rh_xb_detach(void *pad) {
     rh_xb_kart_level[0] = rh_xb_kart_level[1] = 0;
     rh_xb_tri_due = 0;
     rh_xb_trig_sent_us = 0;
-    rh_xb_trigger_rumble = 1;
+    rh_xb_trigger_rumble = 0;
+    rh_xb_folded = 0;
     rh_xb_reactive_triggers = 1;
     ReleaseSRWLockExclusive(&rh_xb_lock);
     rh_wait_worker_idle(RH_DETACH_WORKER_WAIT_MS);
@@ -4546,13 +4560,14 @@ static int rh_xb_tri_ok(int kind, int has_trig) {
    when the loaded core exports tick_xbox, query the director on every tick so both rh_trigger_item and
    rh_trigger_item_code drive and release kart trigger impulses (remembering the last non-zero level while
    tick_xbox reports unchanged). Otherwise, or when kart level is 0, the core's situation trigger state
-   machine runs while Effects are on and not suspended. */
+   machine runs, Effects on or off, while not suspended. xbox_reactive_triggers alone turns all of it off:
+   xbox_trigger_rumble only says whether the game's rumble itself uses the trigger motors. */
 static void rh_xb_tri_step(int64_t now_us) {
     static const int action_buttons[12] = {0, 1, 2, 3, 7, 8, 9, 10, 11, 12, 13, 14};
     const uint32_t ms = (uint32_t)(now_us / 1000);
     const int muted = (rh_fx_flags & (RENHDRUM_FX_STATE_SUSPEND | RENHDRUM_FX_STATE_HARD_MUTE)) != 0;
-    const int react_on = rh_xb_trigger_rumble && rh_xb_reactive_triggers;
-    const int on = InterlockedCompareExchange(&rh_fx_want, 0, 0) && !muted && react_on;
+    const int react_on = rh_xb_reactive_triggers;
+    const int on = !muted && react_on;
     const int dir_ok = InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0 && rh.dir_tick_xbox != NULL;
     int strength_synced = 0;
     int test_depth[2] = {0, 0};
@@ -4833,14 +4848,12 @@ static DWORD WINAPI rh_worker(void *arg) {
         int xb_direct_mask = 0;
         void *xb_target = NULL;
         int xb_trig = 0;
-        int xb_trig_on = 1;
         int xb_strength = 100;
 
         AcquireSRWLockExclusive(&rh_xb_lock);
         if (rh_xb) {
             xb_target = rh_xb_joy;
             xb_trig = rh_xb_triggers;
-            xb_trig_on = rh_xb_trigger_rumble;
             xb_strength = rh_xb_grip_pct(rh_xb_kind, rh_xb_strength);
             if (rh_xb_direct_mode && rh_xb_direct && rh.xb_direct_push && rh.xb_direct_tick) {
                 for (int s = 0; s < 2; s++) {
@@ -4873,6 +4886,7 @@ static DWORD WINAPI rh_worker(void *arg) {
                     }
                 }
                 send_xb = rh.xb_tick(rh_xb, now_us, motors) == 1;
+                if (!rh_xb_trigger_rumble) motors[2] = motors[3] = 0; /* before the reactive level goes in */
                 int dir_xb_ok = xb_trig && InterlockedCompareExchange(&rh_director_ready, 0, 0) != 0 &&
                                 rh.dir_tick_xbox != NULL;
                 if (rh_xb_tri[0] || rh_xb_tri[1] || dir_xb_ok) {
@@ -4917,7 +4931,7 @@ static DWORD WINAPI rh_worker(void *arg) {
             int ok = sdl.rumble_joy ? sdl_ok(sdl.rumble_joy(xb_target, motors[0], motors[1], 2000)) : 0;
             if (xb_trig && sdl.rumble_joy_trig) {
                 const int trig_pct = (int)InterlockedCompareExchange(&rh_trig_strength_pct, 100, 100);
-                if (!xb_trig_on || trig_pct <= 0) {
+                if (trig_pct <= 0) {
                     motors[2] = 0;
                     motors[3] = 0;
                 } else {
@@ -5282,7 +5296,7 @@ static void rh_apply_settings_live(void) {
     } else if (xb_has) {
         AcquireSRWLockExclusive(&rh_xb_lock);
         if (rh_xb) {
-            const int react_on = u.xbox_trigger_rumble && u.xbox_reactive_triggers;
+            const int react_on = u.xbox_reactive_triggers;
             rh_xb_strength = rh_xb_kind == 3 ? 100 : rh_xb_kind == 2 ? u.ds4_strength : u.xbox_strength;
             rh_xb_direct_mode = u.xbox_direct && rh_xb_kind == 0;
             rh_xb_trigger_rumble = u.xbox_trigger_rumble;
@@ -5290,8 +5304,20 @@ static void rh_apply_settings_live(void) {
             if (rh_xb_direct_mode && !rh_xb_direct && rh.xb_direct_create) {
                 rh_xb_direct = rh.xb_direct_create();
             }
-            if (rh_xb_kind == 0 && rh.xb_set_trigger_rumble) {
-                rh.xb_set_trigger_rumble(rh_xb, u.xbox_trigger_rumble != 0);
+            if (rh_xb_kind == 0) {
+                int folded = 0;
+                if (rh_xb_folded != (!u.xbox_trigger_rumble && rh.xb_create_motors)) {
+                    RenHdcXboxRumble *x = rh_xb_make(0, rh_xb_bt, u.xbox_trigger_rumble, &folded);
+                    if (x) {   /* every use of rh_xb is under this lock */
+                        rh.xb_destroy(rh_xb);
+                        rh_xb = x;
+                        rh_xb_folded = folded;
+                        memset(rh_xb_made, 0, sizeof rh_xb_made);
+                    }
+                }
+                if (!rh_xb_folded && rh.xb_set_trigger_rumble) {
+                    rh.xb_set_trigger_rumble(rh_xb, u.xbox_trigger_rumble != 0);
+                }
             }
             if (rh.tri_set_xbox_enabled) {
                 if (rh_xb_tri[0]) rh.tri_set_xbox_enabled(rh_xb_tri[0], react_on != 0);
@@ -6285,13 +6311,11 @@ void rh_attach(void *pad) {
         if (xb_is_ds4 || xb_is_apex5) has_trig = 0; /* these have no trigger motors */
         /* kind 0 keeps the 4-motor create exactly as before; a pad without trigger motors asks the core for 2 motors. */
         const int kind = xb_is_apex5 ? 3 : xb_is_ds4 ? 2 : (!xb_is_one || (!has_trig && rh.xb_create_motors)) ? 1 : 0;
-        RenHdcXboxRumble *x = kind ? rh.xb_create_motors(xb_bt != 0, 2) : rh.xb_create(xb_bt != 0);
+        int folded = 0;
+        RenHdcXboxRumble *x = rh_xb_make(kind, xb_bt, u.xbox_trigger_rumble, &folded);
         if (!x) {
             hos_log("renhdrum: off (xbox rumble create failed)");
             return;
-        }
-        if (!kind && rh.xb_set_trigger_rumble) {
-            rh.xb_set_trigger_rumble(x, u.xbox_trigger_rumble != 0);
         }
         RenHdcXboxDirect *xd = (u.xbox_direct && !kind && rh.xb_direct_create) ? rh.xb_direct_create() : NULL;
 
@@ -6302,8 +6326,10 @@ void rh_attach(void *pad) {
             rh.xb_destroy(x);
             return;
         }
-        const int react_on = u.xbox_trigger_rumble && u.xbox_reactive_triggers;
+        const int react_on = u.xbox_reactive_triggers;
         rh_xb = x;
+        rh_xb_folded = folded;
+        rh_xb_bt = xb_bt;
         rh_xb_direct = xd;
         rh_xb_pad = pad;
         rh_xb_joy = joy;
@@ -7302,7 +7328,7 @@ void rh_trigger_racing_impact(int level) {
     ReleaseSRWLockShared(&rh_store_lock);
 }
 
-#define RH_BRIDGE_VERSION_STRING "0.9.2"
+#define RH_BRIDGE_VERSION_STRING "0.9.3"
 const char *rh_bridge_version(void) { return RH_BRIDGE_VERSION_STRING; }
 uint32_t rh_bridge_abi_major(void) { return (uint32_t)RENHDRUM_VERSION >> 16; }
 

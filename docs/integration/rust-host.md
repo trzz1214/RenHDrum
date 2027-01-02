@@ -57,7 +57,7 @@ Starting in `0.9.2`, the bundled Opus build is gated behind the `bundled-opus` f
 
 ```toml
 [dependencies]
-renhdrum = { version = "0.9.2", default-features = false }
+renhdrum = { version = "0.9.3", default-features = false }
 ```
 
 With `bundled-opus` disabled, the final program must link a libopus library that provides these four symbols:

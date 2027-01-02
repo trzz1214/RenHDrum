@@ -169,16 +169,23 @@ static void check_xbox_triggers(void) {
     rh_xb_tri_step(stub_ns / 1000);
     assert(rh_xb_tri_due == 0);                        /* same level: nothing to send */
 
-    /* Effects off or suspended: level 0 and the core is not called. */
+    /* Suspended, or reactive triggers off: level 0 and the core is not called. */
     stub_updates = 0;
     rh_fx_flags = RENHDRUM_FX_STATE_SUSPEND;
     rh_xb_tri_step(stub_ns / 1000);
     assert(stub_updates == 0 && rh_xb_tri_level[0] == 0 && rh_xb_tri_due == 1);
     rh_xb_tri_due = 0;
     rh_fx_flags = 0;
-    rh_fx_want = 0;
+    rh_xb_reactive_triggers = 0;
     rh_xb_tri_step(stub_ns / 1000);
     assert(stub_updates == 0 && rh_xb_tri_level[0] == 0 && rh_xb_tri_due == 0);
+
+    /* Effects off and trigger rumble off: the reactive triggers still run. */
+    rh_xb_reactive_triggers = 1;
+    rh_xb_trigger_rumble = 0;
+    rh_fx_want = 0;
+    rh_xb_tri_step(stub_ns / 1000);
+    assert(stub_updates == 2 && rh_xb_tri_level[0] == 13100);
 
     /* Detach drops the handles. */
     rh_xb_pad = (void *)1;
@@ -1162,6 +1169,11 @@ static void check_dir_resync_skips_external(void) {
     rh_trigger_item(1, RENHDRUM_ITEM_NONE);
 }
 
+static int16_t xb_right_held(void *p, int axis) {
+    (void)p;
+    return axis == 5 ? 32767 : 0;
+}
+
 static void check_xbox_trigger_options(void) {
     assert(rh_load() == 1);
     assert(rh.xb_set_trigger_rumble != NULL && rh.tri_set_xbox_enabled != NULL);
@@ -1232,9 +1244,40 @@ static void check_xbox_trigger_options(void) {
     }
     assert(trig_rumble);
 
-    /* Restore defaults and clean up. */
-    assert(rh_option_set("xbox_reactive_triggers", 1) == RENHDRUM_OK);
+    /* Trigger rumble off, reactive triggers on (the defaults), effects off: the grips play the trigger pulses, the
+       trigger motors stay free, and the trigger the player holds still answers a hit. The other one does not. */
     rh_trigger_item(1, RENHDRUM_ITEM_NONE);
+    assert(rh_option_set("xbox_reactive_triggers", 1) == RENHDRUM_OK);
+    assert(rh_option_set("xbox_trigger_rumble", 0) == RENHDRUM_OK);
+    assert(rh_xb_folded && !rh_xb_trigger_rumble && rh_xb_reactive_triggers);
+    assert(InterlockedCompareExchange(&rh_fx_want, 0, 0) == 0);
+    int16_t (*old_axis)(void *, int) = sdl.get_axis;
+    sdl.get_axis = xb_right_held;
+    int reacted = 0, grip_hit = 0;
+    for (int k = 0; k < 600; k++) {
+        t_us += 5000;
+        stub_ns = t_us * 1000;
+        const float a = (k % 140) < 10 && k >= 200 ? 0.9f : 0.0f;
+        for (int s = 0; s < 2; s++) {
+            rh.xb_push(rh_xb, t_us, s == 1, a, 120.0f, a, 250.0f);
+            rh_xb_tri_sample[s][0] = a;
+            rh_xb_tri_sample[s][1] = 120.0f;
+            rh_xb_tri_sample[s][2] = a;
+            rh_xb_tri_sample[s][3] = 250.0f;
+            rh_xb_tri_fresh[s] = 1;
+        }
+        uint16_t m[4] = {0, 0, 0, 0};
+        if (rh.xb_tick(rh_xb, t_us, m) == 1) {
+            assert(m[2] == 0 && m[3] == 0);
+            if (m[0] || m[1]) grip_hit = 1;
+        }
+        rh_xb_tri_step(t_us);
+        assert(rh_xb_tri_level[0] == 0);
+        if (rh_xb_tri_level[1]) reacted = 1;
+    }
+    assert(grip_hit && reacted);
+    sdl.get_axis = old_axis;
+
     rh_xb_detach(NULL);
 }
 

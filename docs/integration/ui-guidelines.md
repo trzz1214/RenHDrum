@@ -80,8 +80,8 @@ Rules:
 | `ds4_enabled` | DualShock 4 | HD Rumble on DualShock 4 | HD Rumble cho DualShock 4 | on / off | on | The game's HD Rumble translated for the two DualShock 4 motors. Off: the standard rumble. |
 | `flydigi_triggers` | Flydigi Apex 5 *(legacy, `RENHDRUM_OPT_LEGACY`)* | Legacy trigger preset (Apex 5) | Cò Flydigi (cũ) | Off / Rumble only / Light / Medium / Strong | Strong | How LT and RT push back. Rumble only: short kicks from the vibration. Light to Strong: they also follow the item in hand. Replaced by `trigger_strength` (**Trigger strength**) in new hosts. |
 | `trigger_strength` | DualSense, Xbox, Flydigi Apex 5 | Trigger strength | Lực cò | 0–125 % (step 25, 0 = Off) | 100 % | How hard L2 and R2 push back while you hold them. 0 turns it off. *(Xbox: "How strong the trigger you hold rumbles. 0 turns it off.")* |
-| `xbox_trigger_rumble` | Xbox and Xbox-style | Trigger rumble | Rung cò | on / off | on | Lets the Xbox LT/RT trigger motors join in on four-motor controllers. Off: grip motors only. If the host needs its own setting turned on first to reach trigger motors (Eden: XInput 8 player support), show a one-click **Turn it on** next to it. |
-| `xbox_reactive_triggers` | Xbox and Xbox-style *(legacy label; child row under Trigger rumble)* | Rumble-linked triggers | Cò rung theo nhịp rung | on / off | on | LT/RT triggers pulse in sync with game rumble while held (like DualSense HD Haptics+). Off: keeps standard Xbox trigger rumble only. New hosts fold this into **Trigger strength** and **Trigger sensitivity**. |
+| `xbox_trigger_rumble` | Xbox and Xbox-style | Trigger rumble | Rung cò | on / off | off | Plays the game's rumble on the LT/RT trigger motors too. Off: the two grip motors play all of it. Rumble-linked triggers do not depend on it. If the host needs its own setting turned on first to reach trigger motors (Eden: XInput 8 player support), show a one-click **Turn it on** next to it. |
+| `xbox_reactive_triggers` | Xbox and Xbox-style *(legacy label; independent of Trigger rumble)* | Rumble-linked triggers | Cò rung theo nhịp rung | on / off | on | LT/RT triggers pulse in sync with game rumble while held (like DualSense HD Haptics+), with Trigger rumble on or off. New hosts fold this into **Trigger strength** and **Trigger sensitivity**. |
 | (status only) | Steam Controller (2026) | Grips · Experimental | Báng cầm · Thử nghiệm | — | — | Follows the master switch. If rumble stops, close Steam or reconnect the controller. |
 
 **Rumble type mapping (keeps existing `renhdrum.ini` keys compatible):**
@@ -119,7 +119,7 @@ When reading the saved values back: if `dualsense_haptics == 0`, show **Standard
 | `dualsense_crisp_notes` | DualSense *(USB; Bluetooth off by default)* | Accent each note | on / off | on |
 | `xbox_mode` | Xbox | Mode | RenHDrum / Direct | RenHDrum |
 | `xbox_strength` | Xbox (all modes) | Motor strength | 0–1000 % | 100 % |
-| `xbox_detail`, `xbox_accents`, `xbox_trigger_mix` | Xbox (Direct mode only) | Detail on main motor, Hit accents, Trigger rumble | 0–100 % | 50 / 50 / 20 % |
+| `xbox_detail`, `xbox_accents`, `xbox_trigger_mix` | Xbox (Direct mode only) | Detail on main motor, Hit accents, Trigger rumble strength | 0–100 % | 50 / 50 / 20 % |
 | `ds4_strength` | DualShock 4 | Motor strength | 0–200 % | 100 % |
 | `trigger_sensitivity` | DualSense, Xbox, Flydigi Apex 5 *(hidden when `trigger_strength` is 0)* | Trigger sensitivity | Low / Normal / High | Normal |
 | `dualsense_snd_device` | DualSense | Speaker: device / radio | Off / Controller only / Both | Controller only |

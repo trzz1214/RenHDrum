@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2027-01-02
+
+**Hosts on the shared `recomp-c` bridge must replace the DLL and the bridge files together.** With a bridge from `0.9.0` to `0.9.2` and this DLL, the reactive triggers of an Xbox One / Series pad are silent unless the player has a saved `xbox_trigger_rumble=1` or turns Trigger rumble on.
+
+### Changed
+- `xbox_trigger_rumble` is off by default: on an Xbox One / Series pad the two grip motors now play all of the game's rumble, as on a DualShock 4 or an Xbox 360 pad. `RenHdcStore` therefore gives `xbox_trigger_rumble_off = true` until the option is turned on; a saved `xbox_trigger_rumble=1` keeps trigger rumble on.
+- `xbox_reactive_triggers` no longer depends on `xbox_trigger_rumble` (its `requires_row` is `xbox_enabled`), and stays on by default.
+- `recomp-c` bridge: with trigger rumble off, a four-motor Xbox pad uses the two-motor converter (`renhdrum_xbox_rumble_create_motors(bt, 2)`), so trigger pulses play in the grips. The reactive triggers follow `xbox_reactive_triggers` alone: they also work without `rh_fx_enable(1)`, like the DualSense's. **Hosts must copy the new `renhdrum_recomp_bridge.c`.**
+- The `xbox_trigger_mix` row (Direct mode only) is labelled "Trigger rumble strength": two rows were both called "Trigger rumble".
+
 ## [0.9.2] - 2027-01-01
 
 ### Added

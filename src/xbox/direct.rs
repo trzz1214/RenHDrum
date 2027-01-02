@@ -268,6 +268,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::nx2::set_nx2_mode(0);
         let s = renhdrum_store_create();
+        set(s, "xbox_trigger_rumble", 1);
         let st = unsafe { &*s };
         let mut d = XboxDirectState::default();
         // 0.1 never rises 15 % of the range: no kick, plain target (strength 100 %, detail 50 %)
@@ -455,6 +456,7 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::nx2::set_nx2_mode(0);
         let s = renhdrum_store_create();
+        set(s, "xbox_trigger_rumble", 1);
         let st = unsafe { &*s };
         let mut d = XboxDirectState::default();
 

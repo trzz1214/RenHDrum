@@ -127,7 +127,7 @@ const I_DS_TRIGGER_STRENGTH: usize = 37;
 const I_DS4_ENABLED: usize = 38;
 /// Xbox LT/RT trigger rumble toggle, appended last so older row indexes stay put.
 pub(crate) const I_XBOX_TRIGGER_RUMBLE: usize = 40;
-/// Xbox DualSense-style vibration-reactive trigger kicks toggle (requires `xbox_trigger_rumble`).
+/// Xbox DualSense-style vibration-reactive trigger kicks toggle (independent of `xbox_trigger_rumble`).
 #[cfg(test)]
 const I_XBOX_REACTIVE_TRIGGERS: usize = 41;
 /// DualSense synthesized speaker taps inferred from rumble (requires `dualsense_hd_haptics`).
@@ -174,7 +174,7 @@ static OPTIONS: [RenHdcOption; 49] = [
     opt!("xbox_strength", "Motor strength", "100% = as the game sends it. Raise it if the rumble feels weak.", "", INT, 0, 1000, 10, 100, XB, 1, 0, 6, 0),
     opt!("xbox_detail", "Detail on main motor", "", "", INT, 0, 100, 5, 50, XB, 1, 0, 19, 0),
     opt!("xbox_accents", "Hit accents", "", "", INT, 0, 100, 5, 50, XB, 1, 0, 19, 0),
-    opt!("xbox_trigger_mix", "Trigger rumble", "", "", INT, 0, 100, 5, 20, XB, 1, 0, 19, 0),
+    opt!("xbox_trigger_mix", "Trigger rumble strength", "", "", INT, 0, 100, 5, 20, XB, 1, 0, 19, 0),
     opt!("dualsense_game_sounds", "Game sounds on the controller", "Plays selected game sound effects through the DualSense speaker.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, 3, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_game_sounds_volume", "Controller speaker volume", "Volume of game sounds on the controller speaker (100 % is half the earlier full level).", "", INT, 0, 200, 10, 100, DS, 0, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
     opt!("dualsense_game_sounds_preset", "Controller speaker preset", "Minimal: device and alerts only. Standard: balanced mix. Extended: includes environment.", "Minimal|Standard|Extended", CHOICE, 0, 2, 1, 1, DS, 0, 0, 24, RENHDRUM_OPT_NEEDS_GAME_AUDIO),
@@ -191,8 +191,8 @@ static OPTIONS: [RenHdcOption; 49] = [
     opt!("dualsense_trigger_strength", "Trigger strength", "How hard the L2/R2 trigger effects push back. Lower it if they feel too stiff. Timing and positions do not change.", "25%|50%|75%|100%", CHOICE, 0, 3, 1, 3, DS, 0, 0, 4, RENHDRUM_OPT_NEEDS_GAME_LAYER | RENHDRUM_OPT_LEGACY),
     opt!("ds4_enabled", "HD Rumble on DualShock 4", "The game's HD Rumble translated for the two DualShock 4 motors. Off: the standard rumble.", "", BOOL, 0, 1, 1, 1, DS4, 0, 0, -1, 0),
     opt!("ds4_strength", "Motor strength", "100% = as the game sends it. Raise it if the rumble feels weak.", "", INT, 0, 200, 10, 100, DS4, 1, 0, 38, 0),
-    opt!("xbox_trigger_rumble", "Trigger rumble", "Lets the Xbox LT/RT trigger motors join in on four-motor controllers. Off: grip motors only.", "", BOOL, 0, 1, 1, 1, XB, 0, 0, 6, 0),
-    opt!("xbox_reactive_triggers", "Reactive triggers", "LT/RT triggers pulse in sync with game rumble while held (like DualSense HD Haptics+). Off: keeps standard Xbox trigger rumble only.", "", BOOL, 0, 1, 1, 1, XB, 0, 0, 40, 0),
+    opt!("xbox_trigger_rumble", "Trigger rumble", "Plays the game's rumble on the LT/RT trigger motors too. Off: the two grip motors play all of it. Reactive triggers stay as set.", "", BOOL, 0, 1, 1, 0, XB, 0, 0, 6, 0),
+    opt!("xbox_reactive_triggers", "Reactive triggers", "LT/RT triggers pulse in sync with game rumble while held (like DualSense HD Haptics+). Works with Trigger rumble on or off.", "", BOOL, 0, 1, 1, 1, XB, 0, 0, 6, 0),
     opt!("dualsense_speaker_taps", "Speaker taps", "Short click sounds on the controller speaker inferred from rumble. Off: plays real game audio only; triggers stay on.", "", BOOL, 0, 1, 1, 1, DS, 0, 0, 3, 0),
     opt!("dualsense_speaker_taps_volume", "Speaker taps volume", "Volume of the short click sounds on the controller speaker inferred from rumble (0 = off, 60 = earlier level, 100 = loudest).", "", INT, 0, 100, 10, 60, DS, 0, 0, 42, 0),
     opt!("dualsense_material_sounds", "Material sounds (experimental)", "Short recorded sounds on the controller speaker for the surface you touch: metal, wood, stone, sand, gravel, grass, snow, water. Game sounds always win.", "", BOOL, 0, 1, 1, 0, DS, 1, 0, 3, RENHDRUM_OPT_NEEDS_GAME_LAYER),
@@ -597,7 +597,7 @@ mod tests {
             ("dualsense_trigger_strength", "dualsense_hd_triggers"),
             ("ds4_strength", "ds4_enabled"),
             ("xbox_trigger_rumble", "xbox_enabled"),
-            ("xbox_reactive_triggers", "xbox_trigger_rumble"),
+            ("xbox_reactive_triggers", "xbox_enabled"),
             ("dualsense_speaker_taps", "dualsense_hd_haptics"),
             ("dualsense_speaker_taps_volume", "dualsense_speaker_taps"),
             ("dualsense_material_sounds", "dualsense_hd_haptics"),
@@ -671,6 +671,7 @@ mod tests {
         HdRumblePreset::apply(HdRumblePresetKind::Standard, &mut expected);
         let mut expected = RenHdcConfig::from(&expected);
         expected.hd_rumble_experimental_bt_fast = true; // Detailed (5 ms) by default
+        expected.xbox_trigger_rumble_off = true; // grips only by default
         assert_eq!(cfg, expected);
         assert_eq!(
             HdRumblePreset::detect(&RumbleConfigController::from(&cfg)),
@@ -714,19 +715,19 @@ mod tests {
     #[test]
     fn mapped_keys_reach_config() {
         let s = renhdrum_store_create();
-        assert_eq!(get(s, "xbox_trigger_rumble"), 1);
+        assert_eq!(get(s, "xbox_trigger_rumble"), 0);
         let mut default_cfg = unsafe { std::mem::zeroed::<RenHdcConfig>() };
         unsafe { renhdrum_store_to_config(s, &mut default_cfg) };
-        assert!(!default_cfg.xbox_trigger_rumble_off);
+        assert!(default_cfg.xbox_trigger_rumble_off);
 
         set(s, "dualsense_hd_haptics", 0);
         set(s, "usb_interval_ms", 3);
         set(s, "dualsense_volume", 40);
-        set(s, "xbox_trigger_rumble", 0);
+        set(s, "xbox_trigger_rumble", 1);
         let mut cfg = unsafe { std::mem::zeroed::<RenHdcConfig>() };
         unsafe { renhdrum_store_to_config(s, &mut cfg) };
         assert!(cfg.dualsense_hd_haptics_off);
-        assert!(cfg.xbox_trigger_rumble_off);
+        assert!(!cfg.xbox_trigger_rumble_off);
         assert_eq!(cfg.hd_rumble_usb_interval_ms, 30);
         assert_eq!(cfg.dualsense_haptics_volume, 40);
         unsafe { renhdrum_store_destroy(s) };
